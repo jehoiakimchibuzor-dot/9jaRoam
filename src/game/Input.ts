@@ -548,8 +548,8 @@ export class Input {
         });
         this.setAction('a1', {
           icon: 'back',
-          label: 'Brake / reverse',
-          short: 'BRAKE',
+          label: 'Reverse / brake',
+          short: 'REVERSE',
           down: () => {
             this.touchReverse = true;
             this.refreshHeldFlags();

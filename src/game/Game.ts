@@ -5681,7 +5681,7 @@ export class Game {
     if (this.hudDiag) {
       const position =
         this.mode === 'drive' && this.activeVehicle ? this.activeVehicle.group.position : this.player.group.position;
-      this.hudDiag.textContent = `mode ${this.mode}${this.inside ? ' (interior)' : ''}\nfps ${Math.round(this.fps)}\npos ${position.x.toFixed(1)}, ${position.z.toFixed(1)}\nalive ${this.dead ? 'no' : 'yes'} \u00b7 hp ${Math.round(this.health.hp)} \u00b7 ap ${Math.round(this.armour)}\nwanted ${this.wanted.toFixed(1)} \u00b7 money \u20a6${this.money}\ntraffic ${this.traffic.list.length} \u00b7 peds ${this.pedestrians.aliveCount}\nthugs ${this.thugs.aliveCount} \u00b7 police ${this.police.officerCount}\nt ${this.elapsed.toFixed(1)}s`;
+      this.hudDiag.textContent = `mode ${this.mode}${this.inside ? ' (interior)' : ''}\nfps ${Math.round(this.fps)}\npos ${position.x.toFixed(1)}, ${position.z.toFixed(1)}\nalive ${this.dead ? 'no' : 'yes'} \u00b7 hp ${Math.round(this.health.hp)} \u00b7 ap ${Math.round(this.armour)}\nwanted ${this.wanted.toFixed(1)} \u00b7 money \u20a6${this.money}\ntraffic ${this.traffic.list.length} \u00b7 peds ${this.pedestrians.aliveCount}\nthugs ${this.thugs.aliveCount} \u00b7 police ${this.police.officerCount}\nt ${this.elapsed.toFixed(1)}s\ndpr ${this.renderer.getPixelRatio().toFixed(2)} \u00b7 calls ${this.renderer.info.render.calls} \u00b7 tris ${(this.renderer.info.render.triangles / 1000).toFixed(0)}k`;
     }
 
     if (this.ui.healthFill) {
