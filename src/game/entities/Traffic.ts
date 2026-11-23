@@ -151,7 +151,8 @@ function laneCenterFor(axis: Axis, fixed: number, frontier: boolean): number {
   return nearestNumber([0, CAUSEWAY_X, ...SIDE_ROADS], fixed);
 }
 
-const VIEW_DISTANCE = IS_ANDROID ? 100 : 140;
+// The fog starts at 85 m, so drawing traffic much beyond that is wasted work.
+const VIEW_DISTANCE = IS_ANDROID ? 85 : 115;
 // Only the boulevard crossings carry signal heads. Avenue junctions are
 // priority junctions: cross-street traffic gives way to avenue traffic.
 const SIGNAL_XS = [0];
@@ -322,10 +323,12 @@ export class Traffic {
   private streetLampLights: THREE.PointLight[] = [];
   private streetLampBulbs: THREE.InstancedMesh | null = null;
   private streetLampPools: THREE.InstancedMesh | null = null;
+  private streetLightAnchor = new THREE.Vector3(Infinity, 0, 0);
+  private lastStreetLightUpdate = -Infinity;
   private streetLightTimer = 0;
   private nightMode = false;
   private crashCooldown = 0;
-  private readonly recycleDistance = IS_ANDROID ? 235 : 300;
+  private readonly recycleDistance = IS_ANDROID ? 200 : 260;
 
   constructor(scene: THREE.Scene, private city: City, limit = SPAWNS.length) {
     // Keep the full mix on every platform: an even stride covers boulevard,
@@ -1006,7 +1009,10 @@ export class Traffic {
     const lamps: Array<{ x: number; z: number; side: number; alongX?: boolean }> = [];
     for (const [roadIndex, road] of roads.entries()) {
       let step = 0;
-      for (let z = -470; z <= 470; z += 78) {
+      // Tighter spacing gives the streets a continuous pool of light. The poles,
+      // shades, bulbs and road pools are instanced, so this costs no extra draw
+      // calls — only a few more instances in the existing five batches.
+      for (let z = -470; z <= 470; z += 54) {
         if (CROSS_ZS.some((crossing) => Math.abs(z - crossing) < CROSS_HALF + 12)) continue;
         const side = (roadIndex + step) % 2 === 0 ? -1 : 1;
         lamps.push({
@@ -1018,7 +1024,7 @@ export class Traffic {
       }
     }
     // A sparse run of lamps keeps the desert highway readable after dark.
-    for (let x = DESERT_HIGHWAY_START_X + 46; x <= DESERT_HIGHWAY_END_X - 26; x += 96) {
+    for (let x = DESERT_HIGHWAY_START_X + 46; x <= DESERT_HIGHWAY_END_X - 26; x += 72) {
       lamps.push({ x, z: DESERT_HIGHWAY_Z + 13.5, side: 1, alongX: true });
     }
 
@@ -1055,13 +1061,13 @@ export class Traffic {
     const poolMaterial = new THREE.MeshBasicMaterial({
       color: 0xffc978,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false
     });
     const pools = new THREE.InstancedMesh(
-      new THREE.CircleGeometry(7.5, 16),
+      new THREE.CircleGeometry(9, 16),
       poolMaterial,
       lamps.length
     );
@@ -1108,9 +1114,16 @@ export class Traffic {
     this.streetLampPools = pools;
     this.lightGroup.add(poles, arms, shades, bulbs, pools);
 
-    for (let i = 0; i < 10; i += 1) {
+    // A small fixed pool of real lights follows the player. The extra lamps are
+    // visual only (emissive bulbs + painted road pools) so the street gets
+    // brighter without adding per-fragment light cost for every lamp.
+    const realLightCount = IS_ANDROID ? 5 : 6;
+    for (let i = 0; i < realLightCount; i += 1) {
       const light = new THREE.PointLight(0xffd49a, 96, 44, 2);
       light.visible = false;
+      // Traffic owns this small moving pool; the global light budget must not
+      // fight it for visibility.
+      light.userData.isStreetLamp = true;
       this.streetLampLights.push(light);
       scene.add(light);
     }
@@ -1118,6 +1131,7 @@ export class Traffic {
 
   private setNightMode(enabled: boolean): void {
     this.nightMode = enabled;
+    this.lastStreetLightUpdate = -Infinity;
     if (this.streetLampPools) this.streetLampPools.visible = enabled;
     const bulbMaterial = this.streetLampBulbs?.material;
     if (bulbMaterial instanceof THREE.MeshStandardMaterial) {
@@ -1137,6 +1151,16 @@ export class Traffic {
       for (const light of this.streetLampLights) light.visible = false;
       return;
     }
+    // Repicking the nearest lamps is only needed when the player actually
+    // moves. Doing the full sort every frame was pure garbage + CPU churn.
+    if (
+      playerPos.distanceToSquared(this.streetLightAnchor) < 10 * 10 &&
+      this.elapsed - this.lastStreetLightUpdate < 1
+    ) {
+      return;
+    }
+    this.streetLightAnchor.copy(playerPos);
+    this.lastStreetLightUpdate = this.elapsed;
     const nearest = this.streetLampPositions
       .map((position) => ({
         position,

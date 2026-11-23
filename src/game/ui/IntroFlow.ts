@@ -262,6 +262,11 @@ export class IntroFlow {
         showError('Please fill in email, username, and password.');
         return;
       }
+      const consent = document.getElementById('reg-consent') as HTMLInputElement | null;
+      if (!consent?.checked) {
+        showError('Confirm you are 13+ and accept the Terms and Privacy Policy.');
+        return;
+      }
 
       const res = await this.authService.registerWithFirebase(email, pass, username, this.selectedAvatar, this.selectedGender, this.selectedOccupation);
       if (res.success && res.user) {
@@ -282,7 +287,14 @@ export class IntroFlow {
     };
 
     btnGoogleLogin?.addEventListener('click', handleGoogle);
-    btnGoogleRegister?.addEventListener('click', handleGoogle);
+    btnGoogleRegister?.addEventListener('click', async () => {
+      const consent = document.getElementById('reg-consent') as HTMLInputElement | null;
+      if (!consent?.checked) {
+        showError('Confirm you are 13+ and accept the Terms and Privacy Policy.');
+        return;
+      }
+      await handleGoogle();
+    });
   }
 
   private showCharacterScreen(user: UserProfile): void {

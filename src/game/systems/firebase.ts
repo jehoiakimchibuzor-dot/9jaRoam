@@ -32,10 +32,14 @@ export let signOut: any = null;
 export let signInWithPopup: any = null;
 export let GoogleAuthProvider: any = null;
 export let onAuthStateChanged: any = null;
+export let sendPasswordResetEmail: any = null;
+export let sendEmailVerification: any = null;
+export let deleteUser: any = null;
 
 /* Re-exported Realtime Database functions */
 export let ref: any = null;
 export let set: any = null;
+export let get: any = null;
 export let remove: any = null;
 export let onValue: any = null;
 export let off: any = null;
@@ -46,7 +50,7 @@ async function ensureFirebase(): Promise<void> {
   if (initialized) return;
   if (initPromise) return initPromise;
 
-  initPromise = (async () => {
+  const attempt = (async () => {
     const [appMod, authMod, dbMod] = await Promise.all([
       import(/* @vite-ignore */ APP_URL),
       import(/* @vite-ignore */ AUTH_URL),
@@ -69,9 +73,13 @@ async function ensureFirebase(): Promise<void> {
     signInWithPopup = authMod.signInWithPopup;
     GoogleAuthProvider = authMod.GoogleAuthProvider;
     onAuthStateChanged = authMod.onAuthStateChanged;
+    sendPasswordResetEmail = authMod.sendPasswordResetEmail;
+    sendEmailVerification = authMod.sendEmailVerification;
+    deleteUser = authMod.deleteUser;
 
     ref = dbMod.ref;
     set = dbMod.set;
+    get = dbMod.get;
     remove = dbMod.remove;
     onValue = dbMod.onValue;
     off = dbMod.off;
@@ -81,7 +89,16 @@ async function ensureFirebase(): Promise<void> {
     initialized = true;
   })();
 
-  return initPromise;
+  initPromise = attempt;
+  try {
+    await attempt;
+  } catch (error) {
+    // A failed CDN load must not permanently disable auth and multiplayer for
+    // the rest of the session. Clear the cached promise so a retry can work.
+    if (initPromise === attempt) initPromise = null;
+    throw error;
+  }
+  return attempt;
 }
 
 export async function initFirebase(): Promise<any> {

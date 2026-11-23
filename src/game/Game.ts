@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Input } from './Input';
 import { Player } from './entities/Player';
 import {
@@ -17,7 +18,9 @@ import {
   createShamalJet,
   createSportCar,
   createStuntPlane,
+  createAzureGTCar,
   ensureVehicleHealth as ensureRigHealth,
+  isMotorcycle,
   setVehicleNightLighting,
   VehicleRig,
   vehicleOverlap
@@ -34,6 +37,23 @@ import {
   City,
   CitySite,
   Collider,
+  DUNES_MAX_X,
+  DUNES_MAX_Z,
+  DUNES_MIN_X,
+  DUNES_MIN_Z,
+  LAKE_MAX_X,
+  LAKE_MAX_Z,
+  LAKE_MIN_X,
+  LAKE_MIN_Z,
+  PLATEAU_MAX_X,
+  PLATEAU_MAX_Z,
+  PLATEAU_MIN_X,
+  PLATEAU_MIN_Z,
+  PropertyListing,
+  SAVANNA_MAX_X,
+  SAVANNA_MAX_Z,
+  SAVANNA_MIN_X,
+  SAVANNA_MIN_Z,
   constrainPlayerToFootbridge,
   constrainVehicleToBridge,
   createCity,
@@ -71,11 +91,121 @@ import { clamp, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
+import { readCloudSave, writeCloudSave } from './systems/CloudProgressService';
 import { RemotePlayers } from './entities/RemotePlayers';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
+import {
+  bankBalanceKey as scopedBankBalanceKey,
+  migrateLegacySaveKeys,
+  progressSaveKey as scopedProgressSaveKey
+} from './systems/SaveKeys';
+import { getTheme, subscribeTheme } from './systems/ThemeService';
 
 type Mode = 'foot' | 'drive' | 'entering' | 'exiting' | 'falling';
+
+interface MapPalette {
+  base: string;
+  water: string;
+  land: string;
+  district: string;
+  river: string;
+  plateau: string;
+  savanna: string;
+  dunes: string;
+  lake: string;
+  building: string;
+  road: string;
+  scenic: string;
+  labelBg: string;
+  labelFg: string;
+  furniture: string;
+  furnitureFaint: string;
+  border: string;
+  miniBase: string;
+  miniWater: string;
+  miniDistrict: string;
+  miniRiver: string;
+  miniBuilding: string;
+  miniRoadMajor: string;
+  miniRoad: string;
+  miniBridge: string;
+  miniScenic: string;
+  miniCentre: string;
+  miniCentreMinor: string;
+  northBg: string;
+  northFg: string;
+}
+
+const DARK_MAP_PALETTE: MapPalette = {
+  base: '#102b3a',
+  water: '#173b4d',
+  land: '#777665',
+  district: '#65705c',
+  river: '#327481',
+  plateau: '#687f58',
+  savanna: '#87905d',
+  dunes: '#bfa36f',
+  lake: '#2c6f85',
+  building: '#39443f',
+  road: '#555d62',
+  scenic: '#6c757a',
+  labelBg: 'rgba(17, 26, 29, 0.76)',
+  labelFg: 'rgba(235, 231, 211, 0.82)',
+  furniture: 'rgba(244, 240, 229, 0.82)',
+  furnitureFaint: 'rgba(244, 240, 229, 0.7)',
+  border: 'rgba(225, 233, 223, 0.18)',
+  miniBase: 'rgba(10, 16, 22, 0.94)',
+  miniWater: '#173b4d',
+  miniDistrict: '#58614f',
+  miniRiver: '#2f6d78',
+  miniBuilding: '#243230',
+  miniRoadMajor: '#5b6168',
+  miniRoad: '#4d535a',
+  miniBridge: '#4d8da8',
+  miniScenic: '#606a70',
+  miniCentre: '#c9b35c',
+  miniCentreMinor: '#9a8b4c',
+  northBg: 'rgba(12, 19, 26, 0.84)',
+  northFg: 'rgba(244, 240, 229, 0.86)'
+};
+
+const LIGHT_MAP_PALETTE: MapPalette = {
+  base: '#f5f1e6',
+  water: '#a7cbd6',
+  land: '#e8dfc5',
+  district: '#d6ddbd',
+  river: '#79b8c8',
+  plateau: '#adc59a',
+  savanna: '#c9cf86',
+  dunes: '#e8c88a',
+  lake: '#82bdcf',
+  building: '#8a8d7e',
+  road: '#b6ae98',
+  scenic: '#8e9688',
+  labelBg: 'rgba(255, 253, 248, 0.96)',
+  labelFg: '#101713',
+  furniture: '#26332c',
+  furnitureFaint: '#3e4c43',
+  border: 'rgba(40, 48, 40, 0.45)',
+  miniBase: 'rgba(255, 253, 246, 0.98)',
+  miniWater: '#a7cbd6',
+  miniDistrict: '#d6ddbd',
+  miniRiver: '#79b8c8',
+  miniBuilding: '#8a8d7e',
+  miniRoadMajor: '#b6ae98',
+  miniRoad: '#cbc3ae',
+  miniBridge: '#5f9db0',
+  miniScenic: '#8e9688',
+  miniCentre: '#8a5a0a',
+  miniCentreMinor: '#a86a00',
+  northBg: 'rgba(255, 255, 255, 0.96)',
+  northFg: '#101713'
+};
+
+function activeMapPalette(): MapPalette {
+  return getTheme() === 'light' ? LIGHT_MAP_PALETTE : DARK_MAP_PALETTE;
+}
 
 export interface GameHud {
   speed: HTMLElement | null;
@@ -102,10 +232,11 @@ interface DialogueOption {
 }
 
 interface FootInteraction {
-  kind: 'vehicle' | 'site' | 'giver' | 'person' | 'armour' | 'service' | 'warden' | 'fuel' | 'transit' | 'rail';
+  kind: 'vehicle' | 'site' | 'property' | 'giver' | 'person' | 'armour' | 'service' | 'warden' | 'fuel' | 'transit' | 'rail';
   label: string;
   vehicle?: VehicleRig;
   site?: CitySite;
+  property?: PropertyListing;
   mission?: MissionDef;
   person?: { name: string; line: string };
   armour?: ArmourPickup;
@@ -207,6 +338,9 @@ interface HudElements {
   fuelRow: HTMLElement | null;
   fuelFill: HTMLElement | null;
   fuelText: HTMLElement | null;
+  nitroRow: HTMLElement | null;
+  nitroFill: HTMLElement | null;
+  nitroText: HTMLElement | null;
   money: HTMLElement | null;
   bankBalance: HTMLElement | null;
   wanted: HTMLElement | null;
@@ -276,6 +410,8 @@ interface SavedResumeState {
 
 interface ProgressSaveData {
   version: 1;
+  /** Local/cloud timestamp used to choose the newer save on sign-in. */
+  savedAt?: number;
   money: number;
   loanBalance: number;
   missions: MissionProgressSnapshot;
@@ -286,6 +422,8 @@ interface ProgressSaveData {
   appearanceCustomized?: boolean;
   occupationBonusKey?: string;
   vehicleStates?: Record<string, SavedVehicleState>;
+  /** Optional so pre-property saves still load. Only owned ids are persisted. */
+  properties?: { owned: string[]; homeId?: string | null };
   resume?: SavedResumeState;
 }
 
@@ -322,13 +460,11 @@ const INTERIOR_GROUND = 0.02;
 const INTERIOR_CEILING = 3.8;
 const RESPAWN_DELAY = 4.5;
 const DEATH_FEE = 75;
-const LAPO_LOAN_AMOUNT = 500;
-const LAPO_REPAYMENT_AMOUNT = 600;
+const MICROFINANCE_LOAN_AMOUNT = 500;
+const MICROFINANCE_REPAYMENT_AMOUNT = 600;
 const FUEL_PRICE_PER_UNIT = 4;
 const FUEL_USE_PER_METER = 0.0045;
 const DANFO_FARE = 100;
-const BANK_BALANCE_KEY = '9ja-roam.bank-balance';
-const PROGRESS_SAVE_KEY = '9ja-roam.progress.v1';
 const STARTING_BANK_BALANCE = 2000;
 const TRAIN_FARE = 250;
 
@@ -389,6 +525,9 @@ export class Game {
   private bankStorageAvailable = true;
   private progressStorageAvailable = true;
   private progressAutosaveTimer = 0;
+  private cloudSaveTimer: number | null = null;
+  private cloudLoadPromise: Promise<void> = Promise.resolve();
+  private cloudReady = true;
   private resumeRestored = false;
   private appearanceCustomized = false;
   private fuelWarned = false;
@@ -408,6 +547,9 @@ export class Game {
   private wasSeen = false;
   private escapeNotified = false;
   private looted = new Set<string>();
+  /** Houses the player owns, and the one used as the death respawn point. */
+  private ownedProperties = new Set<string>();
+  private homePropertyId: string | null = null;
   private currentInteraction: FootInteraction | null = null;
   private currentInteriorPoint: InteriorPointDef | null = null;
   private toastTimer = 0;
@@ -434,6 +576,9 @@ export class Game {
   private eulerScratch = new THREE.Euler();
 
   private carSpeed = 0;
+  /** Smoothed nitro input (0..1) and the short lockout after the pool empties. */
+  private nitroBoostInput = 0;
+  private nitroCooldown = 0;
   private carYaw = Math.PI;
   private elapsed = 0;
   private fps = 60;
@@ -472,8 +617,17 @@ export class Game {
   private mapPinchDistance = 0;
   private mapPinchGesture = false;
   private pinnedWaypoint: THREE.Vector3 | null = null;
-  private dprCap = IS_ANDROID ? 2.2 : 2;
+  // Sharp enough for a 2.5-3x phone panel without paying full 3x fill rate.
+  // The old 1.5-1.6 cap was what made the game look soft; the culling and mesh
+  // fixes elsewhere now give us the headroom to raise it again.
+  private dprCap = IS_ANDROID ? 1.9 : 2;
   private perfTimer = 0;
+  // Every static shop/door lamp used to stay visible, so a night frame paid for
+  // 30+ point lights in every material shader. Only a handful near the player
+  // are enabled now; the rest of the street glow is cheap emissive geometry.
+  private pointLights: THREE.PointLight[] = [];
+  private lightBudgetPos = new THREE.Vector3();
+  private lightBudgetCandidates: Array<{ light: THREE.PointLight; distance: number }> = [];
   private swimming = false;
   private waterWarned = false;
   private hemisphereLight!: THREE.HemisphereLight;
@@ -504,6 +658,10 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, hud: GameHud) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
+      // The 3D stage is always opaque: UI theme colours must never bleed into
+      // the sky, and skipping alpha/stencil saves fill rate on phones.
+      alpha: false,
+      stencil: false,
       antialias: !IS_ANDROID,
       powerPreference: 'high-performance',
       // Never compile the world shaders as mediump. With mediump vertex
@@ -520,6 +678,16 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
+
+    // A small pre-filtered studio environment gives clear-coated car paint and
+    // glass something to reflect. Without it, metallic materials render nearly
+    // black under ACES tone mapping and every car looks like a matte block.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    room.dispose();
+    pmrem.dispose();
 
     // A 0.1 near plane only leaves 4,800:1 of depth range at 480 m, which made
     // the big airport apron z-fight with the ground from the air. The chase
@@ -619,7 +787,8 @@ export class Game {
     const bike = createBike(0xd43a2a);
     const sport = createSportCar(0xffb31a);
     const sport2 = createSportCar(0x2f6fd0);
-    this.drivableVehicles.push(sedan, keke, bike, danfo, sport, sport2);
+    const azure = createAzureGTCar(0x1e6fd8);
+    this.drivableVehicles.push(sedan, keke, bike, danfo, sport, sport2, azure);
     for (const [index, vehicle] of this.drivableVehicles.entries()) {
       const parkingSpace = this.city.parkingSpaces[index];
       if (!parkingSpace) throw new Error(`Missing starter parking space for vehicle ${index}`);
@@ -672,7 +841,7 @@ export class Game {
 
     this.interiors = new Interiors(this.scene, this.city);
     this.trains = new TrainService(this.scene, this.city);
-    this.traffic = new Traffic(this.scene, this.city, IS_ANDROID ? 16 : undefined);
+    this.traffic = new Traffic(this.scene, this.city, IS_ANDROID ? 10 : 40);
     this.traffic.onCrash = (position, speed) => this.onTrafficCrash(position, speed);
     this.traffic.onWreck = (position, yaw) => {
       this.pedestrians.ejectDriver(position, yaw);
@@ -693,15 +862,25 @@ export class Game {
       );
       if (distance < 45) this.showToast('VEHICLE WRECKED \u00b7 DRIVER BAILED OUT');
     };
-    this.pedestrians = new Pedestrians(this.scene, this.city, IS_ANDROID ? 20 : 60);
+    this.pedestrians = new Pedestrians(this.scene, this.city, IS_ANDROID ? 12 : 40);
     this.streetPeople = new StreetPeople(this.scene, this.city);
     this.planes = new Planes(this.scene);
-    this.birds = new Birds(this.scene, IS_ANDROID ? 8 : 20);
+    this.birds = new Birds(this.scene, IS_ANDROID ? 5 : 12);
     const callbacks = this.makeCombatCallbacks();
     this.interiors.setKilledCallback((position) => callbacks.onCivilianKilled(position));
     this.pedestrians.setKilledCallback((position) => callbacks.onCivilianKilled(position));
     this.thugs = new Thugs(this.scene, this.city, THUG_SPAWNS, callbacks);
     this.police = new Police(this.scene, this.city, callbacks);
+
+    // Snapshot the static shop/door/interior point lights once the whole world
+    // exists. Traffic's small moving street-lamp pool is tagged and left to its
+    // own nearest-lamp logic, so the budget only culls the static lights.
+    this.scene.traverse((object) => {
+      const light = object as THREE.PointLight;
+      if (light.isPointLight && !light.userData.isStreetLamp) {
+        this.pointLights.push(light);
+      }
+    });
 
     this.input = new Input(document.getElementById('controls') as HTMLElement, canvas);
     this.input.onPause = (paused) => this.setPaused(paused);
@@ -715,6 +894,11 @@ export class Game {
     this.worldMapElement = byId('world-map');
     const worldMapCanvas = document.getElementById('world-map-canvas') as HTMLCanvasElement | null;
     if (worldMapCanvas) this.worldMapCtx = worldMapCanvas.getContext('2d');
+    subscribeTheme(() => {
+      this.minimapDrawnAt = -1;
+      this.drawMinimap();
+      this.drawWorldMap();
+    });
     const minimap = hud.minimap;
     if (minimap) {
       const cancelTapOpen = (): void => {
@@ -922,6 +1106,9 @@ export class Game {
       fuelRow: byId('car-fuel-row'),
       fuelFill: byId('car-fuel-fill'),
       fuelText: byId('car-fuel-text'),
+      nitroRow: byId('car-nitro-row'),
+      nitroFill: byId('car-nitro-fill'),
+      nitroText: byId('car-nitro-text'),
       clockTime: byId('clock-time'),
       clockPeriod: byId('clock-period'),
       clockPhase: byId('clock-phase'),
@@ -950,8 +1137,9 @@ export class Game {
       deathButton: byId('death-button')
     };
 
-    this.loadBankBalance();
-    this.loadProgress();
+    // Progress is loaded in setUser(), once the profile id that owns the save
+    // is known. Loading here would make the first account on a device inherit
+    // whatever save happened to be in local storage.
     this.ui.deathButton?.addEventListener('click', () => this.respawn());
     this.ui.dialog?.addEventListener('click', (event) => {
       if (event.target === this.ui.dialog) this.closeDialogue();
@@ -974,17 +1162,56 @@ export class Game {
     // Swiping the app away fires visibilitychange/pagehide rather than a clean
     // close. Persist synchronously so the next launch resumes at this exact spot.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') this.saveProgress();
+      if (document.visibilityState === 'hidden') {
+        this.saveProgress();
+        void this.flushCloudSave();
+      }
     });
-    window.addEventListener('pagehide', () => this.saveProgress());
-    window.addEventListener('beforeunload', () => this.saveProgress());
+    window.addEventListener('pagehide', () => {
+      this.saveProgress();
+      void this.flushCloudSave();
+    });
+    window.addEventListener('beforeunload', () => {
+      this.saveProgress();
+      void this.flushCloudSave();
+    });
 
     this.setHint('Drag MOVE to walk \u00b7 every button is labelled \u00b7 tap PAUSE for the full controls');
   }
 
   /** Attach the authenticated profile before the first frame runs. */
   setUser(user: UserProfile): void {
+    const previousUser = this.user;
+    const userChanged = !previousUser || previousUser.id !== user.id;
+
+    // Persist the outgoing profile before touching state that belongs to the
+    // incoming one. applyExitSite() also saves, but only when the player is
+    // currently indoors.
+    if (userChanged && previousUser) {
+      if (this.inside) this.applyExitSite();
+      this.recoverOnFoot();
+      this.saveProgress();
+      if (this.cloudSaveTimer !== null) {
+        window.clearTimeout(this.cloudSaveTimer);
+        this.cloudSaveTimer = null;
+      }
+      void this.flushCloudSave();
+    }
+
     this.user = user;
+    if (userChanged) {
+      // Block cloud writes until the incoming profile's cloud save has been
+      // compared with the local one, otherwise stale local data can overwrite
+      // a newer remote save.
+      this.cloudReady = user.isGuest;
+      this.resetProgressRuntimeState();
+      this.migrateLegacySaves();
+      this.loadBankBalance();
+      this.loadProgress();
+      this.cloudLoadPromise = user.isGuest
+        ? Promise.resolve()
+        : this.loadCloudProgressFor(user.id);
+    }
 
     // A full creator look saved on the account wins over the quick persona
     // preset. Progress saves still win when they carry a customised look, so a
@@ -1111,16 +1338,21 @@ export class Game {
 
   start(): void {
     if (this.running) return;
-    this.running = true;
-    this.lastTime = performance.now();
-    // Capture the restored state immediately, including the first spawn for a
-    // brand-new player. Later autosaves and app-exit hooks keep it current.
-    this.saveProgress();
-    if (this.resumeRestored) {
-      this.showToast('PROGRESS RESTORED');
-      this.setHint('RESUMED FROM YOUR LAST SPOT · keep exploring Kano');
-    }
-    requestAnimationFrame((t) => this.loop(t));
+    // Signed-in players wait for the cloud save comparison before the first
+    // frame, so gameplay never overwrites newer remote progress.
+    void this.cloudLoadPromise.then(() => {
+      if (this.running) return;
+      this.running = true;
+      this.lastTime = performance.now();
+      // Capture the restored state immediately, including the first spawn for a
+      // brand-new player. Later autosaves and app-exit hooks keep it current.
+      this.saveProgress();
+      if (this.resumeRestored) {
+        this.showToast('PROGRESS RESTORED');
+        this.setHint('RESUMED FROM YOUR LAST SPOT · keep exploring Kano');
+      }
+      requestAnimationFrame((t) => this.loop(t));
+    });
   }
 
   get isPaused(): boolean {
@@ -1196,14 +1428,50 @@ export class Game {
     this.update(dt);
     this.updateMultiplayer(dt);
     this.updateClock();
+    this.updatePointLightBudget();
     this.renderer.render(this.scene, this.camera);
     this.adaptResolution(rawDt);
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  /**
+   * The city used to keep every shop/door/interior point light visible, so each
+   * fragment shaded 25+ static lights on top of the street-lamp pool. Only the
+   * handful nearest the player are enabled now; the count stays at the budget
+   * while moving, so materials do not recompile every frame.
+   */
+  private updatePointLightBudget(): void {
+    const budget = IS_ANDROID ? 4 : 6;
+    const origin = this.mode === 'drive' && this.activeVehicle
+      ? this.activeVehicle.group.position
+      : this.player.group.position;
+    const candidates = this.lightBudgetCandidates;
+    candidates.length = 0;
+    for (const light of this.pointLights) {
+      // Respect hidden ancestors (e.g. the city while indoors) so a light the
+      // player cannot see never steals a slot from one they can.
+      let node: THREE.Object3D | null = light;
+      let renderable = true;
+      while (node) {
+        if (!node.visible) { renderable = false; break; }
+        node = node.parent;
+      }
+      if (!renderable) { light.visible = false; continue; }
+      light.getWorldPosition(this.lightBudgetPos);
+      candidates.push({ light, distance: this.lightBudgetPos.distanceToSquared(origin) });
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    const visible = Math.min(budget, candidates.length);
+    for (let i = 0; i < candidates.length; i += 1) {
+      candidates[i].light.visible = i < visible;
+    }
+  }
+
   private adaptResolution(dt: number): void {
     this.perfTimer += dt;
-    if (this.perfTimer < 2) return;
+    // React every 1.5s instead of 2s, and trim in slightly bigger steps, so a
+    // struggling device settles instead of staying laggy for several seconds.
+    if (this.perfTimer < 1.5) return;
     this.perfTimer = 0;
     const dpr = this.renderer.getPixelRatio();
     // Never render below CSS resolution on a phone: a sub-1 ratio turns the
@@ -1212,20 +1480,18 @@ export class Game {
     // the upscale is exactly what made the game look soft. 2.2 is around native
     // for a 2.75-DPR panel without the fill cost of full 2.5.
     //
-    // Measurements on the Mi 11: ~34 fps at 1.5, ~32 at 2.0, ~24 at 2.5. The
-    // old adaptive loop dropped to 1.4 whenever fps < 30 and then never climbed
-    // back because recovery needed 55 fps, which the phone never reaches. So
-    // the resolution only ever fell. Now it starts at 2.2 and may trim to 1.8
-    // only for genuinely bad frames; it does not oscillate back up.
-    const minDpr = IS_ANDROID ? 1.8 : 1;
-    const maxDpr = Math.min(window.devicePixelRatio || 1, IS_ANDROID ? 2.2 : 2);
-    const lowFps = IS_ANDROID ? 24 : 28;
-    const highFps = IS_ANDROID ? 34 : 54;
+    // Start sharp, then only trim resolution for genuinely bad frames. 1.6 is
+    // the floor on Android: below that the upscale is visibly blurry again.
+    // Desktop stays at full native when it can hold 54 fps.
+    const minDpr = IS_ANDROID ? 1.6 : 1.5;
+    const maxDpr = Math.min(window.devicePixelRatio || 1, IS_ANDROID ? 2.1 : 2);
+    const lowFps = IS_ANDROID ? 26 : 32;
+    const highFps = IS_ANDROID ? 32 : 54;
     if (this.fps < lowFps && dpr > minDpr + 0.01) {
-      this.dprCap = Math.max(minDpr, dpr - 0.1);
+      this.dprCap = Math.max(minDpr, dpr - 0.12);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.dprCap));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    } else if (!IS_ANDROID && this.fps > highFps && dpr < maxDpr - 0.01) {
+    } else if (this.fps > highFps && dpr < maxDpr - 0.01) {
       this.dprCap = Math.min(maxDpr, dpr + 0.1);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.dprCap));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -1330,17 +1596,26 @@ export class Game {
     const dawnSky = new THREE.Color(0xf19a69);
     const sky = nightSky.lerp(daySky, daylight).lerp(dawnSky, clamp(twilight, 0, 1) * 0.72);
     const dayFog = new THREE.Color(0xc4d9ea);
-    const nightFog = new THREE.Color(0x25364b);
+    const nightFog = new THREE.Color(0x101a2b);
     const fog = nightFog.lerp(dayFog, daylight).lerp(dawnSky, clamp(twilight, 0, 1) * 0.36);
     (this.scene.background as THREE.Color).copy(sky);
     (this.scene.fog as THREE.Fog).color.copy(fog);
-    this.hemisphereLight.intensity = 0.78 + daylight * 0.52;
-    this.hemisphereLight.color.set(0xd9ecff).lerp(new THREE.Color(0x8fa6d0), 1 - daylight);
-    this.hemisphereLight.groundColor.set(0x7a6a52).lerp(new THREE.Color(0x172338), 1 - daylight);
-    this.sunLight.intensity = 0.04 + daylight * 2.66;
+    // The old night values kept ~2.0 units of ambient + moon light AND the full
+    // studio environment map, so the world stayed daylight-bright behind a dark
+    // sky. Night now gets a fraction of the ambient, a much dimmer environment,
+    // and a lower exposure: streetlights, shop signs and headlights carry the
+    // scene instead of a hidden "sun".
+    this.hemisphereLight.intensity = 0.18 + daylight * 1.12;
+    this.hemisphereLight.color.set(0xd9ecff).lerp(new THREE.Color(0x4a5f85), 1 - daylight);
+    this.hemisphereLight.groundColor.set(0x7a6a52).lerp(new THREE.Color(0x0a0f18), 1 - daylight);
+    this.sunLight.intensity = 0.02 + daylight * 2.68;
     this.sunLight.color.set(0xfff4dc).lerp(new THREE.Color(0xffa45c), clamp(twilight, 0, 1));
-    this.moonLight.intensity = 0.7 + (1 - daylight) * 0.45;
-    this.renderer.toneMappingExposure = 0.92 + daylight * 0.24;
+    // A low sun throws useless stretched shadows and doubles the draw calls
+    // for every casting mesh, so stop rendering them outside useful daylight.
+    this.sunLight.castShadow = !IS_ANDROID && daylight > 0.15;
+    this.moonLight.intensity = 0.22 * (1 - daylight);
+    this.scene.environmentIntensity = 0.06 + daylight * 0.49;
+    this.renderer.toneMappingExposure = 0.72 + daylight * 0.44;
   }
 
   private update(dt: number): void {
@@ -1489,7 +1764,19 @@ export class Game {
       }
       this.pedestrians.update(dt, this.city, playerPosition, vehiclePosition);
       this.birds.update(dt, playerPosition, !this.nightMode && !this.inside);
-      this.streetPeople.update(dt);
+      this.streetPeople.update(dt, playerPosition);
+      // Parked/showcase rigs are detailed models. Only the active vehicle and
+      // its neighbours need to be drawn; the rest still exist for collision,
+      // purchase and save logic.
+      const parkedRangeSq = IS_ANDROID ? 90 * 90 : 140 * 140;
+      for (const vehicle of this.drivableVehicles) {
+        if (vehicle === this.activeVehicle) {
+          vehicle.group.visible = true;
+          continue;
+        }
+        vehicle.group.visible =
+          vehicle.group.position.distanceToSquared(playerPosition) < parkedRangeSq;
+      }
       this.thugs.update(
         dt,
         playerPosition,
@@ -1574,7 +1861,6 @@ export class Game {
     // foot, even if a teleport/debug path skipped the normal landing handler.
     if (this.parachuteMesh?.visible) this.parachuteMesh.visible = false;
     const state = this.input.state;
-    const mag = Math.min(1, Math.hypot(state.moveX, state.moveY));
     const axis = roadAxisForYaw(this.player.yaw);
     const swim = this.swimming || this.city.waterAt(
       this.player.group.position.x,
@@ -1582,7 +1868,10 @@ export class Game {
       axis,
       this.player.group.position.y
     ) !== null;
-    const sprint = !swim && !this.player.crouched && (state.sprintHeld || mag > 0.92);
+    // Running is an explicit action (Shift / SPRINT). Pushing the stick all the
+    // way used to sprint automatically, which meant walking was unreachable on
+    // keyboard and the run button appeared to do nothing.
+    const sprint = !swim && !this.player.crouched && state.sprintHeld;
     this.player.update(
       dt,
       { x: state.moveX * (swim ? 0.55 : 1), y: state.moveY * (swim ? 0.55 : 1), sprint },
@@ -1687,8 +1976,7 @@ export class Game {
 
   private updateInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
     const state = this.input.state;
-    const mag = Math.min(1, Math.hypot(state.moveX, state.moveY));
-    const sprint = !this.player.crouched && (state.sprintHeld || mag > 0.92);
+    const sprint = !this.player.crouched && state.sprintHeld;
     this.player.update(dt, { x: state.moveX, y: state.moveY, sprint }, this.camYaw);
     const colliders = this.interiors.activeColliders;
     pushOutColliders(colliders, this.player.group.position, this.player.crouched ? 0.28 : 0.34);
@@ -1753,7 +2041,7 @@ export class Game {
       return;
     }
 
-    const isBike = car.length < 2.5;
+    const isBike = isMotorcycle(car);
     if (car.access) {
       this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
       this.player.group.rotation.y = this.carYaw;
@@ -1768,15 +2056,46 @@ export class Game {
     if (state.gasHeld && fuel <= 0 && !this.fuelWarned) {
       this.fuelWarned = true;
       this.showToast('OUT OF FUEL');
-      this.setHint('Engine stopped · walk to an NNPC station or find another ride');
+      this.setHint('Engine stopped · walk to an National Fuel station or find another ride');
     }
     const fuelStartPosition = this.fuelStart.copy(car.group.position);
     // Dedicated REVERSE button, plus pulling the stick back while on the gas.
     const reverse = state.reverseHeld || (gas && state.moveY > 0.35);
     const steer = Math.abs(state.moveX) > 0.12 ? state.moveX : 0;
     const handbrake = state.dHeld || state.sprintHeld;
-    const accel = isBike ? 11.5 : car.maxSpeed && car.maxSpeed > CAR_MAX ? 12.5 : CAR_ACCEL;
-    const maxSpeed = car.maxSpeed ?? (isBike ? 26 : CAR_MAX);
+
+    // ── Nitro ───────────────────────────────────────────────────────────────
+    // Smoothed input gives the boost a quick 0.2 s spool-up instead of a hard
+    // on/off switch. The pool refills slowly while cruising and locks for a
+    // quarter second when it runs dry so players cannot stutter the button.
+    const nitroMax = car.nitroMax ?? 1;
+    const nitroPool = car.nitro ?? nitroMax;
+    this.nitroCooldown = Math.max(0, this.nitroCooldown - dt);
+    const wantBoost =
+      state.nitroHeld && gas && !reverse && !handbrake &&
+      nitroPool > 0 && this.nitroCooldown <= 0 && !isBike;
+    const boostRate = 5 * dt;
+    this.nitroBoostInput = wantBoost
+      ? Math.min(1, this.nitroBoostInput + boostRate)
+      : Math.max(0, this.nitroBoostInput - boostRate);
+    if (this.nitroBoostInput > 0.01) {
+      car.nitro = Math.max(0, nitroPool - dt * this.nitroBoostInput);
+      if ((car.nitro ?? 0) <= 0.001) this.nitroCooldown = 0.25;
+    } else {
+      car.nitro = Math.min(nitroMax, nitroPool + dt * 0.05);
+    }
+
+    const accel = (isBike ? 11.5 : car.maxSpeed && car.maxSpeed > CAR_MAX ? 12.5 : CAR_ACCEL)
+      + 15 * this.nitroBoostInput;
+    const maxSpeed = (car.maxSpeed ?? (isBike ? 26 : CAR_MAX)) + 12 * this.nitroBoostInput;
+    const flames = car.group.userData.boostFlames as THREE.Group | undefined;
+    if (flames) {
+      flames.visible = this.nitroBoostInput > 0.05;
+      if (flames.visible) {
+        const flicker = 0.85 + Math.sin(this.elapsed * 42) * 0.15;
+        flames.scale.set(1, 0.5 + this.nitroBoostInput * flicker, 1);
+      }
+    }
 
     if (reverse) this.carSpeed = Math.max(CAR_MAX_REVERSE, this.carSpeed - CAR_BRAKE * dt);
     else if (gas) this.carSpeed = Math.min(maxSpeed, this.carSpeed + accel * dt);
@@ -1855,7 +2174,7 @@ export class Game {
       if (car.fuel <= 0 && !this.fuelWarned) {
         this.fuelWarned = true;
         this.showToast('OUT OF FUEL');
-        this.setHint('Engine stopped · walk to an NNPC station or find another ride');
+        this.setHint('Engine stopped · walk to an National Fuel station or find another ride');
       }
     }
 
@@ -2183,7 +2502,7 @@ export class Game {
     }
     options.push({ label: 'LEAVE', action: () => this.closeDialogue() });
     this.showDialogue(
-      'NNPC Filling Station',
+      'National Fuel Station',
       `Fuel: ${Math.floor(fuel)} / ${capacity} L\nPrice: ₦${this.fuelPriceLabel()} per litre\nChoose a fill amount.`,
       options
     );
@@ -2222,7 +2541,7 @@ export class Game {
     }
     const price = this.fuelCost(amount);
     this.showDialogue(
-      'NNPC Filling Station',
+      'National Fuel Station',
       `Jerrycan: ${amount} L\nPrice: \u20a6${price.toLocaleString('en-NG')}\n\nRefill the nearby vehicle?`,
       [
         {
@@ -2343,7 +2662,7 @@ export class Game {
     this.resetActionTracking();
     this.carSpeed = 0;
     this.carYaw = vehicle.group.rotation.y;
-    const isBike = vehicle.length < 2.5;
+    const isBike = isMotorcycle(vehicle);
     this.camDist = isBike ? 2.2 : 5.4;
     this.camPitch = isBike ? 0.16 : 0.22;
     this.camYaw = this.carYaw + Math.PI;
@@ -2465,7 +2784,7 @@ export class Game {
 
     if (fall.deployed) {
       // Canopy flight: a slow, floaty descent that can be steered, exactly the
-      // GTA-style glide. Pulling the stick down dives a little faster.
+      // Open-world-style glide. Pulling the stick down dives a little faster.
       fall.verticalSpeed += ((-4.2 - tilt * 1.6) - fall.verticalSpeed) * Math.min(1, dt * 1.6);
       fall.forwardSpeed += ((9 + tilt * 2.5) - fall.forwardSpeed) * Math.min(1, dt * 0.9);
       fall.heading -= steer * 0.9 * dt;
@@ -2932,6 +3251,14 @@ export class Game {
   private beginSiteEnter(site: CitySite): void {
     if (this.mode !== 'foot' || this.inside || this.siteSeq) return;
     if (this.entryCooldown > 0) return;
+    if (this.ownedProperties.has(site.id)) {
+      this.homePropertyId = site.id;
+      if (this.health.hp < this.health.maxHp) {
+        restoreHealth(this.health);
+        this.showToast('HOME · FULLY HEALED');
+      }
+      this.saveProgress();
+    }
     const groundY = this.city.groundHeightAt(site.entranceX, site.entranceZ);
     this.siteSeq = {
       site,
@@ -3117,6 +3444,26 @@ export class Game {
       }
     }
 
+    let nearestProperty: PropertyListing | null = null;
+    let nearestPropertyDistance = 3.6;
+    for (const property of this.city.properties) {
+      const distance = Math.hypot(position.x - property.entranceX, position.z - property.entranceZ);
+      if (distance < nearestPropertyDistance) {
+        nearestPropertyDistance = distance;
+        nearestProperty = property;
+      }
+    }
+    if (nearestProperty) {
+      const owned = this.ownedProperties.has(nearestProperty.siteId);
+      return {
+        kind: 'property',
+        label: owned
+          ? `${this.homePropertyId === nearestProperty.siteId ? 'ENTER HOME' : 'ENTER'} · ${nearestProperty.label}`
+          : `BUY ${nearestProperty.label} · ₦${nearestProperty.price.toLocaleString('en-NG')}`,
+        property: nearestProperty
+      };
+    }
+
     let nearestSite: CitySite | null = null;
     let nearestSiteDistance = 3.4;
     for (const site of this.city.sites) {
@@ -3228,6 +3575,10 @@ export class Game {
     }
     if (interaction.kind === 'rail' && interaction.railStation) {
       this.openTrainRoute(interaction.railStation);
+      return;
+    }
+    if (interaction.kind === 'property' && interaction.property) {
+      this.handleProperty(interaction.property);
       return;
     }
     if (interaction.kind === 'site' && interaction.site) {
@@ -3445,8 +3796,8 @@ export class Game {
   }
 
   private openLapoOffice(point: InteriorPointDef): void {
-    const loanAmount = LAPO_LOAN_AMOUNT.toLocaleString('en-NG');
-    const repaymentAmount = LAPO_REPAYMENT_AMOUNT.toLocaleString('en-NG');
+    const loanAmount = MICROFINANCE_LOAN_AMOUNT.toLocaleString('en-NG');
+    const repaymentAmount = MICROFINANCE_REPAYMENT_AMOUNT.toLocaleString('en-NG');
     const outstanding = this.loanBalance.toLocaleString('en-NG');
     const body = this.loanBalance > 0
       ? `${point.npcLine ?? 'Welcome.'}\n\nOutstanding game loan: \u20a6${outstanding}.`
@@ -3461,7 +3812,7 @@ export class Game {
           action: () => this.takeLapoLoan()
         }];
     options.push({ label: 'LEAVE', action: () => this.closeDialogue() });
-    this.showDialogue(point.npcName ?? 'LAPO Agent', body, options);
+    this.showDialogue(point.npcName ?? 'Microfinance Agent', body, options);
   }
 
   private takeLapoLoan(): void {
@@ -3469,11 +3820,11 @@ export class Game {
       this.setHint('Repay your current game loan before borrowing again');
       return;
     }
-    this.money += LAPO_LOAN_AMOUNT;
-    this.loanBalance = LAPO_REPAYMENT_AMOUNT;
+    this.money += MICROFINANCE_LOAN_AMOUNT;
+    this.loanBalance = MICROFINANCE_REPAYMENT_AMOUNT;
     this.saveProgress();
     this.audio.pickup();
-    this.showToast(`GAME LOAN RECEIVED \u00b7 +\u20a6${LAPO_LOAN_AMOUNT}`);
+    this.showToast(`GAME LOAN RECEIVED \u00b7 +\u20a6${MICROFINANCE_LOAN_AMOUNT}`);
     this.closeDialogue();
   }
 
@@ -3619,6 +3970,48 @@ export class Game {
     }, `${WEAPONS[id].name} added to your collection`);
   }
 
+  /** Keep street-side sale boards in sync with the active profile's ownership. */
+  private updatePropertySigns(): void {
+    for (const [siteId, sign] of Object.entries(this.city.propertySigns)) {
+      sign.visible = !this.ownedProperties.has(siteId);
+    }
+  }
+
+  private handleProperty(property: PropertyListing): void {
+    if (this.ownedProperties.has(property.siteId)) {
+      const site = this.city.sites.find((candidate) => candidate.id === property.siteId);
+      if (site) this.beginSiteEnter(site);
+      return;
+    }
+    this.showDialogue(
+      property.label,
+      `${property.district} · ₦${property.price.toLocaleString('en-NG')}. Owners can enter any time, heal fully, and respawn here.`,
+      [
+        {
+          label: `BUY · ₦${property.price.toLocaleString('en-NG')}`,
+          action: () => this.buyProperty(property)
+        },
+        { label: 'LEAVE', action: () => this.closeDialogue() }
+      ]
+    );
+  }
+
+  private buyProperty(property: PropertyListing): void {
+    if (this.ownedProperties.has(property.siteId)) return;
+    if (this.money < property.price) {
+      this.setHint(`Not enough naira — ${property.label} costs ₦${property.price.toLocaleString('en-NG')}`);
+      return;
+    }
+    this.purchase(property.price, () => {
+      this.ownedProperties.add(property.siteId);
+      this.homePropertyId = property.siteId;
+      this.updatePropertySigns();
+      restoreHealth(this.health);
+    }, `${property.label} IS YOURS · HOME SET`);
+    this.player.velocity.set(0, 0, 0);
+    this.currentInteraction = null;
+  }
+
   private healFor(amount: number, cost: number, message: string): void {
     if (this.health.hp >= this.health.maxHp) {
       this.setHint('Health is already full');
@@ -3642,9 +4035,163 @@ export class Game {
     return true;
   }
 
-  private loadBankBalance(): void {
+  /** Clear all profile-owned state before loading another user's save. */
+  private resetProgressRuntimeState(): void {
+    this.money = 150;
+    this.bankBalance = STARTING_BANK_BALANCE;
+    this.bankStorageAvailable = true;
+    this.progressStorageAvailable = true;
+    this.progressAutosaveTimer = 0;
+    this.loanBalance = 0;
+    this.occupationBonusKey = '';
+    this.looted.clear();
+    this.ownedProperties.clear();
+    this.homePropertyId = null;
+    this.missions.reset();
+    this.weapons.reset();
+    this.player.setAppearance(DEFAULT_PLAYER_APPEARANCE);
+    this.player.setWeapon('pistol');
+    this.player.group.position.copy(SPAWN);
+    this.player.faceYaw(Math.PI);
+    this.player.velocity.set(0, 0, 0);
+    this.player.group.visible = true;
+    this.player.setRiding(false);
+    this.player.setAiming(false);
+    this.health = createHealth(PLAYER_MAX_HP);
+    this.armour = 0;
+    this.wanted = 0;
+    this.chutes = 0;
+    this.dead = false;
+    this.respawnTimer = 0;
+    this.resumeRestored = false;
+    this.appearanceCustomized = false;
+    this.inside = false;
+    this.activeInterior = null;
+    this.siteSeq = null;
+    this.transitSeq = null;
+    this.entryCooldown = 0;
+    this.autoEntryLock = false;
+    this.fuelWarned = false;
+    this.waterWarned = false;
+    this.nitroBoostInput = 0;
+    this.nitroCooldown = 0;
+    this.carSpeed = 0;
+    this.gameClockMs = Date.now();
+    this.pinnedWaypoint = null;
+
+    for (const [index, vehicle] of this.drivableVehicles.entries()) {
+      const parkingSpace = this.city.parkingSpaces[index];
+      if (parkingSpace) {
+        vehicle.group.position.set(parkingSpace.x, parkingSpace.surfaceY, parkingSpace.z);
+        vehicle.group.rotation.y = parkingSpace.yaw;
+      }
+      ensureRigHealth(vehicle);
+      vehicle.maxFuel = 100;
+      vehicle.fuel = 100;
+      vehicle.health = vehicle.maxHealth;
+      vehicle.nitro = 1;
+      vehicle.burning = 0;
+      vehicle.wrecked = false;
+      vehicle.pitch = 0;
+      vehicle.roll = 0;
+      vehicle.altitude = 0;
+      vehicle.verticalSpeed = 0;
+      vehicle.rotorSpeed = 0;
+      if (vehicle.driver) vehicle.driver.visible = true;
+    }
+    this.updatePropertySigns();
+  }
+
+  private migrateLegacySaves(): void {
+    if (!this.user) return;
     try {
-      const saved = window.localStorage.getItem(BANK_BALANCE_KEY);
+      migrateLegacySaveKeys(window.localStorage, this.user.id);
+    } catch (error) {
+      console.error('Unable to migrate the legacy device-wide save.', error);
+    }
+  }
+
+  private async loadCloudProgressFor(userId: string): Promise<void> {
+    try {
+      const envelope = await readCloudSave(userId);
+      if (!envelope || this.user?.id !== userId) return;
+
+      let cloudData: unknown;
+      try {
+        cloudData = JSON.parse(envelope.json);
+      } catch {
+        return;
+      }
+      if (!cloudData || typeof cloudData !== 'object') return;
+
+      const localRaw = window.localStorage.getItem(scopedProgressSaveKey(userId));
+      let localSavedAt = 0;
+      if (localRaw) {
+        try {
+          const local = JSON.parse(localRaw) as { savedAt?: unknown };
+          if (typeof local.savedAt === 'number' && Number.isFinite(local.savedAt)) {
+            localSavedAt = local.savedAt;
+          }
+        } catch {
+          localSavedAt = 0;
+        }
+      }
+      if (envelope.savedAt <= localSavedAt || this.user?.id !== userId) return;
+
+      window.localStorage.setItem(scopedProgressSaveKey(userId), envelope.json);
+      this.resetProgressRuntimeState();
+      this.loadProgress();
+    } catch (error) {
+      console.warn('9ja Roam · cloud progress load failed:', error);
+    } finally {
+      if (this.user?.id === userId) {
+        this.cloudReady = true;
+        this.scheduleCloudSave();
+      }
+    }
+  }
+
+  private scheduleCloudSave(): void {
+    const user = this.user;
+    if (!user || user.isGuest || !this.cloudReady) return;
+    if (this.cloudSaveTimer !== null) window.clearTimeout(this.cloudSaveTimer);
+    this.cloudSaveTimer = window.setTimeout(() => {
+      this.cloudSaveTimer = null;
+      void this.flushCloudSave();
+    }, 1200);
+  }
+
+  private async flushCloudSave(): Promise<void> {
+    const user = this.user;
+    if (!user || user.isGuest || !this.cloudReady) return;
+    const raw = window.localStorage.getItem(scopedProgressSaveKey(user.id));
+    if (!raw) return;
+
+    let savedAt = Date.now();
+    try {
+      const data = JSON.parse(raw) as { savedAt?: unknown };
+      if (typeof data.savedAt === 'number' && Number.isFinite(data.savedAt)) {
+        savedAt = data.savedAt;
+      }
+    } catch {
+      // The loader will reject malformed local data; still give the cloud copy
+      // a timestamp so a future valid save can replace it.
+    }
+
+    try {
+      await writeCloudSave(user.id, raw, savedAt);
+    } catch (error) {
+      console.warn('9ja Roam · cloud progress save failed:', error);
+    }
+  }
+
+  private loadBankBalance(): void {
+    if (!this.user) {
+      this.bankBalance = STARTING_BANK_BALANCE;
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(scopedBankBalanceKey(this.user.id));
       if (saved === null) return;
       const balance = Number(saved);
       if (!Number.isSafeInteger(balance) || balance < 0) {
@@ -3658,9 +4205,23 @@ export class Game {
     }
   }
 
-  private loadProgress(): void {
+  private saveBankBalance(balance: number): boolean {
+    if (!this.user || !this.bankStorageAvailable) return false;
     try {
-      const saved = window.localStorage.getItem(PROGRESS_SAVE_KEY);
+      window.localStorage.setItem(scopedBankBalanceKey(this.user.id), String(balance));
+      return true;
+    } catch (error) {
+      console.error('Unable to save the bank balance; withdrawal was cancelled.', error);
+      this.bankStorageAvailable = false;
+      this.showToast('WITHDRAWAL FAILED · ACCOUNT NOT SAVED');
+      return false;
+    }
+  }
+
+  private loadProgress(): void {
+    if (!this.user) return;
+    try {
+      const saved = window.localStorage.getItem(scopedProgressSaveKey(this.user.id));
       if (saved === null) return;
       const parsed: unknown = JSON.parse(saved);
       if (!parsed || typeof parsed !== 'object') {
@@ -3688,6 +4249,16 @@ export class Game {
       if (data.occupationBonusKey !== undefined && typeof data.occupationBonusKey !== 'string') {
         throw new Error('Stored occupation bonus state is invalid');
       }
+      if (data.properties !== undefined) {
+        if (!data.properties || !Array.isArray(data.properties.owned)) {
+          throw new Error('Stored property ownership is invalid');
+        }
+        if (
+          data.properties.homeId !== undefined &&
+          data.properties.homeId !== null &&
+          typeof data.properties.homeId !== 'string'
+        ) throw new Error('Stored home property is invalid');
+      }
 
       this.money = data.money;
       this.occupationBonusKey = data.occupationBonusKey ?? '';
@@ -3700,6 +4271,16 @@ export class Game {
         : Boolean(data.appearance) &&
           JSON.stringify(data.appearance) !== JSON.stringify(DEFAULT_PLAYER_APPEARANCE);
       this.looted = new Set(data.lootedIds.filter((id): id is string => typeof id === 'string'));
+      const knownProperties = new Set(this.city.properties.map((property) => property.siteId));
+      this.ownedProperties = new Set(
+        (data.properties?.owned ?? []).filter(
+          (id): id is string => typeof id === 'string' && knownProperties.has(id)
+        )
+      );
+      const savedHomeId = data.properties?.homeId;
+      this.homePropertyId = typeof savedHomeId === 'string' && this.ownedProperties.has(savedHomeId)
+        ? savedHomeId
+        : null;
       this.missions.restore(data.missions);
       if (data.weapons !== undefined) this.weapons.restore(data.weapons);
       for (const vehicle of this.drivableVehicles) {
@@ -3715,12 +4296,13 @@ export class Game {
       this.progressStorageAvailable = false;
       this.showToast('SAVE UNAVAILABLE \u00b7 PROGRESS NOT RESTORED');
     }
+    this.updatePropertySigns();
   }
 
   private saveProgress(): void {
-    // Do not overwrite an existing save with fresh defaults while the player is
-    // still in splash/onboarding/auth. Once a profile is attached, saving is live.
-    if (!this.progressStorageAvailable || (!this.running && !this.user)) return;
+    // Never write device-wide progress: every save belongs to the attached
+    // profile id, including guest ids restored from the session.
+    if (!this.progressStorageAvailable || !this.user) return;
 
     const vehicleStates: Record<string, SavedVehicleState> = {};
     for (const vehicle of this.drivableVehicles) {
@@ -3748,14 +4330,17 @@ export class Game {
 
     const wasDriving = this.mode === 'drive' && this.activeVehicle !== null;
     const dead = this.dead;
+    const home = this.city.properties.find((property) => property.siteId === this.homePropertyId);
+    const homeSpawn = home ? new THREE.Vector3(home.entranceX, 0, home.entranceZ) : SPAWN;
     const playerPosition = dead
-      ? savedVectorFrom(SPAWN)
+      ? savedVectorFrom(homeSpawn)
       : savedVectorFrom(this.player.group.position);
     const playerYaw = dead ? Math.PI : roundSaved(this.player.yaw);
     const activeVehicle = dead ? null : this.activeVehicle;
 
     const data: ProgressSaveData = {
       version: 1,
+      savedAt: Date.now(),
       money: this.money,
       loanBalance: this.loanBalance,
       missions: this.missions.snapshot(),
@@ -3764,6 +4349,10 @@ export class Game {
       appearanceCustomized: this.appearanceCustomized,
       weapons: this.weapons.snapshot(),
       occupationBonusKey: this.occupationBonusKey,
+      properties: {
+        owned: [...this.ownedProperties],
+        homeId: this.homePropertyId
+      },
       vehicleFuel: this.drivableVehicles.reduce<Record<string, number>>((saved, vehicle) => {
         const id = vehicle.group.userData.saveId;
         if (typeof id === 'string') saved[id] = vehicle.fuel ?? vehicle.maxFuel ?? 100;
@@ -3783,7 +4372,8 @@ export class Game {
       }
     };
     try {
-      window.localStorage.setItem(PROGRESS_SAVE_KEY, JSON.stringify(data));
+      window.localStorage.setItem(scopedProgressSaveKey(this.user.id), JSON.stringify(data));
+      this.scheduleCloudSave();
     } catch (error) {
       console.error('Unable to save player progress.', error);
       this.progressStorageAvailable = false;
@@ -3992,7 +4582,7 @@ export class Game {
 
   private placePlayerInVehicle(vehicle: VehicleRig, speed: number): void {
     const isAircraft = vehicle.kind === 'plane' || vehicle.kind === 'helicopter';
-    const isBike = !isAircraft && vehicle.length < 2.5;
+    const isBike = !isAircraft && isMotorcycle(vehicle);
     const maxSpeed = vehicle.maxSpeed ?? (isAircraft ? 42 : CAR_MAX);
 
     this.mode = 'drive';
@@ -4086,12 +4676,7 @@ export class Game {
     }
 
     const nextBalance = this.bankBalance - amount;
-    try {
-      window.localStorage.setItem(BANK_BALANCE_KEY, String(nextBalance));
-    } catch (error) {
-      console.error('Unable to save the bank balance; withdrawal was cancelled.', error);
-      this.bankStorageAvailable = false;
-      this.showToast('WITHDRAWAL FAILED · ACCOUNT NOT SAVED');
+    if (!this.saveBankBalance(nextBalance)) {
       this.closeDialogue();
       return;
     }
@@ -4442,8 +5027,10 @@ export class Game {
     this.money = Math.max(0, this.money - DEATH_FEE);
     restoreHealth(this.health);
     this.player.group.rotation.z = 0;
-    this.player.group.position.copy(SPAWN);
-    this.player.group.position.y = this.city.groundHeightAt(SPAWN.x, SPAWN.z);
+    const home = this.city.properties.find((property) => property.siteId === this.homePropertyId);
+    const spawn = home ? new THREE.Vector3(home.entranceX, 0, home.entranceZ) : SPAWN;
+    this.player.group.position.copy(spawn);
+    this.player.group.position.y = this.city.groundHeightAt(spawn.x, spawn.z);
     this.player.faceYaw(Math.PI);
     this.player.velocity.set(0, 0, 0);
     this.player.resetActions();
@@ -5376,7 +5963,7 @@ export class Game {
     this.camTarget.set(base.x, baseY + height, base.z);
 
     const inside = this.inside;
-    const isBike = driving && vehicle ? vehicle.length < 2.5 : false;
+    const isBike = driving && vehicle ? isMotorcycle(vehicle) : false;
     const isPlane = driving && vehicle?.kind === 'plane';
     const isHelicopter = driving && vehicle?.kind === 'helicopter';
     // Bridge blending is for road vehicles only. Triggering it from altitude
@@ -5440,6 +6027,19 @@ export class Game {
       this.camera.position.z += (Math.random() - 0.5) * amp;
     }
     this.camera.lookAt(this.camTarget.x, this.camTarget.y + (driving ? 0.3 : 0.1), this.camTarget.z);
+
+    // Nitro widens the field of view to sell the speed, then eases back when
+    // the boost ends. Flames are hidden whenever the player leaves the car.
+    const boost = driving && vehicle && !isPlane && !isHelicopter ? this.nitroBoostInput : 0;
+    const targetFov = 58 + boost * 10;
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-7 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+    if (vehicle) {
+      const flames = vehicle.group.userData.boostFlames as THREE.Group | undefined;
+      if (flames && boost <= 0.01) flames.visible = false;
+    }
   }
 
   private setHint(text: string): void {
@@ -5600,6 +6200,23 @@ export class Game {
         this.ui.fuelRow.style.display = 'none';
       }
     }
+    if (this.ui.nitroRow) {
+      const car = this.mode === 'drive' ? this.activeVehicle : null;
+      const isCar = !!car && !isMotorcycle(car) && !car.kind;
+      if (isCar && car) {
+        this.ui.nitroRow.style.display = 'flex';
+        const max = car.nitroMax ?? 1;
+        const pct = clamp((car.nitro ?? max) / max, 0, 1) * 100;
+        if (this.ui.nitroFill) {
+          this.ui.nitroFill.style.width = `${pct}%`;
+          this.ui.nitroFill.classList.toggle('boosting', this.nitroBoostInput > 0.05);
+          this.ui.nitroFill.classList.toggle('low', pct < 20);
+        }
+        if (this.ui.nitroText) this.ui.nitroText.textContent = `${Math.floor(pct)}`;
+      } else {
+        this.ui.nitroRow.style.display = 'none';
+      }
+    }
     if (this.ui.money) this.ui.money.textContent = `\u20a6${this.money.toLocaleString('en-NG')} CASH`;
     if (this.ui.bankBalance) {
       this.ui.bankBalance.textContent = `BANK \u20a6${this.bankBalance.toLocaleString('en-NG')}`;
@@ -5655,10 +6272,10 @@ export class Game {
         promptText = 'GARAGE AHEAD · DRIVE INSIDE TO SERVICE';
       } else if (this.mode === 'drive' && this.fuelStationNearby(this.activeVehicle)) {
         promptText = Math.abs(this.carSpeed) <= 1.4
-          ? 'B  REFUEL AT NNPC STATION'
+          ? 'B  REFUEL AT NATIONAL FUEL STATION'
           : 'STOP AT THE PUMP · B REFUEL';
       } else if (this.mode === 'drive' && this.fuelStationApproaching(this.activeVehicle)) {
-        promptText = 'NNPC STATION AHEAD · SLOW DOWN TO REFUEL';
+        promptText = 'NATIONAL FUEL STATION AHEAD · SLOW DOWN TO REFUEL';
       } else if (this.inside && this.currentInteriorPoint) {
         promptText = `B  ${this.currentInteriorPoint.label}`;
       } else if (!this.inside && this.currentInteraction) {
@@ -5694,7 +6311,14 @@ export class Game {
         : this.city.districtAt(this.player.group.position.x, this.player.group.position.z);
     }
     if (this.ui.locationSub) {
-      this.ui.locationSub.textContent = this.inside ? 'INTERIOR' : 'KANO';
+      const home = this.city.properties.find((property) => property.siteId === this.homePropertyId);
+      const atHome = this.inside && this.activeInterior
+        ? this.ownedProperties.has(this.activeInterior.site.id)
+        : !!home && Math.hypot(
+            this.player.group.position.x - home.entranceX,
+            this.player.group.position.z - home.entranceZ
+          ) < 14;
+      this.ui.locationSub.textContent = atHome ? 'MY HOME' : this.inside ? 'INTERIOR' : 'KANO';
     }
 
     if (this.ui.signal) {
@@ -5859,18 +6483,25 @@ export class Game {
       );
     };
 
+    const palette = activeMapPalette();
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = '#102b3a';
+    ctx.fillStyle = palette.base;
     ctx.fillRect(0, 0, width, height);
-    rect(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, '#173b4d');
-    rect(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, '#65705c');
-    rect(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, '#173b4d');
-    rect(WEST_SHORE_X, this.city.river.minX, this.city.worldMinZ, this.city.worldMaxZ, '#777665');
-    rect(this.city.river.minX, this.city.river.maxX, this.city.worldMinZ, this.city.worldMaxZ, '#327481');
-    rect(this.city.river.maxX, this.city.worldMaxX, this.city.worldMinZ, this.city.worldMaxZ, '#777665');
+    rect(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, palette.water);
+    rect(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, palette.district);
+    rect(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, palette.water);
+    rect(WEST_SHORE_X, this.city.river.minX, this.city.worldMinZ, this.city.worldMaxZ, palette.land);
+    rect(this.city.river.minX, this.city.river.maxX, this.city.worldMinZ, this.city.worldMaxZ, palette.river);
+    rect(this.city.river.maxX, this.city.worldMaxX, this.city.worldMinZ, this.city.worldMaxZ, palette.land);
+    // The expansion states read as distinct terrain at map zoom instead of one
+    // endless flat desert square.
+    rect(PLATEAU_MIN_X, PLATEAU_MAX_X, PLATEAU_MIN_Z, PLATEAU_MAX_Z, palette.plateau);
+    rect(SAVANNA_MIN_X, SAVANNA_MAX_X, SAVANNA_MIN_Z, SAVANNA_MAX_Z, palette.savanna);
+    rect(DUNES_MIN_X, DUNES_MAX_X, DUNES_MIN_Z, DUNES_MAX_Z, palette.dunes);
+    rect(LAKE_MIN_X, LAKE_MAX_X, LAKE_MIN_Z, LAKE_MAX_Z, palette.lake);
 
     for (const building of this.city.buildings) {
-      rect(building.minX, building.maxX, building.minZ, building.maxZ, '#39443f');
+      rect(building.minX, building.maxX, building.minZ, building.maxZ, palette.building);
     }
 
     ctx.lineCap = 'round';
@@ -5878,10 +6509,10 @@ export class Game {
       const half = roadX === CAUSEWAY_X ? CAUSEWAY_HALF_W : roadX === 0 || Math.abs(roadX) === ROAD_HALF
         ? ROAD_HALF
         : roadHalfFor(roadX);
-      rect(roadX - half, roadX + half, this.city.worldMinZ, this.city.worldMaxZ, '#555d62');
+      rect(roadX - half, roadX + half, this.city.worldMinZ, this.city.worldMaxZ, palette.road);
     }
     for (const crossZ of this.city.crossZs) {
-      rect(this.city.worldMinX, this.city.worldMaxX, crossZ - CROSS_HALF, crossZ + CROSS_HALF, '#555d62');
+      rect(this.city.worldMinX, this.city.worldMaxX, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
     }
     const [railStartX, railStartY] = point(EAST_ROAD_X, this.city.worldMinZ);
     const [railEndX, railEndY] = point(EAST_ROAD_X, this.city.worldMaxZ);
@@ -5906,6 +6537,28 @@ export class Game {
       ctx.stroke();
     }
 
+    // Mountain pass and Lake Chad flyover are real road centrelines, so they
+    // belong on the map instead of disappearing behind the terrain rectangle.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const road of this.city.scenicRoads) {
+      ctx.strokeStyle = palette.scenic;
+      ctx.lineWidth = Math.max(2, road.halfWidth * 2 * scale);
+      ctx.beginPath();
+      road.points.forEach(([x, z], index) => {
+        const [px, py] = point(x, z);
+        if (index === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(240, 218, 135, 0.55)';
+      ctx.lineWidth = Math.max(1, scale * 0.45);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const districtLabelPositions: Array<[number, number]> = [];
     for (const district of this.city.districts) {
       if (district.radius < 88) continue;
@@ -5915,15 +6568,27 @@ export class Game {
       ctx.font = '700 9px Segoe UI, sans-serif';
       ctx.textAlign = 'center';
       const labelWidth = ctx.measureText(district.name.toUpperCase()).width + 10;
-      ctx.fillStyle = 'rgba(17, 26, 29, 0.76)';
+      ctx.fillStyle = palette.labelBg;
       ctx.fillRect(x - labelWidth / 2, y - 9, labelWidth, 14);
-      ctx.fillStyle = 'rgba(235, 231, 211, 0.82)';
+      ctx.fillStyle = palette.labelFg;
       ctx.fillText(district.name.toUpperCase(), x, y);
     }
 
+    const propertySiteIds = new Set(this.city.properties.map((property) => property.siteId));
     for (const site of this.city.sites) {
+      // Buyable houses get their own ownership-aware icon below.
+      if (propertySiteIds.has(site.id)) continue;
       const [x, y] = point(site.x, site.z);
       drawEnterableSiteMapIcon(ctx, site, x, y, 16, this.worldMapZoom >= 1.8);
+    }
+    for (const property of this.city.properties) {
+      const [x, y] = point(property.x, property.z);
+      drawPropertyMapIcon(
+        ctx, x, y, 16,
+        this.ownedProperties.has(property.siteId),
+        this.worldMapZoom >= 1.8,
+        property.label
+      );
     }
     for (const stop of this.city.transitStops) {
       const [x, y] = point(stop.x, stop.z + 12);
@@ -5979,16 +6644,16 @@ export class Game {
     ctx.stroke();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(225, 233, 223, 0.18)';
+    ctx.strokeStyle = palette.border;
     ctx.lineWidth = 1;
     ctx.strokeRect(left, top, mapWidth, mapHeight);
     // Compass and scale are screen furniture: they stay in the corners instead
     // of drifting off the edge when the map is panned or zoomed right out.
     ctx.textAlign = 'center';
     ctx.font = '700 11px Segoe UI, sans-serif';
-    ctx.fillStyle = 'rgba(244, 240, 229, 0.82)';
+    ctx.fillStyle = palette.furniture;
     ctx.fillText('N', width - 24, 22);
-    ctx.strokeStyle = 'rgba(244, 240, 229, 0.7)';
+    ctx.strokeStyle = palette.furnitureFaint;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(width - 24, 26);
@@ -6004,7 +6669,7 @@ export class Game {
       [1, 2, 5, 10].map((step) => step * magnitude).find((m) => m >= targetMetres) ??
       magnitude * 10;
     const scaleLength = niceMetres * scale;
-    ctx.strokeStyle = 'rgba(244, 240, 229, 0.72)';
+    ctx.strokeStyle = palette.furnitureFaint;
     ctx.beginPath();
     ctx.moveTo(14, height - 14);
     ctx.lineTo(14 + scaleLength, height - 14);
@@ -6015,7 +6680,7 @@ export class Game {
     ctx.stroke();
     ctx.font = '600 9px Segoe UI, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(244, 240, 229, 0.72)';
+    ctx.fillStyle = palette.furnitureFaint;
     ctx.fillText(`${niceMetres} m`, 20 + scaleLength, height - 11);
   }
 
@@ -6027,9 +6692,10 @@ export class Game {
     // indistinguishable while driving and removes a real per-frame stall.
     if (this.elapsed - this.minimapDrawnAt < 0.1) return;
     this.minimapDrawnAt = this.elapsed;
+    const palette = activeMapPalette();
     const size = 180;
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = 'rgba(10, 16, 22, 0.94)';
+    ctx.fillStyle = palette.miniBase;
     ctx.fillRect(0, 0, size, size);
 
     const interior = this.interiors.activeInterior;
@@ -6099,9 +6765,9 @@ export class Game {
       Math.hypot(x - worldX, z - worldZ) > Math.min(340, range * viewScale);
 
     // Sea and the developed west-bank district beyond the causeway.
-    poly(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, '#173b4d');
-    poly(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, '#58614f');
-    poly(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, '#173b4d');
+    poly(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniWater);
+    poly(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniDistrict);
+    poly(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniWater);
 
     // The river cuts the map in two; bridges read as road over blue.
     poly(
@@ -6109,7 +6775,7 @@ export class Game {
       this.city.river.maxX,
       this.city.river.minZ,
       this.city.river.maxZ,
-      '#2f6d78'
+      palette.miniRiver
     );
 
     // Buildings give the map its real shape.
@@ -6117,37 +6783,63 @@ export class Game {
       const cx = (b.minX + b.maxX) / 2;
       const cz = (b.minZ + b.maxZ) / 2;
       if (far(cx, cz, 180)) continue;
-      poly(b.minX, b.maxX, b.minZ, b.maxZ, '#243230');
+      poly(b.minX, b.maxX, b.minZ, b.maxZ, palette.miniBuilding);
     }
 
     // Roads: boulevard, avenues, ring roads and cross streets.
-    poly(-ROAD_HALF, ROAD_HALF, this.city.worldMinZ, this.city.worldMaxZ, '#5b6168');
+    poly(-ROAD_HALF, ROAD_HALF, this.city.worldMinZ, this.city.worldMaxZ, palette.miniRoadMajor);
     for (const sx of this.city.sideRoads) {
       const half = roadHalfFor(sx);
-      poly(sx - half, sx + half, this.city.worldMinZ, this.city.worldMaxZ, '#4d535a');
+      poly(sx - half, sx + half, this.city.worldMinZ, this.city.worldMaxZ, palette.miniRoad);
     }
     poly(
       CAUSEWAY_X - CAUSEWAY_HALF_W,
       CAUSEWAY_X + CAUSEWAY_HALF_W,
       this.city.worldMinZ,
       this.city.worldMaxZ,
-      '#4d535a'
+      palette.miniRoad
     );
     for (const cz of this.city.crossZs) {
-      poly(this.city.worldMinX, this.city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, '#4d535a');
+      poly(this.city.worldMinX, this.city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
     }
-    poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, this.city.worldMinZ, this.city.worldMaxZ, '#4d8da8');
+    poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, this.city.worldMinZ, this.city.worldMaxZ, palette.miniBridge);
+
+    // Scenic highways: the mountain pass and the Lake Chad flyover.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const road of this.city.scenicRoads) {
+      ctx.strokeStyle = palette.miniScenic;
+      ctx.lineWidth = Math.max(1.5, road.halfWidth * scale * 1.6);
+      ctx.beginPath();
+      road.points.forEach(([x, z], index) => {
+        const [rx, ry] = map(x, z);
+        if (index === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      });
+      ctx.stroke();
+    }
 
     // Centre lines.
-    poly(-0.25, 0.25, this.city.worldMinZ, this.city.worldMaxZ, '#c9b35c');
+    poly(-0.25, 0.25, this.city.worldMinZ, this.city.worldMaxZ, palette.miniCentre);
     for (const cz of this.city.crossZs) {
-      poly(this.city.worldMinX, this.city.worldMaxX, cz - 0.2, cz + 0.2, '#9a8b4c');
+      poly(this.city.worldMinX, this.city.worldMaxX, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
     }
 
+    const propertySiteIds = new Set(this.city.properties.map((property) => property.siteId));
     for (const site of this.city.sites) {
-      if (far(site.x, site.z, 170)) continue;
+      if (propertySiteIds.has(site.id) || far(site.x, site.z, 170)) continue;
       const [siteX, siteY] = map(site.x, site.z);
       drawEnterableSiteMapIcon(ctx, site, siteX, siteY, 10, false);
+    }
+    for (const property of this.city.properties) {
+      if (far(property.x, property.z, 170)) continue;
+      const [propertyX, propertyY] = map(property.x, property.z);
+      drawPropertyMapIcon(
+        ctx, propertyX, propertyY, 10,
+        this.ownedProperties.has(property.siteId),
+        false,
+        property.label
+      );
     }
     for (const stop of this.city.transitStops) {
       if (far(stop.x, stop.z + 12, 170)) continue;
@@ -6261,11 +6953,11 @@ export class Game {
     const northX = size / 2 + Math.sin(mapRotation) * (size / 2 - 13);
     const northY = size / 2 - Math.cos(mapRotation) * (size / 2 - 13);
     ctx.save();
-    ctx.fillStyle = 'rgba(12, 19, 26, 0.84)';
+    ctx.fillStyle = palette.northBg;
     ctx.beginPath();
     ctx.arc(northX, northY, 8, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(244, 240, 229, 0.86)';
+    ctx.fillStyle = palette.northFg;
     ctx.font = '700 9px Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -6386,6 +7078,48 @@ function drawEnterableSiteMapIcon(
   ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
   ctx.fillStyle = '#f4f0e5';
   ctx.fillText(site.label, x, labelY);
+  ctx.restore();
+}
+
+function drawPropertyMapIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  owned: boolean,
+  showLabel: boolean,
+  label: string
+): void {
+  const color = owned ? '#5be08a' : '#e8c15a';
+  const w = size * 0.9;
+  ctx.save();
+  ctx.fillStyle = owned ? 'rgba(24, 70, 44, 0.95)' : 'rgba(24, 26, 22, 0.85)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, size * 0.09);
+  ctx.beginPath();
+  ctx.moveTo(x - w / 2, y);
+  ctx.lineTo(x, y - w / 2);
+  ctx.lineTo(x + w / 2, y);
+  ctx.lineTo(x + w / 2, y + w / 2);
+  ctx.lineTo(x - w / 2, y + w / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fillRect(x - w * 0.12, y + w * 0.08, w * 0.24, w * 0.42);
+  ctx.restore();
+
+  if (!showLabel) return;
+  ctx.save();
+  ctx.font = '700 9px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const labelWidth = ctx.measureText(label).width + 8;
+  const labelY = y + size * 0.85 + 7;
+  ctx.fillStyle = 'rgba(17, 26, 29, 0.9)';
+  ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
+  ctx.fillStyle = owned ? '#b9f5cd' : '#f4f0e5';
+  ctx.fillText(label, x, labelY);
   ctx.restore();
 }
 

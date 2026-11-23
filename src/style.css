@@ -1,8 +1,43 @@
 :root {
   color-scheme: dark;
+  --theme-bg: #0a0d12;
+  --theme-bg-deep: #05080a;
+  --theme-text: #f2efe9;
+  --theme-muted: #9dafa4;
+  --theme-surface: rgba(9, 14, 20, 0.72);
+  --theme-surface-strong: rgba(7, 11, 15, 0.88);
+  --theme-line: rgba(240, 210, 138, 0.26);
+  --theme-line-strong: rgba(240, 210, 138, 0.58);
+  --theme-accent: #ffd24a;
+  --theme-accent-deep: #f0d28a;
+  --theme-accent-ink: #11130e;
+  --theme-mint: #7ee2a8;
+  --theme-map-bg: #10191e;
+  --theme-shadow: rgba(0, 0, 0, 0.45);
   --amber: #ffd24a;
   --amber-soft: rgba(255, 210, 74, 0.35);
   --panel: rgba(9, 14, 20, 0.72);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --theme-bg: #f7f4ea;
+  --theme-bg-deep: #e7e2d4;
+  --theme-text: #101713;
+  --theme-muted: #35413a;
+  --theme-surface: rgba(255, 253, 248, 0.92);
+  --theme-surface-strong: rgba(255, 253, 248, 0.98);
+  --theme-line: rgba(78, 55, 10, 0.42);
+  --theme-line-strong: rgba(78, 55, 10, 0.72);
+  --theme-accent: #8a5800;
+  --theme-accent-deep: #6d4700;
+  --theme-accent-ink: #fff7df;
+  --theme-mint: #146b42;
+  --theme-map-bg: #f5f1e6;
+  --theme-shadow: rgba(45, 35, 15, 0.22);
+  --amber: #8a5800;
+  --amber-soft: rgba(138, 88, 0, 0.24);
+  --panel: rgba(255, 253, 248, 0.94);
 }
 
 * {
@@ -482,7 +517,7 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
-   GTA-style touch controls
+   Open-world-style touch controls
    Every button is a soft dark glass disc with a thin white rim and a crisp
    white line icon. Nothing else is drawn, so the 3D scene stays readable.
 --------------------------------------------------------------------------- */
@@ -1128,7 +1163,8 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
 
 #armour-bar,
 #car-health-bar,
-#car-fuel-bar {
+#car-fuel-bar,
+#car-nitro-bar {
   flex: 1;
   height: 7px;
   border-radius: 999px;
@@ -1168,9 +1204,29 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
   background: linear-gradient(90deg, #e03a2a, #ff7a3a);
 }
 
+#car-nitro-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2fd8e8, #8ef6ff);
+  box-shadow: 0 0 8px rgba(80, 230, 255, 0.6);
+  transition: width 0.12s linear, background 0.2s linear;
+}
+
+#car-nitro-fill.boosting {
+  background: linear-gradient(90deg, #ff9f3a, #fff2a8);
+  box-shadow: 0 0 12px rgba(255, 180, 60, 0.8);
+}
+
+#car-nitro-fill.low {
+  background: linear-gradient(90deg, #36707a, #5aa8b0);
+  box-shadow: none;
+}
+
 #armour-text,
 #car-health-text,
-#car-fuel-text {
+#car-fuel-text,
+#car-nitro-text {
   font-variant-numeric: tabular-nums;
   color: #cfe0ff;
   min-width: 26px;
@@ -2584,6 +2640,21 @@ body.creator-active #app {
   color: #e2e8e3;
 }
 
+.auth-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.auth-theme > span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #a8b8ae;
+}
+
 .auth-tabs {
   display: flex;
   gap: 4px;
@@ -2673,6 +2744,33 @@ body.creator-active #app {
   border-color: rgba(231, 196, 119, 0.75);
   background: rgba(8, 13, 16, 0.68);
   box-shadow: 0 0 0 3px rgba(231, 196, 119, 0.12), 0 0 18px rgba(231, 196, 119, 0.1);
+}
+
+.auth-consent,
+.settings-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 10px;
+  font-size: 10px;
+  line-height: 1.45;
+  text-align: left;
+  color: #a8b8ae;
+}
+
+.auth-consent input,
+.settings-consent input {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  margin: 1px 0 0;
+  accent-color: #e7c477;
+}
+
+.auth-consent a,
+.settings-consent a {
+  color: #9fe3c0;
+  text-decoration: none;
 }
 
 .auth-error {
@@ -2883,6 +2981,51 @@ body.creator-active #app {
   color: #ffb4a8;
   border-color: rgba(248, 113, 113, 0.35);
   background: rgba(60, 18, 18, 0.3);
+}
+
+.settings-appearance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.settings-appearance-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--theme-muted);
+}
+
+.theme-switch {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--theme-line);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.theme-switch button {
+  flex: 1;
+  min-width: 52px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theme-muted);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.theme-switch button.is-selected {
+  background: var(--theme-accent);
+  color: var(--theme-accent-ink);
+  box-shadow: 0 2px 8px var(--theme-shadow);
 }
 
 .settings-credentials {
@@ -3272,15 +3415,15 @@ body.creator-active #app {
    surface language as onboarding/auth so the whole app feels like one product.
 --------------------------------------------------------------------------- */
 :root {
-  --hud-gold: #f0d28a;
-  --hud-gold-bright: #ffd24a;
-  --hud-glass: rgba(9, 14, 19, 0.72);
-  --hud-glass-strong: rgba(7, 11, 15, 0.88);
-  --hud-line: rgba(240, 210, 138, 0.26);
-  --hud-line-strong: rgba(240, 210, 138, 0.58);
-  --hud-text: #f7f3ea;
-  --hud-muted: #9dafA4;
-  --hud-mint: #7ee2a8;
+  --hud-gold: var(--theme-accent-deep);
+  --hud-gold-bright: var(--theme-accent);
+  --hud-glass: var(--theme-surface);
+  --hud-glass-strong: var(--theme-surface-strong);
+  --hud-line: var(--theme-line);
+  --hud-line-strong: var(--theme-line-strong);
+  --hud-text: var(--theme-text);
+  --hud-muted: var(--theme-muted);
+  --hud-mint: var(--theme-mint);
 }
 
 #hud::before {
@@ -3943,6 +4086,11 @@ body.creator-active #app {
   color: var(--hud-muted);
 }
 
+.settings-note a {
+  color: #9fe3c0;
+  text-decoration: none;
+}
+
 #rotate {
   background: radial-gradient(circle at 50% 42%, rgba(255, 226, 150, 0.12), transparent 42%), linear-gradient(160deg, #080d12, #10160f 72%);
   -webkit-backdrop-filter: blur(10px);
@@ -4238,3 +4386,288 @@ body.creator-active #app {
     font-size: 11px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Light theme
+   Dark remains the default; selecting light swaps UI surfaces only. The 3D
+   world keeps its own day/night lighting, but the maps below follow the theme.
+--------------------------------------------------------------------------- */
+/* The WebGL canvas is opaque, so this page background can only show through
+   menus/overlays. It never reaches the 3D sky or the game lighting. */
+:root[data-theme='light'] html,
+:root[data-theme='light'] body,
+:root[data-theme='light'] #app {
+  background: var(--theme-bg);
+}
+
+:root[data-theme='light'] #hud *,
+:root[data-theme='light'] .splash-card *,
+:root[data-theme='light'] .onboard-card *,
+:root[data-theme='light'] .auth-card *,
+:root[data-theme='light'] .creator-card *,
+:root[data-theme='light'] .settings-card *,
+:root[data-theme='light'] .dialog-card *,
+:root[data-theme='light'] .death-card *,
+:root[data-theme='light'] .rotate-card *,
+:root[data-theme='light'] #controls-help *,
+:root[data-theme='light'] .world-map-panel * {
+  color: var(--theme-text);
+}
+
+/* The card elements themselves must switch too, not just their children. */
+:root[data-theme='light'] .splash-card,
+:root[data-theme='light'] .onboard-card,
+:root[data-theme='light'] .auth-card,
+:root[data-theme='light'] .creator-card,
+:root[data-theme='light'] .settings-card,
+:root[data-theme='light'] .dialog-card,
+:root[data-theme='light'] .death-card,
+:root[data-theme='light'] .rotate-card {
+  color: var(--theme-text);
+}
+
+:root[data-theme='light'] .flow-overlay,
+:root[data-theme='light'] .onboarding-overlay,
+:root[data-theme='light'] .auth-overlay,
+:root[data-theme='light'] .creator-overlay,
+:root[data-theme='light'] .settings-overlay {
+  background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.88), var(--theme-bg-deep));
+}
+
+:root[data-theme='light'] .splash-overlay {
+  background:
+    radial-gradient(circle at 50% 38%, rgba(168, 106, 0, 0.12), transparent 44%),
+    radial-gradient(circle at 12% 88%, rgba(28, 140, 89, 0.1), transparent 46%),
+    linear-gradient(180deg, #fbf8ef, #e7e2d4 62%, #f4f1e8);
+}
+
+:root[data-theme='light'] #world-map,
+:root[data-theme='light'] #rotate {
+  background: rgba(243, 240, 231, 0.88);
+}
+
+:root[data-theme='light'] #dialog {
+  background: rgba(243, 240, 231, 0.7);
+}
+
+:root[data-theme='light'] #death {
+  background: radial-gradient(ellipse at center, rgba(255, 226, 218, 0.6) 20%, rgba(243, 240, 231, 0.94) 100%);
+}
+
+:root[data-theme='light'] #hud #location,
+:root[data-theme='light'] #hud #speed,
+:root[data-theme='light'] #hud #objective,
+:root[data-theme='light'] #hud #status,
+:root[data-theme='light'] #hud #minimap-mode,
+:root[data-theme='light'] #hud #signal,
+:root[data-theme='light'] #hud #toast,
+:root[data-theme='light'] #hud #hint,
+:root[data-theme='light'] #hud #fullscreen-toggle,
+:root[data-theme='light'] #hud #install-app,
+:root[data-theme='light'] #controls-help,
+:root[data-theme='light'] .world-map-panel,
+:root[data-theme='light'] .dialog-card,
+:root[data-theme='light'] .death-card,
+:root[data-theme='light'] .rotate-card,
+:root[data-theme='light'] .splash-card,
+:root[data-theme='light'] .onboard-card,
+:root[data-theme='light'] .auth-card,
+:root[data-theme='light'] .creator-card,
+:root[data-theme='light'] .settings-card,
+:root[data-theme='light'] .install-banner,
+:root[data-theme='light'] .online-count {
+  border-color: var(--theme-line);
+  background: var(--theme-surface-strong);
+  box-shadow: 0 12px 32px var(--theme-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+:root[data-theme='light'] #hud #minimap {
+  background: var(--theme-map-bg);
+  border-color: var(--theme-line);
+}
+
+:root[data-theme='light'] #hud #prompt {
+  border-color: var(--theme-line-strong);
+  background: var(--theme-surface-strong);
+}
+
+:root[data-theme='light'] #controls .tctrl,
+:root[data-theme='light'] #controls .arc-primary,
+:root[data-theme='light'] #controls .tctrl.down,
+:root[data-theme='light'] #controls .tctrl.is-on,
+:root[data-theme='light'] #controls .stick-ring {
+  border-color: var(--theme-line);
+  background: var(--theme-surface-strong);
+  color: var(--theme-text);
+}
+
+:root[data-theme='light'] #controls .stick-knob {
+  background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.9), rgba(214, 208, 190, 0.9) 65%);
+}
+
+:root[data-theme='light'] .input-group input,
+:root[data-theme='light'] .auth-tabs,
+:root[data-theme='light'] .settings-status,
+:root[data-theme='light'] .settings-online,
+:root[data-theme='light'] .settings-online.is-off,
+:root[data-theme='light'] .theme-switch {
+  border-color: var(--theme-line);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--theme-text);
+}
+
+:root[data-theme='light'] .input-group input::placeholder {
+  color: #7b847d;
+}
+
+:root[data-theme='light'] .world-map-actions button,
+:root[data-theme='light'] .dialog-btn,
+:root[data-theme='light'] .dialog-close,
+:root[data-theme='light'] #death-button,
+:root[data-theme='light'] #rotate-continue {
+  border-color: var(--theme-line);
+  background: rgba(168, 106, 0, 0.08);
+  color: var(--theme-text);
+}
+
+:root[data-theme='light'] .help-key {
+  border-color: var(--theme-line);
+  background: rgba(168, 106, 0, 0.08);
+}
+
+:root[data-theme='light'] #zone,
+:root[data-theme='light'] #clock-time,
+:root[data-theme='light'] .status-label,
+:root[data-theme='light'] .help-title,
+:root[data-theme='light'] .world-map-kicker,
+:root[data-theme='light'] .world-map-footer,
+:root[data-theme='light'] .dialog-kicker,
+:root[data-theme='light'] .auth-kicker,
+:root[data-theme='light'] .death-kicker,
+:root[data-theme='light'] .splash-logo,
+:root[data-theme='light'] .auth-tab.is-active,
+:root[data-theme='light'] .settings-appearance-label {
+  color: var(--theme-accent-deep);
+}
+
+:root[data-theme='light'] #location-sub,
+:root[data-theme='light'] #objective-body,
+:root[data-theme='light'] .help-sub,
+:root[data-theme='light'] .help-desc,
+:root[data-theme='light'] .world-map-header p,
+:root[data-theme='light'] .settings-note,
+:root[data-theme='light'] .splash-subtitle,
+:root[data-theme='light'] .auth-card .auth-theme > span,
+:root[data-theme='light'] .auth-tab,
+:root[data-theme='light'] .input-group label,
+:root[data-theme='light'] .settings-consent,
+:root[data-theme='light'] .auth-consent {
+  color: var(--theme-muted);
+}
+
+:root[data-theme='light'] .theme-switch button.is-selected {
+  background: var(--theme-accent);
+  color: var(--theme-accent-ink);
+}
+
+:root[data-theme='light'] .settings-card .settings-danger,
+:root[data-theme='light'] .settings-card .settings-error,
+:root[data-theme='light'] .auth-card .auth-error {
+  color: #a83224;
+}
+
+:root[data-theme='light'] .settings-card .settings-online:not(.is-off) {
+  color: #1c8c59;
+}
+
+:root[data-theme='light'] .settings-card .settings-online.is-off {
+  color: #a83224;
+}
+
+:root[data-theme='light'] #death .death-card .death-title {
+  color: #a83224;
+}
+
+/* Light-theme legibility: dark-theme text shadows and reduced opacity were
+   tuned for bright text over dark glass. On white surfaces they make small
+   labels look smeared, so explicitly remove them and keep text fully opaque. */
+:root[data-theme='light'] #hud *,
+:root[data-theme='light'] #controls-help *,
+:root[data-theme='light'] .world-map-panel *,
+:root[data-theme='light'] .splash-card *,
+:root[data-theme='light'] .onboard-card *,
+:root[data-theme='light'] .auth-card *,
+:root[data-theme='light'] .creator-card *,
+:root[data-theme='light'] .settings-card *,
+:root[data-theme='light'] .dialog-card *,
+:root[data-theme='light'] .death-card *,
+:root[data-theme='light'] .rotate-card * {
+  text-shadow: none !important;
+}
+
+:root[data-theme='light'] #hud #top-band,
+:root[data-theme='light'] #hud #location,
+:root[data-theme='light'] #hud #clock,
+:root[data-theme='light'] #hud #speed,
+:root[data-theme='light'] #hud #objective,
+:root[data-theme='light'] #hud #status,
+:root[data-theme='light'] #hud #minimap-mode,
+:root[data-theme='light'] #hud #signal,
+:root[data-theme='light'] #hud #toast,
+:root[data-theme='light'] #hud #hint,
+:root[data-theme='light'] #hud #prompt,
+:root[data-theme='light'] #hud #fullscreen-toggle,
+:root[data-theme='light'] #hud #install-app,
+:root[data-theme='light'] #controls-help,
+:root[data-theme='light'] .world-map-panel,
+:root[data-theme='light'] .dialog-card,
+:root[data-theme='light'] .death-card,
+:root[data-theme='light'] .rotate-card,
+:root[data-theme='light'] .splash-card,
+:root[data-theme='light'] .onboard-card,
+:root[data-theme='light'] .auth-card,
+:root[data-theme='light'] .creator-card,
+:root[data-theme='light'] .settings-card {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-theme='light'] #hud #zone,
+:root[data-theme='light'] #hud #speed,
+:root[data-theme='light'] #hud #clock-time,
+:root[data-theme='light'] #hud #clock-period,
+:root[data-theme='light'] #hud #location-sub,
+:root[data-theme='light'] #hud #objective-body,
+:root[data-theme='light'] #hud #status .status-label,
+:root[data-theme='light'] #hud #diag,
+:root[data-theme='light'] #controls-help .help-sub,
+:root[data-theme='light'] #controls-help .help-desc,
+:root[data-theme='light'] #controls-help .help-desktop,
+:root[data-theme='light'] .onboard-slide.is-active {
+  opacity: 1 !important;
+}
+
+:root[data-theme='light'] #hud #location-sub {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--theme-text);
+}
+
+:root[data-theme='light'] #hud #objective-body,
+:root[data-theme='light'] #controls-help .help-desc,
+:root[data-theme='light'] #controls-help .help-sub {
+  color: var(--theme-text);
+  font-weight: 600;
+}
+
+:root[data-theme='light'] #hud #clock {
+  border-color: var(--theme-line);
+  background: rgba(255, 253, 248, 0.96);
+}
+
+:root[data-theme='light'] #hud #top-band {
+  font-weight: 800;
+}
+
+/* No light wash over the top of the 3D view in LIGHT mode. Only the HUD
+   panels, menus and maps change colour; the sky and lighting never do. */

@@ -219,6 +219,32 @@ export class WeaponInventory {
     };
   }
 
+  reset(): void {
+    this.current = 'pistol';
+    this.unlocked = new Set<WeaponId>(['pistol', 'machete']);
+    this.mags = {
+      pistol: 12,
+      revolver: 0,
+      smg: 0,
+      shotgun: 0,
+      rifle: 0,
+      carbine: 0,
+      machete: 0
+    };
+    this.reserves = {
+      pistol: 60,
+      revolver: 0,
+      smg: 0,
+      shotgun: 0,
+      rifle: 0,
+      carbine: 0,
+      machete: 0
+    };
+    this.cooldown = 0;
+    this.reloading = false;
+    this.reloadTimer = 0;
+  }
+
   restore(snapshot: unknown): void {
     if (!isRecord(snapshot) || !Array.isArray(snapshot.unlocked)) {
       throw new Error('Stored weapon inventory is invalid');

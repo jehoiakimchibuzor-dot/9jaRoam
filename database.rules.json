@@ -11,6 +11,20 @@
       "$uid": {
         ".write": "auth != null && auth.uid === $uid"
       }
+    },
+    "profiles": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['username', 'avatar', 'gender', 'occupation', 'joinedAt']) && newData.child('username').isString() && newData.child('username').val().length > 0 && newData.child('username').val().length <= 32 && newData.child('avatar').isString() && newData.child('avatar').val().length <= 48 && (newData.child('gender').val() === 'male' || newData.child('gender').val() === 'female') && newData.child('occupation').isString() && newData.child('occupation').val().length <= 48 && newData.child('joinedAt').isString()"
+      }
+    },
+    "saves": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['version', 'savedAt', 'json']) && newData.child('version').val() === 1 && newData.child('savedAt').isNumber() && newData.child('savedAt').val() >= 0 && newData.child('json').isString() && newData.child('json').val().length > 0 && newData.child('json').val().length <= 262144"
+      }
     }
   }
 }

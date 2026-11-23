@@ -816,7 +816,8 @@ export class Pedestrians {
     speed: number;
   } {
     const a = archetype ?? pick(ARCHETYPES);
-    const headwrap = Math.random() < (a.headwrap ?? 0);
+    const gender = Math.random() < 0.42 ? 'female' : 'male';
+    const headwrap = Math.random() < (gender === 'female' ? Math.max(a.headwrap ?? 0, 0.18) : (a.headwrap ?? 0));
     const reflectiveVest = Math.random() < 0.1;
     const outfitOptions: Array<NonNullable<CharacterStyle['outfit']>> = [
       'graphic-tee',
@@ -828,10 +829,15 @@ export class Pedestrians {
     const outfit = reflectiveVest ? 'agbero-vest' : pick(outfitOptions);
     const style: CharacterStyle = {
       build: rand(a.build),
-      bodyType: pick(['average', 'athletic', 'muscular', 'heavy']),
+      gender,
+      bodyType: gender === 'female'
+        ? pick(['average', 'athletic'])
+        : pick(['average', 'athletic', 'muscular', 'heavy']),
       outfit,
       footwear: Math.random() < 0.32 ? 'slides' : 'sneakers',
-      hairStyle: pick(a.hair ?? ['fade', 'afro', 'bald']),
+      hairStyle: gender === 'female'
+        ? pick(['bob', 'long', 'ponytail', 'braids'])
+        : pick(a.hair ?? ['fade', 'afro', 'bald']),
       cap: !headwrap && Math.random() < (a.cap ?? 0.2),
       capColor: pick(CAPS),
       capStyle: Math.random() < 0.3 ? 'northern' : 'snapback',
@@ -843,7 +849,8 @@ export class Pedestrians {
       vestColor: pick(a.vestColors ?? VESTS),
       sleeves: outfit === 'senator' ? 'long' : pick(a.sleeves ?? ['short', 'short', 'tank']),
       bottoms: outfit === 'senator' ? 'long' : pick(a.bottoms ?? ['long', 'long', 'shorts']),
-      beard: Math.random() < (a.beard ?? 0.22),
+      beard: gender === 'male' && Math.random() < (a.beard ?? 0.22),
+      earring: gender === 'female' && Math.random() < 0.5,
       print: outfit === 'graphic-tee' ? pick([0xd4a12f, 0x2f6fa8, 0x8f2f5c, 0x2f7f5b]) : undefined
     };
     const prop = Math.random() < (a.propChance ?? 0) ? (a.prop ?? null) : null;
@@ -856,7 +863,7 @@ export class Pedestrians {
         accent: pick(ACCENTS),
         hair: pick(HAIR)
       },
-      height: rand(a.height),
+      height: rand(a.height) * (gender === 'female' ? 0.94 : 1),
       style,
       prop,
       speed: rand(a.speed)

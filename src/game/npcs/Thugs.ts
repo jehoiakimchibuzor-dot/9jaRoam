@@ -71,14 +71,18 @@ export class Thugs {
           hair: 0x100c09,
           chain: Math.random() < 0.3 ? 0xd8d2c2 : undefined
         };
-        const rig = createCharacter(colors, 1.78 + Math.random() * 0.12, {
+        const female = Math.random() < 0.15;
+        const rig = createCharacter(colors, (1.78 + Math.random() * 0.12) * (female ? 0.94 : 1), {
           build: 1.02 + Math.random() * 0.16,
-          hairStyle: Math.random() < 0.35 ? 'bald' : 'fade',
-          cap: i % 3 === 1,
+          gender: female ? 'female' : 'male',
+          bodyType: female ? 'athletic' : 'muscular',
+          hairStyle: female ? 'ponytail' : (Math.random() < 0.35 ? 'bald' : 'fade'),
+          earring: female,
+          cap: !female && i % 3 === 1,
           capColor: 0x16171b,
           sleeves: 'tank',
           bottoms: 'long',
-          beard: Math.random() < 0.4
+          beard: !female && Math.random() < 0.4
         });
         rig.group.position.set(x, this.city.groundHeightAt(x, z), z);
         scene.add(rig.group);

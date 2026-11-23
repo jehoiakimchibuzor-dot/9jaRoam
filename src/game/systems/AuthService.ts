@@ -1,12 +1,21 @@
 import {
-  initFirebase,
   createUserWithEmailAndPassword,
+  deleteUser,
+  get,
+  initFirebase,
+  initRealtimeDatabase,
+  ref,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  set,
   signInWithEmailAndPassword,
-  signOut,
   signInWithGoogle,
-  waitForFirebaseUser,
+  signOut,
+  waitForFirebaseUser
 } from './firebase';
-import type { PlayerAppearance } from '../entities/PlayerAppearance';
+import { isPlayerAppearance, type PlayerAppearance } from '../entities/PlayerAppearance';
+import { deleteCloudUserData } from './CloudProgressService';
+import { bankBalanceKey, progressSaveKey } from './SaveKeys';
 
 export interface UserStats {
   cash: number;
@@ -18,6 +27,7 @@ export interface UserStats {
 export interface UserProfile {
   id: string;
   username: string;
+  email?: string;
   isGuest: boolean;
   avatar: string;
   gender: 'male' | 'female';
@@ -29,13 +39,7 @@ export interface UserProfile {
   appearanceCustomized?: boolean;
 }
 
-export interface StoredAccount {
-  user: UserProfile;
-  passwordHash: string;
-}
-
 const SESSION_KEY = '9ja_roam_session_v1';
-const ACCOUNTS_KEY = '9ja_roam_accounts_v1';
 const PERSONA_KEY = '9ja_roam_persona_seen';
 
 function isValidUserProfile(value: unknown): value is UserProfile {
@@ -50,6 +54,47 @@ function isValidUserProfile(value: unknown): value is UserProfile {
     typeof user.occupation === 'string' &&
     Boolean(user.stats)
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function limitedText(value: unknown, fallback: string, max = 48): string {
+  if (typeof value !== 'string') return fallback;
+  const text = value.trim();
+  return text ? text.slice(0, max) : fallback;
+}
+
+function publicProfileData(user: UserProfile): Record<string, unknown> {
+  return {
+    username: user.username,
+    avatar: user.avatar,
+    gender: user.gender,
+    occupation: user.occupation,
+    joinedAt: user.joinedAt,
+    appearance: user.appearance ?? null,
+    appearanceCustomized: Boolean(user.appearanceCustomized),
+    updatedAt: Date.now()
+  };
+}
+
+function mergePublicProfile(value: unknown, fallback: UserProfile): UserProfile {
+  if (!isRecord(value)) return fallback;
+  const rawAppearance = value.appearance;
+  return {
+    ...fallback,
+    username: limitedText(value.username, fallback.username, 32),
+    avatar: limitedText(value.avatar, fallback.avatar, 48),
+    gender: value.gender === 'male' || value.gender === 'female' ? value.gender : fallback.gender,
+    occupation: limitedText(value.occupation, fallback.occupation, 48),
+    joinedAt: typeof value.joinedAt === 'string' ? value.joinedAt.slice(0, 32) : fallback.joinedAt,
+    appearance: isPlayerAppearance(rawAppearance) ? rawAppearance : fallback.appearance,
+    appearanceCustomized:
+      typeof value.appearanceCustomized === 'boolean'
+        ? value.appearanceCustomized
+        : fallback.appearanceCustomized
+  };
 }
 
 export class AuthService {
@@ -134,17 +179,27 @@ export class AuthService {
     return saved;
   }
 
-  private getAccounts(): Record<string, StoredAccount> {
+  private async savePublicProfile(user: UserProfile): Promise<void> {
+    if (user.isGuest) return;
     try {
-      const raw = localStorage.getItem(ACCOUNTS_KEY);
-      return raw ? JSON.parse(raw) : {};
+      const db = await initRealtimeDatabase();
+      await set(ref(db, `profiles/${user.id}`), publicProfileData(user));
     } catch {
-      return {};
+      // The local session still works when the profile cannot be synchronised.
     }
   }
 
-  private saveAccounts(accounts: Record<string, StoredAccount>): void {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  private async loadPublicProfile(uid: string, fallback: UserProfile): Promise<UserProfile> {
+    try {
+      const db = await initRealtimeDatabase();
+      const snapshot = await get(ref(db, `profiles/${uid}`));
+      const merged = mergePublicProfile(snapshot?.val?.(), fallback);
+      this.currentUser = merged;
+      this.saveSession();
+      return merged;
+    } catch {
+      return fallback;
+    }
   }
 
   getCurrentUser(): UserProfile {
@@ -176,82 +231,6 @@ export class AuthService {
     return user;
   }
 
-  register(
-    username: string,
-    password: string,
-    avatar = 'street-rebel',
-    gender: 'male' | 'female' = 'male',
-    occupation = 'Hustler'
-  ): { success: boolean; error?: string; user?: UserProfile } {
-    const cleanName = username.trim();
-    if (!cleanName || cleanName.length < 3) {
-      return { success: false, error: 'Username must be at least 3 characters long.' };
-    }
-    if (!password || password.length < 4) {
-      return { success: false, error: 'Password must be at least 4 characters long.' };
-    }
-
-    const accounts = this.getAccounts();
-    const key = cleanName.toLowerCase();
-    if (accounts[key]) {
-      return { success: false, error: 'An account with this username already exists.' };
-    }
-
-    const newUser: UserProfile = {
-      id: 'usr_' + Date.now(),
-      username: cleanName,
-      isGuest: false,
-      avatar,
-      gender,
-      occupation,
-      joinedAt: new Date().toISOString(),
-      stats: {
-        cash: 250,
-        bank: 3500,
-        missionsCompleted: 0,
-        playTimeMinutes: 0
-      }
-    };
-
-    accounts[key] = {
-      user: newUser,
-      passwordHash: btoa(password)
-    };
-    this.saveAccounts(accounts);
-
-    this.currentUser = newUser;
-    this.saveSession();
-
-    return { success: true, user: newUser };
-  }
-
-  login(
-    username: string,
-    password: string
-  ): { success: boolean; error?: string; user?: UserProfile } {
-    const cleanName = username.trim();
-    if (!cleanName || !password) {
-      return { success: false, error: 'Please enter both username and password.' };
-    }
-
-    const accounts = this.getAccounts();
-    const key = cleanName.toLowerCase();
-    const account = accounts[key];
-
-    if (!account) {
-      return { success: false, error: 'Account not found. Please register first.' };
-    }
-
-    if (account.passwordHash !== btoa(password)) {
-      return { success: false, error: 'Incorrect password.' };
-    }
-
-    this.currentUser = account.user;
-    this.saveSession();
-
-    return { success: true, user: account.user };
-  }
-
   /* ── Firebase Authentication ───────────────────────────────── */
 
   async registerWithFirebase(
@@ -270,6 +249,7 @@ export class AuthService {
       const newUser: UserProfile = {
         id: firebaseUser.uid,
         username: username.trim() || firebaseUser.email?.split('@')[0] || 'user',
+        email: firebaseUser.email ?? undefined,
         isGuest: false,
         avatar,
         gender,
@@ -280,6 +260,7 @@ export class AuthService {
 
       this.currentUser = newUser;
       this.saveSession();
+      await this.savePublicProfile(newUser);
 
       return { success: true, user: newUser };
     } catch (err: any) {
@@ -301,9 +282,10 @@ export class AuthService {
       const userCred = await signInWithEmailAndPassword(auth, email, password);
       const firebaseUser = userCred.user;
 
-      const user: UserProfile = {
+      const fallback: UserProfile = {
         id: firebaseUser.uid,
         username: firebaseUser.email?.split('@')[0] || 'user',
+        email: firebaseUser.email ?? undefined,
         isGuest: false,
         avatar: 'street-rebel',
         gender: 'male',
@@ -312,9 +294,7 @@ export class AuthService {
         stats: { cash: 250, bank: 3500, missionsCompleted: 0, playTimeMinutes: 0 },
       };
 
-      this.currentUser = user;
-      this.saveSession();
-
+      const user = await this.loadPublicProfile(firebaseUser.uid, fallback);
       return { success: true, user };
     } catch (err: any) {
       return {
@@ -331,9 +311,10 @@ export class AuthService {
       const result = await signInWithGoogle();
       const firebaseUser = result.user;
 
-      const user: UserProfile = {
+      const fallback: UserProfile = {
         id: firebaseUser.uid,
         username: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'user',
+        email: firebaseUser.email ?? undefined,
         isGuest: false,
         avatar: 'street-rebel',
         gender: 'male',
@@ -342,9 +323,7 @@ export class AuthService {
         stats: { cash: 250, bank: 3500, missionsCompleted: 0, playTimeMinutes: 0 },
       };
 
-      this.currentUser = user;
-      this.saveSession();
-
+      const user = await this.loadPublicProfile(firebaseUser.uid, fallback);
       return { success: true, user };
     } catch (err: any) {
       return {
@@ -374,6 +353,66 @@ export class AuthService {
     localStorage.removeItem(SESSION_KEY);
   }
 
+  async sendPasswordReset(email: string): Promise<{ success: boolean; error?: string }> {
+    const clean = email.trim();
+    if (!clean) return { success: false, error: 'Enter your email first.' };
+    try {
+      const auth = await initFirebase();
+      await sendPasswordResetEmail(auth, clean);
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.code === 'auth/user-not-found'
+          ? 'No account exists for that email.'
+          : err?.message || 'Could not send the reset email.'
+      };
+    }
+  }
+
+  async sendVerificationEmail(): Promise<{ success: boolean; error?: string }> {
+    try {
+      const auth = await initFirebase();
+      const firebaseUser = auth.currentUser;
+      if (!firebaseUser || firebaseUser.isAnonymous) {
+        return { success: false, error: 'Sign in with an email account first.' };
+      }
+      if (firebaseUser.emailVerified) return { success: true };
+      await sendEmailVerification(firebaseUser);
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Could not send the verification email.' };
+    }
+  }
+
+  async deleteAccount(): Promise<{ success: boolean; error?: string }> {
+    try {
+      const auth = await initFirebase();
+      const firebaseUser = auth.currentUser;
+      if (!firebaseUser || firebaseUser.isAnonymous) {
+        return { success: false, error: 'Sign in with an account before deleting it.' };
+      }
+      const uid: string = firebaseUser.uid;
+      try {
+        await deleteCloudUserData(uid);
+      } catch {
+        // Still remove the auth account if database cleanup fails; the rules
+        // restrict those nodes to this uid, so a retry can clean leftovers.
+      }
+      await deleteUser(firebaseUser);
+      localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(progressSaveKey(uid));
+      localStorage.removeItem(bankBalanceKey(uid));
+      this.currentUser = null;
+      return { success: true };
+    } catch (err: any) {
+      if (err?.code === 'auth/requires-recent-login') {
+        return { success: false, error: 'Sign in again, then delete the account.' };
+      }
+      return { success: false, error: err?.message || 'Account deletion failed.' };
+    }
+  }
+
   updateCharacter(
     updates: Partial<Pick<UserProfile, 'username' | 'avatar' | 'gender' | 'occupation'>>
   ): UserProfile {
@@ -383,16 +422,7 @@ export class AuthService {
 
     this.currentUser = { ...this.currentUser, ...updates };
     this.saveSession();
-
-    if (!this.currentUser.isGuest) {
-      const accounts = this.getAccounts();
-      const key = this.currentUser.username.toLowerCase();
-      if (accounts[key]) {
-        accounts[key].user = this.currentUser;
-        this.saveAccounts(accounts);
-      }
-    }
-
+    void this.savePublicProfile(this.currentUser);
     return this.currentUser;
   }
 
@@ -407,16 +437,7 @@ export class AuthService {
       appearanceCustomized: Boolean(appearance)
     };
     this.saveSession();
-
-    if (!this.currentUser.isGuest) {
-      const accounts = this.getAccounts();
-      const key = this.currentUser.username.toLowerCase();
-      if (accounts[key]) {
-        accounts[key].user = this.currentUser;
-        this.saveAccounts(accounts);
-      }
-    }
-
+    void this.savePublicProfile(this.currentUser);
     return this.currentUser;
   }
 
@@ -427,15 +448,7 @@ export class AuthService {
       ...stats
     };
     this.saveSession();
-
-    if (!this.currentUser.isGuest) {
-      const accounts = this.getAccounts();
-      const key = this.currentUser.username.toLowerCase();
-      if (accounts[key]) {
-        accounts[key].user = this.currentUser;
-        this.saveAccounts(accounts);
-      }
-    }
+    void this.savePublicProfile(this.currentUser);
   }
 
   private createDefaultGuest(name: string, avatar: string): UserProfile {

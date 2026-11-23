@@ -79,9 +79,12 @@ export class StreetPeople {
         1.76 + (i % 3) * 0.03,
         {
           build: 0.95 + (i % 2) * 0.08,
+          gender: i % 2 === 0 ? 'female' : 'male',
+          hairStyle: i % 2 === 0 ? 'bob' : 'fade',
+          earring: i % 2 === 0,
           sleeves: 'short',
           bottoms: 'long',
-          beard: i % 2 === 0
+          beard: i % 2 === 1
         }
       );
       const x = side * (city.roadHalfWidth + 4.25);
@@ -94,13 +97,25 @@ export class StreetPeople {
     this.animate(0);
   }
 
-  update(dt: number): void {
+  update(dt: number, playerPosition?: THREE.Vector3): void {
     this.time += dt;
+    if (playerPosition) {
+      const rangeSq = 85 * 85;
+      for (const warden of this.wardens) {
+        warden.rig.group.visible =
+          warden.rig.group.position.distanceToSquared(playerPosition) < rangeSq;
+      }
+      for (const operator of this.operators) {
+        operator.rig.group.visible =
+          operator.rig.group.position.distanceToSquared(playerPosition) < rangeSq;
+      }
+    }
     this.animate(this.time);
   }
 
   private animate(time: number): void {
     for (const warden of this.wardens) {
+      if (!warden.rig.group.visible) continue;
       const t = time * 2.1 + warden.phase;
       const rig = warden.rig;
       // Right arm out over the road, sweeping traffic through.
@@ -115,6 +130,7 @@ export class StreetPeople {
     }
 
     for (const operator of this.operators) {
+      if (!operator.rig.group.visible) continue;
       const t = time * 1.4 + operator.phase;
       const rig = operator.rig;
       // Leaning over the table, tapping the terminal now and then.

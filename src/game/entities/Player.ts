@@ -36,6 +36,7 @@ export function createPlayerCharacter(appearance: PlayerAppearance): CharacterRi
     1.82 * features.heightScale,
     {
       build: 1.02,
+      gender: look.gender ?? 'male',
       bodyType: look.bodyType,
       outfit: look.outfit,
       footwear: look.footwear,
@@ -82,6 +83,7 @@ export class Player {
 
   private animator = new HumanoidAnimator(0);
   private crouchBlend = 0;
+  private aimBlend = 0;
   private punchTimer = 0;
   private punchImpacted = false;
   private punchImpactPending = false;
@@ -387,12 +389,15 @@ export class Player {
     const sway = Math.sin(time * 2.2) * 0.09;
     rig.torso.position.y = 0.9;
     rig.torso.rotation.set(0.18, 0, 0.1 + sway * 0.3);
-    rig.leftLeg.rotation.set(0.34, 0, -0.52);
-    rig.rightLeg.rotation.set(0.34, 0, 0.52);
+    // Outward splay: the left limbs sit at +X and the right at -X, so the
+    // rotation.z signs must point away from the body. The old inverted signs
+    // crossed the arms and legs into an X instead of a skydiving starfish.
+    rig.leftLeg.rotation.set(0.34, 0, 0.52);
+    rig.rightLeg.rotation.set(0.34, 0, -0.52);
     rig.leftKnee.rotation.x = 0.92;
     rig.rightKnee.rotation.x = 0.92;
-    rig.leftArm.rotation.set(-2.2 + sway, 0, -1.28);
-    rig.rightArm.rotation.set(-2.2 - sway, 0, 1.28);
+    rig.leftArm.rotation.set(-2.2 + sway, 0, 1.28);
+    rig.rightArm.rotation.set(-2.2 - sway, 0, -1.28);
     rig.leftElbow.rotation.x = -0.28;
     rig.rightElbow.rotation.x = -0.28;
     rig.head.rotation.set(0.22, 0, 0);
@@ -403,8 +408,10 @@ export class Player {
     const rig = this.rig;
     rig.torso.position.y = 0.9;
     rig.torso.rotation.set(-0.06, steer * 0.08, steer * 0.05);
-    rig.leftLeg.rotation.set(-0.12, 0, -0.18);
-    rig.rightLeg.rotation.set(-0.12, 0, 0.18);
+    // Keep the dangling legs apart under the canopy (the inverted signs used
+    // to cross them, which read as another X pose after the chute deployed).
+    rig.leftLeg.rotation.set(-0.12, 0, 0.18);
+    rig.rightLeg.rotation.set(-0.12, 0, -0.18);
     rig.leftKnee.rotation.x = 0.24;
     rig.rightKnee.rotation.x = 0.24;
     rig.leftArm.rotation.set(-0.35, 0, -2.55);
@@ -566,13 +573,19 @@ export class Player {
       rig.rightArm.rotation.z = -0.3 * curve;
       rig.rightElbow.rotation.x = -0.1 + curve * 0.1;
       rig.torso.rotation.y = -0.4 * curve;
-    } else if (this.aiming || this.aimTimer > 0) {
-      rig.rightArm.rotation.x = -1.42;
-      rig.rightArm.rotation.z = -0.1;
-      rig.rightElbow.rotation.x = -0.05;
-      rig.leftArm.rotation.x = -0.55;
-      rig.leftElbow.rotation.x = -1.0;
-      rig.torso.rotation.y = -0.12;
+    }
+
+    // Blend the aim pose in and out instead of snapping the arms to it.
+    const aimTarget = this.punchTimer <= 0 && (this.aiming || this.aimTimer > 0) ? 1 : 0;
+    this.aimBlend += (aimTarget - this.aimBlend) * (1 - Math.exp(-14 * dt));
+    if (this.aimBlend > 0.001) {
+      const a = this.aimBlend;
+      rig.rightArm.rotation.x = lerpAngle(rig.rightArm.rotation.x, -1.42, a);
+      rig.rightArm.rotation.z = lerpAngle(rig.rightArm.rotation.z, -0.1, a);
+      rig.rightElbow.rotation.x = lerpAngle(rig.rightElbow.rotation.x, -0.05, a);
+      rig.leftArm.rotation.x = lerpAngle(rig.leftArm.rotation.x, -0.55, a);
+      rig.leftElbow.rotation.x = lerpAngle(rig.leftElbow.rotation.x, -1.0, a);
+      rig.torso.rotation.y = lerpAngle(rig.torso.rotation.y, -0.12, a);
     }
   }
 }

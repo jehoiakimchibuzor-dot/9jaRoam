@@ -309,7 +309,7 @@ const SITE_CONFIG: Record<SiteKind, SiteConfig> = {
   }
 };
 
-const LAPO_CONFIG: SiteConfig = {
+const MICROFINANCE_CONFIG: SiteConfig = {
   height: 5.2,
   roomW: 13,
   roomD: 10,
@@ -317,7 +317,7 @@ const LAPO_CONFIG: SiteConfig = {
   floorColor: 0x7d8f78,
   accent: 0x218451,
   service: 'loan',
-  npcName: 'LAPO Agent',
+  npcName: 'Microfinance Agent',
   npcLine: 'Need a small bridge till payday? This is a game loan with clear repayment terms.',
   signBg: '#154b35',
   signFg: '#e5f5df'
@@ -337,9 +337,41 @@ const GARAGE_LOBBY_CONFIG: SiteConfig = {
   signFg: '#ffd24a'
 };
 
+const HOUSE_CONFIGS: Record<string, SiteConfig> = {
+  'house-maple': {
+    height: 4.6, roomW: 12, roomD: 9,
+    wallColor: 0xd8c7a8, floorColor: 0x7d5c3a, accent: 0xd4a12f,
+    service: 'none', npcName: 'Aunty Ngozi',
+    npcLine: 'Welcome to Maple Court. Make yourself at home.',
+    signBg: '#2c2010', signFg: '#ffd9a0'
+  },
+  'house-cedar': {
+    height: 4.8, roomW: 13, roomD: 10,
+    wallColor: 0xe0d2ae, floorColor: 0x8a6642, accent: 0x2f8f6a,
+    service: 'none', npcName: 'Housekeep Sade',
+    npcLine: 'Cedar Villa is spotless. Rest here whenever you need.',
+    signBg: '#14342a', signFg: '#d9f5e2'
+  },
+  'house-baobab': {
+    height: 4.4, roomW: 12, roomD: 10,
+    wallColor: 0xc4aa82, floorColor: 0x6f5236, accent: 0xc98a2f,
+    service: 'none', npcName: 'Uncle Bello',
+    npcLine: 'Baobab House has stood a long time. You are safe here.',
+    signBg: '#352612', signFg: '#ffd9a0'
+  },
+  'house-estate': {
+    height: 5.2, roomW: 14, roomD: 11,
+    wallColor: 0xe6ddc6, floorColor: 0x92704b, accent: 0x3a7fd4,
+    service: 'none', npcName: 'Estate Caretaker',
+    npcLine: 'Estate Gate is yours now. Park any ride out front.',
+    signBg: '#152b45', signFg: '#dcecff'
+  }
+};
+
 function siteConfig(site: CitySite): SiteConfig {
-  if (site.id === 'lapo-office') return LAPO_CONFIG;
+  if (site.id === 'lapo-office') return MICROFINANCE_CONFIG;
   if (site.id === 'garage-lobby') return GARAGE_LOBBY_CONFIG;
+  if (HOUSE_CONFIGS[site.id]) return HOUSE_CONFIGS[site.id];
   return SITE_CONFIG[site.kind];
 }
 
@@ -1005,9 +1037,11 @@ export class Interiors {
         accent: 0xf0f0ea,
         hair: 0x14100d
       };
-      const rig = createCharacter(colors, 1.7 + Math.random() * 0.1, {
+      const female = Math.random() < 0.4;
+      const rig = createCharacter(colors, (1.7 + Math.random() * 0.1) * (female ? 0.95 : 1), {
         build: 0.95 + Math.random() * 0.1,
-        hairStyle: spec.hairStyle ?? (Math.random() < 0.3 ? 'afro' : 'fade'),
+        gender: female ? 'female' : 'male',
+        hairStyle: spec.hairStyle ?? (female ? pickValue(['bob', 'long', 'ponytail'] as const) : (Math.random() < 0.3 ? 'afro' : 'fade')),
         cap: spec.cap ?? false,
         capColor: 0xe8e4dc,
         headwrap: spec.headwrap ?? false,
@@ -1017,7 +1051,8 @@ export class Interiors {
         vestColor: pickValue([0x1f2a44, 0x2a2f38, 0x3a3a3a]),
         sleeves: 'short',
         bottoms: 'long',
-        beard: Math.random() < 0.25
+        earring: female,
+        beard: !female && Math.random() < 0.25
       });
       rig.group.position.set(spec.start[0], 0.02, spec.start[1]);
       group.add(rig.group);

@@ -18,6 +18,8 @@ export interface InputState {
   fPressed: boolean;
   ejectPressed: boolean;
   chutePressed: boolean;
+  /** Held while the player wants nitro boost (N key or the car's 5th slot). */
+  nitroHeld: boolean;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -84,7 +86,8 @@ export class Input {
     rPressed: false,
     fPressed: false,
     ejectPressed: false,
-    chutePressed: false
+    chutePressed: false,
+    nitroHeld: false
   };
 
   /** Set by Game so the top-left pause button can freeze the world. */
@@ -147,6 +150,7 @@ export class Input {
   private touchGas = false;
   private touchReverse = false;
   private touchSprint = false;
+  private touchNitro = false;
 
   constructor(private root: HTMLElement, private canvas: HTMLCanvasElement) {
     this.buildBar();
@@ -248,7 +252,7 @@ export class Input {
       `<p class="help-sub">${subtitle}</p>` +
       `<div class="help-grid">${rows.join('')}</div>` +
       '<p class="help-desktop">KEYBOARD: WASD / arrows move · Shift sprint · Space jump or handbrake · ' +
-      'E enter or exit · F fire · R eject or reload</p>' +
+      `E enter or exit · F fire · R eject or reload${this.mode === 'car' ? ' · N nitro boost' : ''}</p>` +
       '<button id="btn-settings" class="help-settings" type="button">ACCOUNT &amp; SETTINGS</button>';
 
     this.helpSheet.querySelector('#btn-settings')?.addEventListener('click', (e) => {
@@ -470,6 +474,10 @@ export class Input {
       this.actionSpecs[slot] = null;
       this.actionButtons[slot].classList.add('is-hidden');
     }
+    if (this.mode !== 'car') {
+      this.touchNitro = false;
+      this.state.nitroHeld = false;
+    }
 
     switch (this.mode) {
       case 'foot':
@@ -559,6 +567,19 @@ export class Input {
           }
         });
         this.setAction('a3', { icon: 'exit', label: 'Exit vehicle', short: 'EXIT', down: () => (this.state.bPressed = true) });
+        this.setAction('a4', {
+          icon: 'flame',
+          label: 'Nitro boost',
+          short: 'NITRO',
+          down: () => {
+            this.touchNitro = true;
+            this.refreshHeldFlags();
+          },
+          up: () => {
+            this.touchNitro = false;
+            this.refreshHeldFlags();
+          }
+        });
         break;
 
       case 'heli':
@@ -716,6 +737,7 @@ export class Input {
     this.state.gasHeld = this.touchGas || k.has('KeyW') || k.has('ArrowUp');
     this.state.reverseHeld = this.touchReverse || k.has('KeyS') || k.has('ArrowDown');
     this.state.sprintHeld = this.touchSprint || k.has('ShiftLeft') || k.has('ShiftRight');
+    this.state.nitroHeld = this.touchNitro || k.has('KeyN');
   }
 
   private bindKeyboard(): void {
@@ -942,6 +964,8 @@ export class Input {
     this.state.fPressed = false;
     this.state.ejectPressed = false;
     this.state.chutePressed = false;
+    this.state.nitroHeld = false;
+    this.touchNitro = false;
     this.lookDX = 0;
     this.lookDY = 0;
     this.zoomDelta = 0;

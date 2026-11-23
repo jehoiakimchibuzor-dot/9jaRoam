@@ -3,6 +3,10 @@ import { Game } from './game/Game';
 import { IntroFlow } from './game/ui/IntroFlow';
 import { SettingsPanel } from './game/ui/SettingsPanel';
 import { getCharacterCreator } from './game/ui/CharacterCreator';
+import { bindThemeButtons, initTheme } from './game/systems/ThemeService';
+
+initTheme();
+bindThemeButtons();
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const params = new URLSearchParams(window.location.search);

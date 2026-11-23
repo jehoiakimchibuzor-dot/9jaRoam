@@ -306,14 +306,18 @@ export class Police {
       accent: 0xe8e8e6,
       hair: 0x100c09
     };
-    const rig = createCharacter(colors, 1.8, {
+    const female = Math.random() < 0.3;
+    const rig = createCharacter(colors, female ? 1.7 : 1.8, {
       build: 1.04,
-      hairStyle: 'fade',
+      gender: female ? 'female' : 'male',
+      bodyType: female ? 'athletic' : 'average',
+      hairStyle: female ? 'ponytail' : 'fade',
+      earring: female,
       cap: true,
       capColor: 0x101826,
       sleeves: 'short',
       bottoms: 'long',
-      beard: Math.random() < 0.3
+      beard: !female && Math.random() < 0.3
     });
     const y = this.city.groundHeightAt(x, z);
     rig.group.position.set(x, y, z);

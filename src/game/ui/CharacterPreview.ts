@@ -27,6 +27,7 @@ export class CharacterPreview {
   private frame = 0;
   private lastTime = 0;
   private running = false;
+  private dirty = false;
   private pending: PlayerAppearance | null = null;
   private resizeHandler = (): void => this.resize();
 
@@ -66,7 +67,7 @@ export class CharacterPreview {
 
     window.addEventListener('resize', this.resizeHandler);
     this.resize();
-    this.rebuild();
+    this.dirty = true;
     this.running = true;
     this.lastTime = performance.now();
     this.frame = requestAnimationFrame(this.tick);
@@ -78,7 +79,8 @@ export class CharacterPreview {
 
   setAppearance(appearance: PlayerAppearance): void {
     this.pending = copyPlayerAppearance(appearance);
-    if (this.renderer) this.rebuild();
+    // Slider drags can fire many times per frame; rebuild at most once.
+    if (this.renderer) this.dirty = true;
   }
 
   stop(): void {
@@ -104,7 +106,12 @@ export class CharacterPreview {
     if (!this.rig) return;
     this.scene.remove(this.rig.group);
     this.rig.group.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.geometry.dispose();
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        const material = object.material;
+        // bodyMaterial is shared; face and accessory materials are per-rig.
+        if (material instanceof THREE.Material && !material.vertexColors) material.dispose();
+      }
     });
     this.rig = null;
   }
@@ -123,6 +130,10 @@ export class CharacterPreview {
     if (!this.running || !this.renderer) return;
     const dt = Math.min(0.05, Math.max(0, (time - this.lastTime) / 1000));
     this.lastTime = time;
+    if (this.dirty) {
+      this.dirty = false;
+      this.rebuild();
+    }
     if (this.rig) {
       this.rig.group.rotation.y += dt * 0.42;
       this.animator.update(this.rig, dt, 0, 6.4);

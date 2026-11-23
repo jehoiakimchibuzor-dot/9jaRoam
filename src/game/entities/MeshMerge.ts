@@ -9,6 +9,27 @@ export const VERTEX_COLOR_MATERIAL = new THREE.MeshStandardMaterial({
 });
 
 /**
+ * Car body panels. A clear-coated metallic finish is what separates a believable
+ * car from a collection of matte blocks — every painted panel is merged into
+ * this one material so it costs a single extra draw call per vehicle.
+ */
+export const CAR_PAINT_MATERIAL = new THREE.MeshPhysicalMaterial({
+  vertexColors: true,
+  roughness: 0.26,
+  metalness: 0.42,
+  clearcoat: 0.9,
+  clearcoatRoughness: 0.16,
+  envMapIntensity: 1.25
+});
+
+/** Chrome / brightwork: mirror-like trim for grilles, badges and window lines. */
+export const CAR_TRIM_MATERIAL = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.18,
+  metalness: 0.88
+});
+
+/**
  * Drivers sit in a dark cabin, so they get a small emissive lift to stay
  * readable through tinted glass instead of turning into a silhouette.
  */
@@ -83,9 +104,16 @@ function mergeGroup(
   const geometries: THREE.BufferGeometry[] = [];
   for (const mesh of list) {
     mesh.updateMatrix();
-    const geometry = mesh.geometry.index
-      ? mesh.geometry.toNonIndexed()
-      : mesh.geometry.clone();
+    // Keep primitive indices intact: turning every cube into 36 unique vertices
+    // was the main source of vertex-buffer bloat. Non-indexed inputs still get
+    // a sequential index so mergeGeometries sees a consistent layout.
+    const geometry = mesh.geometry.clone();
+    if (!geometry.index) {
+      const count = geometry.getAttribute('position').count;
+      const indices = new Uint32Array(count);
+      for (let i = 0; i < count; i += 1) indices[i] = i;
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    }
     geometry.applyMatrix4(mesh.matrix);
     normalizeGeometry(geometry);
     if (colorOf) applyVertexColor(geometry, colorOf(mesh));
@@ -147,6 +175,8 @@ export function mergeVehicleShell(parent: THREE.Object3D, exclude?: Set<THREE.Ob
 
   const opaque: THREE.Mesh[] = [];
   const lamps: THREE.Mesh[] = [];
+  const paint: THREE.Mesh[] = [];
+  const trim: THREE.Mesh[] = [];
   const glass = new Map<THREE.Material, THREE.Mesh[]>();
 
   for (const mesh of meshes) {
@@ -157,12 +187,18 @@ export function mergeVehicleShell(parent: THREE.Object3D, exclude?: Set<THREE.Ob
       else glass.set(material, [mesh]);
     } else if (material.emissive instanceof THREE.Color && material.emissive.getHex() !== 0) {
       lamps.push(mesh);
+    } else if (material.userData?.carPaint) {
+      paint.push(mesh);
+    } else if (material.userData?.chrome) {
+      trim.push(mesh);
     } else {
       opaque.push(mesh);
     }
   }
 
   mergeGroup(parent, opaque, VERTEX_COLOR_MATERIAL, materialColor);
+  mergeGroup(parent, paint, CAR_PAINT_MATERIAL, materialColor);
+  mergeGroup(parent, trim, CAR_TRIM_MATERIAL, materialColor);
   mergeGroup(parent, lamps, VERTEX_GLOW_MATERIAL, emissiveColor);
   for (const [material, list] of glass) mergeGroup(parent, list, material);
 }

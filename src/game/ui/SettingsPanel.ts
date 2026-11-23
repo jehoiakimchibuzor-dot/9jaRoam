@@ -1,5 +1,10 @@
 import { AuthService, type UserProfile } from '../systems/AuthService';
 import { MultiplayerService } from '../systems/MultiplayerService';
+import {
+  setThemePreference,
+  subscribeTheme,
+  type ThemePreference
+} from '../systems/ThemeService';
 
 interface SettingsPanelOptions {
   onUserChanged: (user: UserProfile) => void;
@@ -19,12 +24,20 @@ export class SettingsPanel {
   private passwordInput: HTMLInputElement | null = null;
   private usernameInput: HTMLInputElement | null = null;
   private usernameGroup: HTMLElement | null = null;
+  private consentInput: HTMLInputElement | null = null;
+  private consentGroup: HTMLElement | null = null;
 
   private signInBtn: HTMLButtonElement | null = null;
   private registerBtn: HTMLButtonElement | null = null;
   private googleBtn: HTMLButtonElement | null = null;
   private retryBtn: HTMLButtonElement | null = null;
   private signOutBtn: HTMLButtonElement | null = null;
+  private resetPasswordBtn: HTMLButtonElement | null = null;
+  private verifyEmailBtn: HTMLButtonElement | null = null;
+  private deleteAccountBtn: HTMLButtonElement | null = null;
+  private themeDefaultBtn: HTMLButtonElement | null = null;
+  private themeDarkBtn: HTMLButtonElement | null = null;
+  private themeLightBtn: HTMLButtonElement | null = null;
 
   private wasPaused = false;
   private registerMode = false;
@@ -40,11 +53,19 @@ export class SettingsPanel {
     this.passwordInput = document.getElementById('settings-password') as HTMLInputElement | null;
     this.usernameInput = document.getElementById('settings-username') as HTMLInputElement | null;
     this.usernameGroup = document.getElementById('settings-username-group');
+    this.consentInput = document.getElementById('settings-consent') as HTMLInputElement | null;
+    this.consentGroup = document.getElementById('settings-consent-group');
     this.signInBtn = document.getElementById('settings-signin') as HTMLButtonElement | null;
     this.registerBtn = document.getElementById('settings-register') as HTMLButtonElement | null;
     this.googleBtn = document.getElementById('settings-google') as HTMLButtonElement | null;
     this.retryBtn = document.getElementById('settings-retry') as HTMLButtonElement | null;
     this.signOutBtn = document.getElementById('settings-signout') as HTMLButtonElement | null;
+    this.resetPasswordBtn = document.getElementById('settings-reset-password') as HTMLButtonElement | null;
+    this.verifyEmailBtn = document.getElementById('settings-verify-email') as HTMLButtonElement | null;
+    this.deleteAccountBtn = document.getElementById('settings-delete-account') as HTMLButtonElement | null;
+    this.themeDefaultBtn = document.getElementById('theme-default') as HTMLButtonElement | null;
+    this.themeDarkBtn = document.getElementById('theme-dark') as HTMLButtonElement | null;
+    this.themeLightBtn = document.getElementById('theme-light') as HTMLButtonElement | null;
 
     document.getElementById('settings-close')?.addEventListener('click', () => this.close());
 
@@ -67,12 +88,19 @@ export class SettingsPanel {
     this.googleBtn?.addEventListener('click', () => void this.google());
     this.retryBtn?.addEventListener('click', () => this.reconnect());
     this.signOutBtn?.addEventListener('click', () => void this.signOut());
+    this.resetPasswordBtn?.addEventListener('click', () => void this.resetPassword());
+    this.verifyEmailBtn?.addEventListener('click', () => void this.verifyEmail());
+    this.deleteAccountBtn?.addEventListener('click', () => void this.deleteAccount());
+    this.themeDefaultBtn?.addEventListener('click', () => setThemePreference('default'));
+    this.themeDarkBtn?.addEventListener('click', () => setThemePreference('dark'));
+    this.themeLightBtn?.addEventListener('click', () => setThemePreference('light'));
 
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.panel?.classList.contains('is-active')) this.close();
     });
 
     this.multiplayer.subscribe(() => this.refresh());
+    subscribeTheme((state) => this.paintTheme(state.preference));
     this.refresh();
   }
 
@@ -98,6 +126,19 @@ export class SettingsPanel {
     this.panel.classList.add('is-hidden');
     document.body.classList.remove('settings-active');
     this.options.setPaused(this.wasPaused);
+  }
+
+  private paintTheme(preference: ThemePreference): void {
+    const buttons: Array<[ThemePreference, HTMLButtonElement | null]> = [
+      ['default', this.themeDefaultBtn],
+      ['dark', this.themeDarkBtn],
+      ['light', this.themeLightBtn]
+    ];
+    for (const [value, button] of buttons) {
+      const selected = value === preference;
+      button?.classList.toggle('is-selected', selected);
+      button?.setAttribute('aria-pressed', String(selected));
+    }
   }
 
   private refresh(): void {
@@ -132,10 +173,14 @@ export class SettingsPanel {
     this.registerBtn?.classList.toggle('is-hidden', signedIn);
     this.googleBtn?.classList.toggle('is-hidden', signedIn);
     this.signOutBtn?.classList.toggle('is-hidden', !signedIn);
+    this.resetPasswordBtn?.classList.toggle('is-hidden', !signedIn);
+    this.verifyEmailBtn?.classList.toggle('is-hidden', !signedIn);
+    this.deleteAccountBtn?.classList.toggle('is-hidden', !signedIn);
     this.retryBtn?.classList.toggle('is-hidden', !signedIn || this.multiplayer.isConnected);
     if (this.emailInput) this.emailInput.closest('.input-group')?.classList.toggle('is-hidden', signedIn);
     if (this.passwordInput) this.passwordInput.closest('.input-group')?.classList.toggle('is-hidden', signedIn);
     if (this.usernameGroup) this.usernameGroup.classList.toggle('is-hidden', signedIn || !this.registerMode);
+    if (this.consentGroup) this.consentGroup.classList.toggle('is-hidden', signedIn || !this.registerMode);
   }
 
   private setRegisterMode(active: boolean): void {
@@ -143,6 +188,7 @@ export class SettingsPanel {
     if (this.signInBtn) this.signInBtn.textContent = active ? 'BACK TO SIGN IN' : 'SIGN IN';
     if (this.registerBtn) this.registerBtn.textContent = active ? 'CREATE & PLAY' : 'CREATE ACCOUNT';
     if (this.usernameGroup) this.usernameGroup.classList.toggle('is-hidden', !active);
+    if (this.consentGroup) this.consentGroup.classList.toggle('is-hidden', !active);
     if (this.passwordInput) this.passwordInput.setAttribute('autocomplete', active ? 'new-password' : 'current-password');
     this.setError('');
     this.refresh();
@@ -163,6 +209,10 @@ export class SettingsPanel {
     }
     if (this.registerMode && username.length < 3) {
       this.setError('Username must be at least 3 characters.');
+      return null;
+    }
+    if (this.registerMode && !this.consentInput?.checked) {
+      this.setError('Confirm you are 13+ and accept the Terms and Privacy Policy.');
       return null;
     }
     return { email, password, username };
@@ -231,6 +281,36 @@ export class SettingsPanel {
     await this.auth.logoutFirebase();
     // A clean reload sends the player back to the account screen so the
     // signed-out state is obvious and no in-game session is left behind.
+    window.location.reload();
+  }
+
+  private async resetPassword(): Promise<void> {
+    const user = this.auth.getStoredUser();
+    const email = user?.email || this.emailInput?.value.trim() || '';
+    const result = await this.auth.sendPasswordReset(email);
+    this.setError(result.success
+      ? 'PASSWORD RESET EMAIL SENT · check your inbox'
+      : result.error ?? 'Could not send a reset email.');
+  }
+
+  private async verifyEmail(): Promise<void> {
+    const result = await this.auth.sendVerificationEmail();
+    this.setError(result.success
+      ? 'VERIFICATION EMAIL SENT · check your inbox'
+      : result.error ?? 'Could not send a verification email.');
+  }
+
+  private async deleteAccount(): Promise<void> {
+    const confirmed = window.confirm(
+      'Delete your 9ja Roam account? This permanently removes your profile, cloud save, cash, properties and online presence. This cannot be undone.'
+    );
+    if (!confirmed) return;
+
+    const result = await this.auth.deleteAccount();
+    if (!result.success) {
+      this.setError(result.error ?? 'Account deletion failed.');
+      return;
+    }
     window.location.reload();
   }
 }

@@ -4,7 +4,8 @@ export type PlayerFootwear = 'sneakers' | 'slides';
 export type PlayerBottoms = 'long' | 'shorts';
 export type PlayerHeadwear = 'none' | 'snapback' | 'northern-cap' | 'headwrap';
 export type PlayerFacialHair = 'clean' | 'stubble' | 'beard';
-export type PlayerHairStyle = 'fade' | 'afro' | 'bald' | 'braids';
+export type PlayerHairStyle = 'fade' | 'afro' | 'bald' | 'braids' | 'bob' | 'long' | 'ponytail';
+export type PlayerGender = 'male' | 'female';
 export type FaceShape = 'oval' | 'round' | 'square' | 'long';
 export type EyeShape = 'standard' | 'wide' | 'narrow' | 'sharp';
 export type BrowStyle = 'soft' | 'straight' | 'angled' | 'thick';
@@ -25,6 +26,8 @@ export interface CharacterFeatures {
 }
 
 export interface PlayerAppearance {
+  /** Optional so old saves stay valid; drives the anatomically distinct body. */
+  gender?: 'male' | 'female';
   bodyType: PlayerBodyType;
   outfit: PlayerOutfit;
   shirtColor: number;
@@ -73,6 +76,7 @@ export const ACCENT_COLORS = [
 ] as const;
 
 export const DEFAULT_PLAYER_APPEARANCE: PlayerAppearance = {
+  gender: 'male',
   bodyType: 'muscular',
   outfit: 'graphic-tee',
   shirtColor: 0x176b4a,
@@ -192,14 +196,24 @@ export function appearanceFromProfile(
   gender: 'male' | 'female',
   occupation: string
 ): PlayerAppearance {
-  const look: PlayerAppearance = { ...(PROFILE_LOOKS[avatar] ?? PROFILE_LOOKS['street-rebel']) };
+  const look: PlayerAppearance = { ...(PROFILE_LOOKS[avatar] ?? PROFILE_LOOKS['street-rebel']), gender };
 
   if (gender === 'female') {
     if (look.bodyType === 'heavy') look.bodyType = 'average';
     if (look.bodyType === 'muscular') look.bodyType = 'athletic';
     look.facialHair = 'clean';
-    if (look.headwear === 'snapback') look.headwear = 'headwrap';
-    if (look.hairStyle === 'fade') look.hairStyle = 'braids';
+    // Let the female hairstyles show instead of hiding every one under a wrap.
+    if (look.headwear === 'snapback') look.headwear = 'none';
+    const femaleHair: Record<PlayerHairStyle, PlayerHairStyle> = {
+      fade: 'bob',
+      afro: 'long',
+      braids: 'ponytail',
+      bald: 'ponytail',
+      bob: 'bob',
+      long: 'long',
+      ponytail: 'ponytail'
+    };
+    look.hairStyle = femaleHair[look.hairStyle];
   }
 
   switch (occupation) {
@@ -237,8 +251,6 @@ export function appearanceFromProfile(
       break;
   }
 
-  if (gender === 'female' && look.headwear === 'none') look.headwear = 'headwrap';
-
   const features: CharacterFeatures = { ...DEFAULT_CHARACTER_FEATURES };
   if (avatar === 'city-boss') {
     features.faceShape = 'square';
@@ -265,12 +277,13 @@ export function appearanceFromProfile(
   return look;
 }
 
+const GENDERS: readonly PlayerGender[] = ['male', 'female'];
 const BODY_TYPES: readonly PlayerBodyType[] = ['average', 'athletic', 'muscular', 'heavy'];
 const OUTFITS: readonly PlayerOutfit[] = ['graphic-tee', 'senator', 'kaftan', 'agbero-vest'];
 const FOOTWEAR: readonly PlayerFootwear[] = ['sneakers', 'slides'];
 const BOTTOMS: readonly PlayerBottoms[] = ['long', 'shorts'];
 const HEADWEAR: readonly PlayerHeadwear[] = ['none', 'snapback', 'northern-cap', 'headwrap'];
-const HAIR_STYLES: readonly PlayerHairStyle[] = ['fade', 'afro', 'bald', 'braids'];
+const HAIR_STYLES: readonly PlayerHairStyle[] = ['fade', 'afro', 'bald', 'braids', 'bob', 'long', 'ponytail'];
 const FACIAL_HAIR: readonly PlayerFacialHair[] = ['clean', 'stubble', 'beard'];
 const FACE_SHAPES: readonly FaceShape[] = ['oval', 'round', 'square', 'long'];
 const EYE_SHAPES: readonly EyeShape[] = ['standard', 'wide', 'narrow', 'sharp'];
@@ -308,6 +321,7 @@ export function isCharacterFeatures(value: unknown): value is CharacterFeatures 
 export function isPlayerAppearance(value: unknown): value is PlayerAppearance {
   if (!isRecord(value)) return false;
   const baseValid =
+    (value.gender === undefined || hasValue(GENDERS, value.gender)) &&
     hasValue(BODY_TYPES, value.bodyType) &&
     hasValue(OUTFITS, value.outfit) &&
     hasColor(SHIRT_COLORS, value.shirtColor) &&
@@ -345,7 +359,14 @@ export function normalizePlayerAppearance(value: unknown): PlayerAppearance {
       features.shoulderScale = raw.shoulderScale;
     }
   }
-  return { ...source, features };
+  // Old saves have no gender field. Infer it from female-only choices so a
+  // female persona does not silently revert to the male body after an update.
+  const savedGender = isRecord(value) && hasValue(GENDERS, value.gender) ? value.gender : undefined;
+  const femaleHint =
+    source.headwear === 'headwrap' || source.hairStyle === 'bob' ||
+    source.hairStyle === 'long' || source.hairStyle === 'ponytail';
+  const gender = savedGender ?? (femaleHint ? 'female' : 'male');
+  return { ...source, gender, features };
 }
 
 export function copyPlayerAppearance(appearance: PlayerAppearance): PlayerAppearance {

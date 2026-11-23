@@ -21,6 +21,14 @@ interface CreatorGroup {
 
 const GROUPS: CreatorGroup[] = [
   {
+    label: 'BODY',
+    field: 'gender',
+    choices: [
+      { label: 'Masculine', value: 'male' },
+      { label: 'Feminine', value: 'female' }
+    ]
+  },
+  {
     label: 'FACE SHAPE',
     field: 'faceShape',
     choices: [
@@ -67,6 +75,9 @@ const GROUPS: CreatorGroup[] = [
       { label: 'Low fade', value: 'fade' },
       { label: 'Afro', value: 'afro' },
       { label: 'Braids', value: 'braids' },
+      { label: 'Bob', value: 'bob' },
+      { label: 'Long straight', value: 'long' },
+      { label: 'Ponytail', value: 'ponytail' },
       { label: 'Bald', value: 'bald' }
     ]
   },
@@ -176,6 +187,7 @@ function readField(appearance: PlayerAppearance, field: string): CreatorValue {
 
 function withField(appearance: PlayerAppearance, field: string, value: CreatorValue): PlayerAppearance {
   const directFields: Record<string, true> = {
+    gender: true,
     bodyType: true,
     outfit: true,
     shirtColor: true,

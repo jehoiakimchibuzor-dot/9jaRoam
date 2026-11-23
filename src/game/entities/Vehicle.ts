@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { buildLoftGeometryData, type LoftStation } from './LoftGeometry';
 import { mergeDirectMeshes, mergeDriverGroup, mergeVehicleShell } from './MeshMerge';
 
 export interface VehicleAccess {
@@ -32,7 +33,10 @@ export interface VehicleRig {
   wrecked?: boolean;
   fuel?: number;
   maxFuel?: number;
-  /** Aircraft specific metadata */
+  /** Nitro pool, 0..1. Refills slowly while driving, burns while boosting. */
+  nitro?: number;
+  nitroMax?: number;
+  /** Broad vehicle class. Cars may leave it unset for save compatibility. */
   kind?: 'car' | 'bike' | 'plane' | 'helicopter';
   propellers?: THREE.Group[];
   rotors?: THREE.Group[];
@@ -42,6 +46,11 @@ export interface VehicleRig {
   yaw?: number;
   altitude?: number;
   verticalSpeed?: number;
+}
+
+/** Bikes need their own classification once they are scaled up past 2.5 m. */
+export function isMotorcycle(rig: VehicleRig): boolean {
+  return rig.kind === 'bike' || rig.access?.label === 'OKADA';
 }
 
 export interface VehicleOverlap {
@@ -106,6 +115,33 @@ function mat(color: number, roughness = 0.7, metalness = 0.05): THREE.MeshStanda
   return material;
 }
 
+const paintMaterials = new Map<number, THREE.MeshStandardMaterial>();
+
+/** Glossy clear-coated body paint — merged into CAR_PAINT_MATERIAL later. */
+function paintMat(color: number): THREE.MeshStandardMaterial {
+  let material = paintMaterials.get(color);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.42 });
+    material.userData.carPaint = true;
+    paintMaterials.set(color, material);
+  }
+  return material;
+}
+
+const chromeMaterials = new Map<string, THREE.MeshStandardMaterial>();
+
+/** Polished brightwork — merged into CAR_TRIM_MATERIAL later. */
+function chromeMat(color = 0xd7dade, roughness = 0.16): THREE.MeshStandardMaterial {
+  const key = `${color}:${roughness}`;
+  let material = chromeMaterials.get(key);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.9 });
+    material.userData.chrome = true;
+    chromeMaterials.set(key, material);
+  }
+  return material;
+}
+
 const glassMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
 function glassMat(color = 0x4a7fae): THREE.MeshStandardMaterial {
@@ -147,19 +183,26 @@ function glowMat(
   return material;
 }
 
+function surfaceMat(value: number | THREE.Material, roughness: number): THREE.Material {
+  return typeof value === 'number' ? mat(value, roughness) : value;
+}
+
 function rbox(
   parent: THREE.Object3D,
   w: number,
   h: number,
   d: number,
   radius: number,
-  color: number,
+  color: number | THREE.Material,
   x = 0,
   y = 0,
   z = 0,
   roughness = 0.7
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, radius), mat(color, roughness));
+  const mesh = new THREE.Mesh(
+    new RoundedBoxGeometry(w, h, d, 3, radius),
+    surfaceMat(color, roughness)
+  );
   mesh.position.set(x, y, z);
   parent.add(mesh);
   return mesh;
@@ -170,14 +213,104 @@ function box(
   w: number,
   h: number,
   d: number,
-  color: number,
+  color: number | THREE.Material,
   x = 0,
   y = 0,
   z = 0,
   roughness = 0.7
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, roughness));
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), surfaceMat(color, roughness));
   mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+/**
+ * Draw readable two-door shut lines and handles on the low coupes. These are
+ * separate thin boxes so mergeVehicleShell still folds them into the shared
+ * body/chrome materials instead of creating a mesh per line.
+ */
+function addCoupeDoorMarks(
+  parent: THREE.Object3D,
+  sideX: number,
+  beltY: number,
+  frontSeamZ: number,
+  rearSeamZ: number,
+  handleZ: number,
+  dark: number,
+  handleMaterial: THREE.Material
+): void {
+  const doorLength = Math.abs(frontSeamZ - rearSeamZ);
+  const doorMidZ = (frontSeamZ + rearSeamZ) * 0.5;
+  for (const side of [-1, 1]) {
+    const x = side * sideX;
+    // Front and rear shut lines plus the horizontal belt line. They are kept
+    // thick enough to read after the whole rig is scaled up on a phone screen.
+    box(parent, 0.035, 0.52, 0.06, dark, x, beltY - 0.27, frontSeamZ);
+    box(parent, 0.035, 0.52, 0.06, dark, x, beltY - 0.27, rearSeamZ);
+    box(parent, 0.03, 0.035, doorLength, dark, x, beltY, doorMidZ);
+    // Recess first, then the chrome pull just proud of the panel.
+    box(parent, 0.04, 0.09, 0.34, dark, x, beltY - 0.1, handleZ);
+    box(parent, 0.055, 0.06, 0.24, handleMaterial, x + side * 0.02, beltY - 0.09, handleZ);
+  }
+}
+
+/** Rounded box with clear-coated car paint. */
+function prbox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  radius: number,
+  color: number,
+  x = 0,
+  y = 0,
+  z = 0
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    new RoundedBoxGeometry(w, h, d, 3, radius),
+    paintMat(color)
+  );
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+/** Sharp box with clear-coated car paint. */
+function pbox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  color: number,
+  x = 0,
+  y = 0,
+  z = 0
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), paintMat(color));
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+/**
+ * Loft a continuous car body through cross-sections. Each section is a car-like
+ * polygon (flat underside, rounded rocker, vertical side, shoulder crease and
+ * a gently crowned deck) so the silhouette tapers at the nose and tail instead
+ * of reading as a stack of rectangular boxes.
+ */
+function loftBody(
+  parent: THREE.Object3D,
+  stations: LoftStation[],
+  color: number,
+  material?: THREE.Material
+): THREE.Mesh {
+  const { positions, indices } = buildLoftGeometryData(stations);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material ?? paintMat(color));
   parent.add(mesh);
   return mesh;
 }
@@ -204,7 +337,8 @@ function addWheels(
   group: THREE.Group,
   wheelRadius: number,
   positions: Array<[number, number, boolean]>,
-  width: number
+  width: number,
+  rimColor = 0x9aa0a6
 ): { steerPivots: THREE.Group[]; spinners: THREE.Group[] } {
   const steerPivots: THREE.Group[] = [];
   const spinners: THREE.Group[] = [];
@@ -224,7 +358,7 @@ function addWheels(
     spinner.add(tyre);
     const rim = new THREE.Mesh(
       new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, width + 0.02, 12),
-      mat(0x9aa0a6, 0.4, 0.5)
+      mat(rimColor, 0.4, 0.5)
     );
     rim.rotation.z = Math.PI / 2;
     spinner.add(rim);
@@ -383,6 +517,10 @@ export function ensureVehicleHealth(rig: VehicleRig): void {
     rig.burning = 0;
     rig.wrecked = false;
   }
+  if (rig.nitro === undefined || rig.nitroMax === undefined) {
+    rig.nitroMax = 1;
+    rig.nitro = 1;
+  }
 }
 
 /**
@@ -444,15 +582,25 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
   });
 
   const label = rig.access?.label ?? '';
-  const factor = label === 'OKADA' ? 1.2 : label === 'KEKE' ? 1.06 : 1.08;
+  const isAircraft = rig.kind === 'plane' || rig.kind === 'helicopter';
+  // Deliberately generous this time: the previous 1.08-1.3 bump was too subtle
+  // on a phone. Cars now read as full-sized, and the biker is clearly a rider
+  // instead of a doll. Danfo stays smallest because it already overflows bays.
+  const factor =
+    isAircraft ? 1.08 :
+    label === 'OKADA' ? 1.5 :
+    label === 'KEKE' ? 1.25 :
+    label === 'DANFO' ? 1.14 :
+    1.28;
   scaleVehicle(rig, factor);
   if (
     label === 'SEDAN' ||
     label === 'SPORT CAR' ||
+    label === 'AZURE GT' ||
     label === 'LUXURY CAR' ||
     (!rig.access && rig.length >= 4)
   ) {
-    const heightFactor = 1.15;
+    const heightFactor = 1.22;
     rig.group.scale.y *= heightFactor;
     rig.centerOfMassY *= heightFactor;
     if (rig.access) rig.access.cameraHeight *= heightFactor;
@@ -496,6 +644,43 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
   headlightBeams.visible = false;
   rig.group.add(headlightBeams);
   rig.group.userData.headlightBeams = headlightBeams;
+
+  // Pooled nitro flames. Two additive cones at the exhausts, hidden until the
+  // boost is active; scaling them by the smoothed boost input gives a cheap
+  // spool-up effect without particles on mobile.
+  const boostFlames = new THREE.Group();
+  boostFlames.name = 'boost-flames';
+  for (const side of [-1, 1]) {
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.12, 0.8, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xff8a24,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.set(side * Math.min(rig.width * 0.28, 0.6), 0.32, -rig.length / 2 - 0.25);
+    boostFlames.add(flame);
+    const core = new THREE.Mesh(
+      new THREE.ConeGeometry(0.055, 0.5, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xd8f4ff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    core.rotation.x = -Math.PI / 2;
+    core.position.set(side * Math.min(rig.width * 0.28, 0.6), 0.32, -rig.length / 2 - 0.15);
+    boostFlames.add(core);
+  }
+  boostFlames.visible = false;
+  rig.group.add(boostFlames);
+  rig.group.userData.boostFlames = boostFlames;
   return rig;
 }
 
@@ -780,15 +965,17 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
   const length = 4.4;
   const bodyColor = police ? 0xe8e8e6 : color;
 
-  rbox(group, 1.8, 0.5, length, 0.14, bodyColor, 0, 0.55, 0, 0.7);
-  rbox(group, 1.7, 0.1, 2.15, 0.04, bodyColor, 0, 1.32, -0.2, 0.7);
+  // Painted panels use a clear-coated material so the body reads as metal,
+  // not matte plastic. Glass and trim stay separate for proper reflections.
+  prbox(group, 1.8, 0.5, length, 0.14, bodyColor, 0, 0.55, 0);
+  prbox(group, 1.7, 0.1, 2.15, 0.04, bodyColor, 0, 1.32, -0.2);
   rbox(group, 1.7, 0.1, 2.05, 0.1, 0x141519, 0, 0.8, -0.2, 0.95);
   for (const side of [-1, 1]) {
-    box(group, 0.07, 0.52, 0.09, bodyColor, side * 0.78, 1.06, 0.84);
-    box(group, 0.07, 0.52, 0.09, bodyColor, side * 0.78, 1.06, -1.14);
+    pbox(group, 0.07, 0.52, 0.09, bodyColor, side * 0.78, 1.06, 0.84);
+    pbox(group, 0.07, 0.52, 0.09, bodyColor, side * 0.78, 1.06, -1.14);
   }
-  rbox(group, 1.34, 0.12, 0.92, 0.08, bodyColor, 0, 0.84, 1.47, 0.48);
-  rbox(group, 1.28, 0.1, 0.62, 0.06, bodyColor, 0, 0.82, -1.63, 0.48);
+  prbox(group, 1.34, 0.12, 0.92, 0.08, bodyColor, 0, 0.84, 1.47);
+  prbox(group, 1.28, 0.1, 0.62, 0.06, bodyColor, 0, 0.82, -1.63);
   rbox(group, 0.78, 0.18, 0.045, 0.035, 0x24282c, 0, 0.69, 2.22, 0.55);
   for (let i = 0; i < 5; i += 1) {
     box(group, 0.025, 0.12, 0.02, 0x9aa0a6, -0.28 + i * 0.14, 0.69, 2.25, 0.45);
@@ -804,9 +991,9 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
   rbox(group, 0.05, 0.32, 1.7, 0.02, 0x3d5a72, -0.81, 1.1, -0.15, 0.22).material = glass;
   rbox(group, 0.05, 0.32, 1.7, 0.02, 0x3d5a72, 0.81, 1.1, -0.15, 0.22).material = glass;
   for (const side of [-1, 1]) {
-    rbox(group, 0.16, 0.035, 0.045, 0.012, 0xd4d8dc, side * 0.91, 0.91, 0.1, 0.35);
+    box(group, 0.16, 0.035, 0.045, chromeMat(), side * 0.91, 0.91, 0.1, 0.35);
     box(group, 0.035, 0.16, 0.035, dark, side * 0.92, 1.0, 1.0, 0.8);
-    rbox(group, 0.18, 0.12, 0.12, 0.035, bodyColor, side * 0.99, 1.05, 1.03, 0.55);
+    prbox(group, 0.18, 0.12, 0.12, 0.035, bodyColor, side * 0.99, 1.05, 1.03);
     rbox(group, 0.035, 0.045, 0.06, 0.012, 0xffd98b, side * 0.99, 1.05, 1.09, 0.45);
     for (const z of [-1.38, 1.38]) {
       const arch = new THREE.Mesh(
@@ -822,9 +1009,9 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
   rbox(group, 1.92, 0.1, 0.16, 0.035, dark, 0, 0.34, 2.14, 0.7);
   rbox(group, 1.92, 0.1, 0.16, 0.035, dark, 0, 0.34, -2.13, 0.7);
   for (const side of [-1, 1]) {
-    box(group, 0.06, 0.5, 0.1, bodyColor, side * 0.82, 1.08, -0.1);
-    box(group, 0.06, 0.5, 0.1, bodyColor, side * 0.82, 1.08, 0.78);
-    box(group, 0.16, 0.055, 0.08, 0xd1d7dc, side * 0.92, 1.17, 0.74, 0.35);
+    pbox(group, 0.06, 0.5, 0.1, bodyColor, side * 0.82, 1.08, -0.1);
+    pbox(group, 0.06, 0.5, 0.1, bodyColor, side * 0.82, 1.08, 0.78);
+    box(group, 0.16, 0.055, 0.08, chromeMat(), side * 0.92, 1.17, 0.74, 0.35);
     box(group, 0.16, 0.08, 0.055, dark, side * 0.91, 1.18, 0.72, 0.85);
     rbox(group, 0.08, 0.045, 0.4, 0.02, dark, side * 0.91, 0.49, 0.04, 0.85);
     box(group, 0.08, 0.06, 0.22, 0x272b30, side * 0.52, 0.78, -0.38, 0.9);
@@ -843,8 +1030,8 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
   box(group, 0.42, 0.09, 0.05, 0xc9cbcc, 0, 0.86, 2.19);
 
   if (police) {
-    box(group, 1.82, 0.18, 2.6, 0x26418c, 0, 0.72, -0.2);
-    rbox(group, 0.7, 0.1, 0.28, 0.03, 0x26418c, 0, 1.42, -0.2, 0.85);
+    pbox(group, 1.82, 0.18, 2.6, 0x26418c, 0, 0.72, -0.2);
+    prbox(group, 0.7, 0.1, 0.28, 0.03, 0x26418c, 0, 1.42, -0.2);
     emissive(group, 0.3, 0.09, 0.24, 0xd43a2a, 0xff2a1a, 1.6, -0.16, 1.46, -0.2);
     emissive(group, 0.3, 0.09, 0.24, 0x2a5ad4, 0x2a6aff, 1.6, 0.16, 1.46, -0.2);
   }
@@ -862,17 +1049,16 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
   }
 
   if (luxury) {
-    const chrome = 0xc8cbd0;
-    rbox(group, 1.1, 0.18, 0.07, 0.02, chrome, 0, 0.58, 2.2, 0.35);
+    rbox(group, 1.1, 0.18, 0.07, 0.02, chromeMat(), 0, 0.58, 2.2, 0.35);
     for (let i = 0; i < 3; i += 1) {
       box(group, 0.9, 0.025, 0.035, 0x6f747b, 0, 0.58 + i * 0.045, 2.245);
     }
     for (const side of [-1, 1]) {
-      box(group, 0.045, 0.045, 3.2, chrome, side * 0.91, 0.68, 0, 0.4);
+      box(group, 0.045, 0.045, 3.2, chromeMat(), side * 0.91, 0.68, 0, 0.4);
       box(group, 0.22, 0.06, 0.08, 0xffd989, side * 0.65, 0.98, 1.05, 0.35);
-      box(group, 0.1, 0.06, 0.08, chrome, side * 0.92, 1.16, 1.04, 0.35);
+      box(group, 0.1, 0.06, 0.08, chromeMat(), side * 0.92, 1.16, 1.04, 0.35);
     }
-    rbox(group, 0.36, 0.035, 0.22, 0.02, chrome, 0, 0.83, -2.2, 0.35);
+    rbox(group, 0.36, 0.035, 0.22, 0.02, chromeMat(), 0, 0.83, -2.2, 0.35);
   }
 
   const wheels = addWheels(
@@ -1041,6 +1227,7 @@ export function createBike(color = 0xc23b2e): VehicleRig {
     length,
     width: 0.62,
     centerOfMassY: 0.6,
+    kind: 'bike',
     driver: rider,
     maxSpeed: 27,
     access: {
@@ -1061,22 +1248,28 @@ export function createSportCar(color = 0xe03a2f): VehicleRig {
   const wheelRadius = 0.37;
   const length = 4.35;
 
-  rbox(group, 1.94, 0.38, length, 0.18, color, 0, 0.46, 0, 0.35);
-  rbox(group, 1.78, 0.26, 2.1, 0.14, color, 0, 0.72, 0.35, 0.35);
-  rbox(group, 1.68, 0.1, 1.5, 0.05, dark, 0, 0.86, -0.35, 0.9);
-  // Open greenhouse: thin roof panel on pillars so the driver stays visible.
-  rbox(group, 1.52, 0.07, 1.36, 0.03, color, 0, 1.27, -0.32, 0.28);
+  // Lofted low-slung coupe shell with a defined shoulder line.
+  loftBody(group, [
+    { z: 2.16, hw: 0.78, bottom: 0.26, shoulder: 0.48, deck: 0.60 },
+    { z: 1.78, hw: 0.92, bottom: 0.26, shoulder: 0.66, deck: 0.78 },
+    { z: 1.05, hw: 0.96, bottom: 0.26, shoulder: 0.71, deck: 0.85 },
+    { z: 0.42, hw: 0.96, bottom: 0.26, shoulder: 0.73, deck: 0.87 },
+    { z: -0.35, hw: 0.97, bottom: 0.26, shoulder: 0.74, deck: 0.88 },
+    { z: -1.15, hw: 0.95, bottom: 0.27, shoulder: 0.72, deck: 0.85 },
+    { z: -1.82, hw: 0.91, bottom: 0.28, shoulder: 0.66, deck: 0.78 },
+    { z: -2.12, hw: 0.84, bottom: 0.31, shoulder: 0.60, deck: 0.72 }
+  ], color);
+
+  // Tapered glass canopy: raked screen, low roof, short rear glass.
+  loftBody(group, [
+    { z: 0.40, hw: 0.70, bottom: 0.84, shoulder: 0.98, deck: 1.03, crown: 0.01 },
+    { z: 0.02, hw: 0.66, bottom: 0.88, shoulder: 1.16, deck: 1.24, crown: 0.02 },
+    { z: -0.70, hw: 0.64, bottom: 0.88, shoulder: 1.18, deck: 1.26, crown: 0.02 },
+    { z: -1.20, hw: 0.69, bottom: 0.85, shoulder: 1.00, deck: 1.06, crown: 0.01 }
+  ], 0x2b4258, glass);
   for (const side of [-1, 1]) {
-    box(group, 0.07, 0.45, 0.1, color, side * 0.74, 1.05, 0.36);
-    box(group, 0.07, 0.45, 0.1, color, side * 0.74, 1.05, -0.98);
-  }
-  // Windscreen and side glass.
-  const wind = rbox(group, 1.42, 0.48, 0.06, 0.02, 0x2b4258, 0, 1.05, 0.36, 0.2);
-  wind.rotation.x = -0.55;
-  wind.material = glass;
-  rbox(group, 1.38, 0.42, 0.06, 0.02, 0x2b4258, 0, 1.04, -1.0, 0.2).material = glass;
-  for (const side of [-1, 1]) {
-    rbox(group, 0.05, 0.34, 1.2, 0.02, 0x2b4258, side * 0.76, 1.05, -0.32, 0.2).material = glass;
+    pbox(group, 0.055, 0.38, 0.07, color, side * 0.70, 1.02, 0.33);
+    pbox(group, 0.055, 0.38, 0.07, color, side * 0.68, 1.01, -1.12);
   }
   // Bonnet scoop and splitter.
   rbox(group, 0.7, 0.08, 0.5, 0.03, dark, 0, 0.66, 1.5, 0.8);
@@ -1086,10 +1279,11 @@ export function createSportCar(color = 0xe03a2f): VehicleRig {
   for (const side of [-1, 1]) {
     box(group, 0.08, 0.3, 0.1, dark, side * 0.68, 1.0, -1.98);
   }
-  // Side skirts.
+  // Side skirts and visible door shut lines with chrome pulls.
   for (const side of [-1, 1]) {
     box(group, 0.1, 0.16, 2.4, dark, side * 0.98, 0.36, 0);
   }
+  addCoupeDoorMarks(group, 0.965, 0.84, 0.42, -1.05, -0.35, dark, chromeMat());
 
   const driver = buildDriver();
   driver.position.set(0.45, 0.56, 0.05);
@@ -1128,6 +1322,104 @@ export function createSportCar(color = 0xe03a2f): VehicleRig {
       seat: new THREE.Vector3(0.45, 0, 0.05),
       interactionRange: 2.7,
       cameraHeight: 1.4
+    }
+  });
+}
+
+/**
+ * Long-bonnet sports coupe: cab-rearward fastback roofline, tall two-post
+ * rear wing and black multi-spoke rims. Modelled as a fictional metallic-blue
+ * performance car so the fleet has a distinctive hero vehicle.
+ */
+export function createAzureGTCar(color = 0x1e6fd8): VehicleRig {
+  const group = new THREE.Group();
+  const dark = 0x141519;
+  const glass = glassMat(0x22384c);
+  const wheelRadius = 0.37;
+  const length = 4.5;
+
+  // One continuous lofted shell: tapered nose, long bonnet, wide shoulders and
+  // a fastback tail. The shoulder crease runs the whole length of the car.
+  loftBody(group, [
+    { z: 2.24, hw: 0.76, bottom: 0.28, shoulder: 0.53, deck: 0.64 },
+    { z: 1.92, hw: 0.90, bottom: 0.27, shoulder: 0.70, deck: 0.84 },
+    { z: 1.35, hw: 0.95, bottom: 0.27, shoulder: 0.75, deck: 0.91 },
+    { z: 0.62, hw: 0.96, bottom: 0.27, shoulder: 0.77, deck: 0.94 },
+    { z: -0.15, hw: 0.98, bottom: 0.27, shoulder: 0.79, deck: 0.96 },
+    { z: -0.95, hw: 0.97, bottom: 0.27, shoulder: 0.78, deck: 0.95 },
+    { z: -1.62, hw: 0.94, bottom: 0.28, shoulder: 0.73, deck: 0.88 },
+    { z: -2.18, hw: 0.87, bottom: 0.31, shoulder: 0.66, deck: 0.80 }
+  ], color);
+
+  // Glass canopy lofted separately: the windshield rake and fastback fall out
+  // of the station positions instead of being rotated boxes.
+  loftBody(group, [
+    { z: 0.48, hw: 0.72, bottom: 0.90, shoulder: 1.01, deck: 1.06, crown: 0.01 },
+    { z: 0.10, hw: 0.68, bottom: 0.95, shoulder: 1.19, deck: 1.27, crown: 0.02 },
+    { z: -0.62, hw: 0.66, bottom: 0.96, shoulder: 1.21, deck: 1.29, crown: 0.02 },
+    { z: -1.28, hw: 0.71, bottom: 0.92, shoulder: 1.03, deck: 1.09, crown: 0.01 }
+  ], 0x22384c, glass);
+
+  // Thin painted A/C pillars frame the canopy.
+  for (const side of [-1, 1]) {
+    pbox(group, 0.055, 0.40, 0.07, color, side * 0.72, 1.06, 0.35);
+    pbox(group, 0.055, 0.40, 0.07, color, side * 0.70, 1.05, -1.18);
+  }
+  // Bonnet vents and front splitter.
+  rbox(group, 0.66, 0.07, 0.44, 0.03, dark, 0, 0.76, 1.42, 0.8);
+  rbox(group, 1.92, 0.1, 0.3, 0.04, dark, 0, 0.3, 2.06, 0.85);
+  // Tall two-post rear wing — the signature coupe cue.
+  box(group, 1.78, 0.06, 0.34, dark, 0, 1.38, -1.98);
+  for (const side of [-1, 1]) {
+    box(group, 0.07, 0.42, 0.12, dark, side * 0.64, 1.16, -1.94);
+  }
+  // Rear diffuser, side skirts and long-door shut lines with chrome pulls.
+  rbox(group, 1.8, 0.14, 0.28, 0.04, dark, 0, 0.3, -2.12, 0.85);
+  for (const side of [-1, 1]) {
+    box(group, 0.1, 0.15, 2.5, dark, side * 0.99, 0.34, 0);
+  }
+  addCoupeDoorMarks(group, 0.985, 0.86, 0.44, -1.15, -0.38, dark, chromeMat());
+
+  const driver = buildDriver();
+  driver.position.set(0.44, 0.54, -0.1);
+  group.add(driver);
+
+  // Slender LED head- and tail-lights.
+  emissive(group, 0.46, 0.1, 0.05, 0xfdf6d8, 0xfff2c0, 1.9, -0.6, 0.54, 2.24);
+  emissive(group, 0.46, 0.1, 0.05, 0xfdf6d8, 0xfff2c0, 1.9, 0.6, 0.54, 2.24);
+  emissive(group, 1.5, 0.09, 0.05, 0x8c1f1f, 0xff2a1a, 1.5, 0, 0.78, -2.26);
+  emissive(group, 0.4, 0.1, 0.05, 0x8c1f1f, 0xff2a1a, 1.4, -0.64, 0.6, -2.24);
+  emissive(group, 0.4, 0.1, 0.05, 0x8c1f1f, 0xff2a1a, 1.4, 0.64, 0.6, -2.24);
+
+  const wheels = addWheels(
+    group,
+    wheelRadius,
+    [
+      [-0.92, 1.46, true],
+      [0.92, 1.46, true],
+      [-0.92, -1.44, false],
+      [0.92, -1.44, false]
+    ],
+    0.32,
+    0x24262a
+  );
+
+  return finishVehicle({
+    group,
+    steerPivots: wheels.steerPivots,
+    spinners: wheels.spinners,
+    wheelRadius,
+    length,
+    width: 1.96,
+    centerOfMassY: 0.5,
+    driver,
+    maxSpeed: 34,
+    access: {
+      label: 'AZURE GT',
+      entry: new THREE.Vector3(1.4, 0, 0.05),
+      seat: new THREE.Vector3(0.44, 0, -0.1),
+      interactionRange: 2.7,
+      cameraHeight: 1.35
     }
   });
 }
