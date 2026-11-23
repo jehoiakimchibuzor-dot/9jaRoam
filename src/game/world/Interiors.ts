@@ -11,11 +11,13 @@ export type InteriorService = 'shop' | 'food' | 'heal' | 'garage' | 'police' | '
 export interface InteriorActor {
   id: string;
   group: THREE.Group;
+  home: THREE.Vector3;
   rig: CharacterRig;
   animator: HumanoidAnimator;
   name: string;
   line: string;
   speed: number;
+  baseSpeed: number;
   waypoints: THREE.Vector3[];
   waypoint: number;
   pause: number;
@@ -1061,11 +1063,13 @@ export class Interiors {
       actors.push({
         id: `${site.id}-actor-${actors.length}`,
         group: rig.group,
+        home: new THREE.Vector3(spec.start[0], 0.02, spec.start[1]),
         rig,
         animator: new HumanoidAnimator(Math.random() * Math.PI * 2),
         name: spec.name,
         line: spec.line,
         speed: spec.speed,
+        baseSpeed: spec.speed,
         waypoints,
         waypoint: 0,
         pause: Math.random() * 1.2,

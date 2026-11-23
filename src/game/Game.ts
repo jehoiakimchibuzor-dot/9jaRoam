@@ -92,6 +92,12 @@ import { GameAudio } from './systems/GameAudio';
 import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
 import { readCloudSave, writeCloudSave } from './systems/CloudProgressService';
+import {
+  decideCloudLoad,
+  decideCloudWrite,
+  isValidSavedAt,
+  nextCloudSavedAt
+} from './systems/CloudSaveConflict';
 import { RemotePlayers } from './entities/RemotePlayers';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
@@ -484,6 +490,8 @@ export class Game {
   private city: City;
   private player = new Player();
   private drivableVehicles: VehicleRig[] = [];
+  /** Pedestrians added by hijacks/wrecks are transient, not profile content. */
+  private basePedestrianCount = 0;
   private activeVehicle: VehicleRig | null = null;
   private traffic: Traffic;
   private trains: TrainService;
@@ -527,7 +535,11 @@ export class Game {
   private progressAutosaveTimer = 0;
   private cloudSaveTimer: number | null = null;
   private cloudLoadPromise: Promise<void> = Promise.resolve();
+  /** Generation guards against an older profile's async load landing last. */
+  private cloudLoadGeneration = 0;
+  /** Writes are disabled until this profile's cloud/local comparison succeeds. */
   private cloudReady = true;
+  private lastCloudSavedAt = 0;
   private resumeRestored = false;
   private appearanceCustomized = false;
   private fuelWarned = false;
@@ -863,6 +875,7 @@ export class Game {
       if (distance < 45) this.showToast('VEHICLE WRECKED \u00b7 DRIVER BAILED OUT');
     };
     this.pedestrians = new Pedestrians(this.scene, this.city, IS_ANDROID ? 12 : 40);
+    this.basePedestrianCount = this.pedestrians.list.length;
     this.streetPeople = new StreetPeople(this.scene, this.city);
     this.planes = new Planes(this.scene);
     this.birds = new Birds(this.scene, IS_ANDROID ? 5 : 12);
@@ -1200,17 +1213,19 @@ export class Game {
 
     this.user = user;
     if (userChanged) {
+      const generation = ++this.cloudLoadGeneration;
       // Block cloud writes until the incoming profile's cloud save has been
       // compared with the local one, otherwise stale local data can overwrite
       // a newer remote save.
       this.cloudReady = user.isGuest;
+      this.lastCloudSavedAt = 0;
       this.resetProgressRuntimeState();
       this.migrateLegacySaves();
       this.loadBankBalance();
       this.loadProgress();
       this.cloudLoadPromise = user.isGuest
         ? Promise.resolve()
-        : this.loadCloudProgressFor(user.id);
+        : this.loadCloudProgressFor(user.id, generation);
     }
 
     // A full creator look saved on the account wins over the quick persona
@@ -4037,6 +4052,14 @@ export class Game {
 
   /** Clear all profile-owned state before loading another user's save. */
   private resetProgressRuntimeState(): void {
+    // Clear dangling references before anything that belongs to the next
+    // profile is loaded, including the cloud path where setUser()'s explicit
+    // recoverOnFoot() never ran.
+    if (this.inside) this.interiors.exit();
+    this.recoverOnFoot();
+    this.player.resetActions();
+    this.player.group.rotation.set(0, Math.PI, 0);
+
     this.money = 150;
     this.bankBalance = STARTING_BANK_BALANCE;
     this.bankStorageAvailable = true;
@@ -4060,6 +4083,17 @@ export class Game {
     this.health = createHealth(PLAYER_MAX_HP);
     this.armour = 0;
     this.wanted = 0;
+    this.wantedDelay = 0;
+    this.wasSeen = false;
+    this.escapeNotified = false;
+    this.sinceDamage = 99;
+    this.damageFlash = 0;
+    this.camShake = 0;
+    this.crashCooldown = 0;
+    this.currentInteraction = null;
+    this.currentInteriorPoint = null;
+    this.toastTimer = 0;
+    this.deathReason = '';
     this.chutes = 0;
     this.dead = false;
     this.respawnTimer = 0;
@@ -4079,11 +4113,166 @@ export class Game {
     this.gameClockMs = Date.now();
     this.pinnedWaypoint = null;
 
-    for (const [index, vehicle] of this.drivableVehicles.entries()) {
-      const parkingSpace = this.city.parkingSpaces[index];
-      if (parkingSpace) {
-        vehicle.group.position.set(parkingSpace.x, parkingSpace.surfaceY, parkingSpace.z);
-        vehicle.group.rotation.y = parkingSpace.yaw;
+    // World state is not part of a save file, but it is still owned by the
+    // session: a new profile must not inherit corpses, wrecks or a hot chase.
+    this.police.reset();
+    for (const groupId of new Set(this.thugs.list.map((thug) => thug.groupId))) {
+      this.thugs.reviveGroup(groupId);
+    }
+    this.resetPedestrians();
+    this.resetTraffic();
+    this.resetInteriorActors();
+    for (const pickup of this.armourPickups) {
+      pickup.taken = false;
+      pickup.group.visible = true;
+    }
+    for (const pickup of this.chutePickups) {
+      pickup.taken = false;
+      pickup.respawn = 0;
+      pickup.group.visible = true;
+    }
+    this.clearTransientEffects();
+    this.resetAircraftBays();
+    this.resetDrivableVehicles();
+    this.updatePropertySigns();
+  }
+
+  /** Remove hijack-spawned extras and revive the original pedestrian roster. */
+  private resetPedestrians(): void {
+    const pedestrians = this.pedestrians.list;
+    for (let i = pedestrians.length - 1; i >= this.basePedestrianCount; i -= 1) {
+      pedestrians[i].group.removeFromParent();
+      pedestrians.splice(i, 1);
+    }
+    for (const pedestrian of pedestrians) {
+      pedestrian.health = createHealth(pedestrian.health.maxHp);
+      pedestrian.dead = false;
+      pedestrian.deadTimer = 0;
+      pedestrian.speed = pedestrian.baseSpeed;
+      pedestrian.pause = 0;
+      pedestrian.flee = 0;
+      pedestrian.hitTimer = 0;
+      pedestrian.visible = true;
+      const x = pedestrian.axis === 'z' ? pedestrian.fixed : pedestrian.along;
+      const z = pedestrian.axis === 'z' ? pedestrian.along : pedestrian.fixed;
+      pedestrian.group.position.set(x, this.city.groundHeightAt(x, z, pedestrian.axis), z);
+      pedestrian.group.rotation.set(
+        0,
+        pedestrian.axis === 'z'
+          ? pedestrian.dir === 1 ? 0 : Math.PI
+          : pedestrian.dir === 1 ? Math.PI / 2 : -Math.PI / 2,
+        0
+      );
+      pedestrian.group.visible = true;
+    }
+  }
+
+  /** Undo wreck state on the ambient traffic roster. */
+  private resetTraffic(): void {
+    for (const traffic of this.traffic.list) {
+      const rig = traffic.rig;
+      const smoke = rig.group.userData.wreckSmoke as THREE.Object3D | undefined;
+      if (smoke) smoke.visible = false;
+      const fire = rig.group.userData.fire as THREE.Object3D | undefined;
+      if (fire) fire.visible = false;
+      const exhaust = rig.group.userData.smoke as THREE.Object3D | undefined;
+      if (exhaust) exhaust.visible = false;
+      rig.wrecked = false;
+      rig.health = rig.maxHealth ?? rig.health;
+      rig.burning = 0;
+      if (rig.driver) rig.driver.visible = true;
+      rig.group.visible = true;
+      traffic.wreckedAt = -1;
+      traffic.speed = traffic.cruise;
+      traffic.stop = 0;
+      traffic.visible = true;
+      traffic.turning = 0;
+    }
+  }
+
+  private resetInteriorActors(): void {
+    for (const interior of this.interiors.instances) {
+      for (const actor of interior.actors) {
+        actor.dead = false;
+        actor.deadTimer = 0;
+        actor.health = createHealth(actor.health.maxHp);
+        actor.speed = actor.baseSpeed;
+        actor.waypoint = 0;
+        actor.pause = 0;
+        actor.group.position.copy(actor.home);
+        actor.group.rotation.set(0, 0, 0);
+        actor.group.visible = true;
+      }
+    }
+  }
+
+  private clearTransientEffects(): void {
+    for (const tracer of this.tracers) {
+      this.scene.remove(tracer.line);
+      tracer.line.geometry.dispose();
+      (tracer.line.material as THREE.Material).dispose();
+    }
+    this.tracers.length = 0;
+    for (const impact of this.impacts) {
+      this.scene.remove(impact.mesh);
+      impact.mesh.geometry.dispose();
+      (impact.mesh.material as THREE.Material).dispose();
+    }
+    this.impacts.length = 0;
+    for (const burst of this.explosions) {
+      this.scene.remove(burst.mesh);
+      burst.mesh.geometry.dispose();
+      (burst.mesh.material as THREE.Material).dispose();
+    }
+    this.explosions.length = 0;
+  }
+
+  /** Clear ghost aircraft and restock every airport bay. */
+  private resetAircraftBays(): void {
+    for (const ghost of this.pilotlessAircraft) {
+      ghost.vehicle.group.removeFromParent();
+      this.drivableVehicles = this.drivableVehicles.filter((vehicle) => vehicle !== ghost.vehicle);
+    }
+    this.pilotlessAircraft.length = 0;
+
+    for (const bay of this.airportAircraft) {
+      if (!bay.vehicle) {
+        bay.respawn = 0;
+        this.spawnAirportAircraft(bay);
+        continue;
+      }
+      if (!this.drivableVehicles.includes(bay.vehicle)) this.drivableVehicles.push(bay.vehicle);
+      if (bay.vehicle.group.parent !== this.scene) this.scene.add(bay.vehicle.group);
+      bay.vehicle.group.quaternion.identity();
+      bay.vehicle.group.rotation.set(0, bay.yaw, 0);
+      bay.vehicle.group.position.set(bay.x, 0.1, bay.z);
+      bay.respawn = 0;
+    }
+  }
+
+  /**
+   * Starter cars go back to their own parking space by saveId, not by array
+   * index: hijacking and crashes can reorder or remove entries.
+   */
+  private resetDrivableVehicles(): void {
+    for (let i = this.drivableVehicles.length - 1; i >= 0; i -= 1) {
+      const vehicle = this.drivableVehicles[i];
+      const saveId = vehicle.group.userData.saveId;
+      const starter = typeof saveId === 'string' && saveId.startsWith('starter-vehicle-');
+      const airport = typeof saveId === 'string' && saveId.startsWith('airport-');
+      if (!starter && !airport) {
+        // Hijacked traffic belongs to the previous session, not the next profile.
+        vehicle.group.removeFromParent();
+        this.drivableVehicles.splice(i, 1);
+        continue;
+      }
+      if (starter) {
+        const index = Number(saveId.slice('starter-vehicle-'.length));
+        const parkingSpace = this.city.parkingSpaces[index];
+        if (parkingSpace) {
+          vehicle.group.position.set(parkingSpace.x, parkingSpace.surfaceY, parkingSpace.z);
+          vehicle.group.rotation.set(0, parkingSpace.yaw, 0);
+        }
       }
       ensureRigHealth(vehicle);
       vehicle.maxFuel = 100;
@@ -4097,9 +4286,15 @@ export class Game {
       vehicle.altitude = 0;
       vehicle.verticalSpeed = 0;
       vehicle.rotorSpeed = 0;
-      if (vehicle.driver) vehicle.driver.visible = true;
+      vehicle.doorOpen = false;
+      const fire = vehicle.group.userData.fire as THREE.Object3D | undefined;
+      if (fire) fire.visible = false;
+      const smoke = vehicle.group.userData.smoke as THREE.Object3D | undefined;
+      if (smoke) smoke.visible = false;
+      const wreckSmoke = vehicle.group.userData.wreckSmoke as THREE.Object3D | undefined;
+      if (wreckSmoke) wreckSmoke.visible = false;
+      if (vehicle.driver) vehicle.driver.visible = !airport;
     }
-    this.updatePropertySigns();
   }
 
   private migrateLegacySaves(): void {
@@ -4111,40 +4306,59 @@ export class Game {
     }
   }
 
-  private async loadCloudProgressFor(userId: string): Promise<void> {
+  private async loadCloudProgressFor(userId: string, generation: number): Promise<void> {
+    const isCurrent = () => this.user?.id === userId && generation === this.cloudLoadGeneration;
     try {
       const envelope = await readCloudSave(userId);
-      if (!envelope || this.user?.id !== userId) return;
+      if (!isCurrent()) return;
 
-      let cloudData: unknown;
-      try {
-        cloudData = JSON.parse(envelope.json);
-      } catch {
-        return;
-      }
-      if (!cloudData || typeof cloudData !== 'object') return;
+      if (envelope) {
+        // Remember the remote timestamp even when the copy is not applied, so
+        // the next upload is strictly newer than what is already in the cloud.
+        if (isValidSavedAt(envelope.savedAt)) this.lastCloudSavedAt = envelope.savedAt;
 
-      const localRaw = window.localStorage.getItem(scopedProgressSaveKey(userId));
-      let localSavedAt = 0;
-      if (localRaw) {
+        let cloudData: unknown;
         try {
-          const local = JSON.parse(localRaw) as { savedAt?: unknown };
-          if (typeof local.savedAt === 'number' && Number.isFinite(local.savedAt)) {
-            localSavedAt = local.savedAt;
-          }
+          cloudData = JSON.parse(envelope.json);
         } catch {
-          localSavedAt = 0;
+          cloudData = null;
+        }
+        if (cloudData && typeof cloudData === 'object') {
+          const localRaw = window.localStorage.getItem(scopedProgressSaveKey(userId));
+          let localSavedAt = 0;
+          if (localRaw) {
+            try {
+              const local = JSON.parse(localRaw) as { savedAt?: unknown };
+              if (isValidSavedAt(local.savedAt)) localSavedAt = local.savedAt;
+            } catch {
+              localSavedAt = 0;
+            }
+          }
+
+          const decision = decideCloudLoad(
+            { savedAt: envelope.savedAt, json: envelope.json },
+            localSavedAt,
+            Date.now()
+          );
+          if (decision === 'apply-cloud') {
+            window.localStorage.setItem(scopedProgressSaveKey(userId), envelope.json);
+            this.resetProgressRuntimeState();
+            this.loadProgress();
+          } else if (decision === 'reject-cloud') {
+            console.warn('9ja Roam · ignored a future-dated cloud save');
+          }
         }
       }
-      if (envelope.savedAt <= localSavedAt || this.user?.id !== userId) return;
-
-      window.localStorage.setItem(scopedProgressSaveKey(userId), envelope.json);
-      this.resetProgressRuntimeState();
-      this.loadProgress();
     } catch (error) {
-      console.warn('9ja Roam · cloud progress load failed:', error);
+      if (isCurrent()) {
+        // A failed read is not evidence that no cloud save exists. Disabling
+        // writes here stops a stale local copy from overwriting newer progress.
+        this.cloudReady = false;
+        console.warn('9ja Roam · cloud progress load failed:', error);
+        this.showToast('CLOUD SAVE UNAVAILABLE · PROGRESS STAYS ON THIS DEVICE');
+      }
     } finally {
-      if (this.user?.id === userId) {
+      if (isCurrent() && this.cloudReady) {
         this.cloudReady = true;
         this.scheduleCloudSave();
       }
@@ -4164,22 +4378,39 @@ export class Game {
   private async flushCloudSave(): Promise<void> {
     const user = this.user;
     if (!user || user.isGuest || !this.cloudReady) return;
+    const generation = this.cloudLoadGeneration;
     const raw = window.localStorage.getItem(scopedProgressSaveKey(user.id));
     if (!raw) return;
 
-    let savedAt = Date.now();
+    let localSavedAt = 0;
     try {
       const data = JSON.parse(raw) as { savedAt?: unknown };
-      if (typeof data.savedAt === 'number' && Number.isFinite(data.savedAt)) {
-        savedAt = data.savedAt;
-      }
+      if (!isValidSavedAt(data.savedAt)) return;
+      localSavedAt = data.savedAt;
     } catch {
-      // The loader will reject malformed local data; still give the cloud copy
-      // a timestamp so a future valid save can replace it.
+      // Malformed local data must never be uploaded.
+      return;
     }
 
+    const knownCloudSavedAt = this.lastCloudSavedAt > 0 ? this.lastCloudSavedAt : null;
+    const decision = decideCloudWrite(localSavedAt, knownCloudSavedAt, Date.now());
+    if (decision === 'skip') return;
+    if (decision === 'reject-local') {
+      console.warn('9ja Roam · refused to upload a future-dated save');
+      return;
+    }
+
+    const writeAt = nextCloudSavedAt(localSavedAt, this.lastCloudSavedAt, Date.now());
     try {
-      await writeCloudSave(user.id, raw, savedAt);
+      const result = await writeCloudSave(user.id, raw, writeAt);
+      // Ignore completions from a profile that is no longer attached.
+      if (this.user?.id !== user.id || generation !== this.cloudLoadGeneration) return;
+      if (result === 'written') {
+        this.lastCloudSavedAt = writeAt;
+      } else if (result === 'superseded') {
+        // Another device won the race. Adopt its save instead of retrying ours.
+        void this.loadCloudProgressFor(user.id, generation);
+      }
     } catch (error) {
       console.warn('9ja Roam · cloud progress save failed:', error);
     }

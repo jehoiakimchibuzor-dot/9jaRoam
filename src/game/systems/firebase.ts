@@ -44,6 +44,7 @@ export let remove: any = null;
 export let onValue: any = null;
 export let off: any = null;
 export let onDisconnect: any = null;
+export let runTransaction: any = null;
 export let serverTimestamp: any = null;
 
 async function ensureFirebase(): Promise<void> {
@@ -84,6 +85,7 @@ async function ensureFirebase(): Promise<void> {
     onValue = dbMod.onValue;
     off = dbMod.off;
     onDisconnect = dbMod.onDisconnect;
+    runTransaction = dbMod.runTransaction;
     serverTimestamp = dbMod.serverTimestamp;
 
     initialized = true;

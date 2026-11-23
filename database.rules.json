@@ -23,7 +23,7 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
-        ".validate": "newData.hasChildren(['version', 'savedAt', 'json']) && newData.child('version').val() === 1 && newData.child('savedAt').isNumber() && newData.child('savedAt').val() >= 0 && newData.child('json').isString() && newData.child('json').val().length > 0 && newData.child('json').val().length <= 262144"
+        ".validate": "newData.hasChildren(['version', 'savedAt', 'json']) && newData.child('version').val() === 1 && newData.child('savedAt').isNumber() && newData.child('savedAt').val() >= 0 && newData.child('savedAt').val() <= now + 300000 && (!data.exists() || newData.child('savedAt').val() > data.child('savedAt').val()) && newData.child('json').isString() && newData.child('json').val().length > 0 && newData.child('json').val().length <= 262144"
       }
     }
   }

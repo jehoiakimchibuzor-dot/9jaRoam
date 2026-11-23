@@ -174,5 +174,53 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(restored.mode).toBe('drive');
   });
 
+  const switched = await test.step('profile switches do not leak world state', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.paused = true;
+      const profileA = g.user;
+      (window as any).__smokeProfileA = profileA;
+
+      // Dirty world state the save file does not own.
+      g.pedestrians.list[0].dead = true;
+      g.traffic.list[0].rig.wrecked = true;
+      g.armourPickups[0].taken = true;
+      g.armourPickups[0].group.visible = false;
+      g.mode = 'drive';
+      g.activeVehicle = g.drivableVehicles[0];
+      g.saveProgress();
+
+      g.setUser({
+        id: 'smoke-profile-b',
+        username: 'Profile B',
+        isGuest: true,
+        avatar: '',
+        gender: 'female',
+        occupation: 'Mechanic',
+        joinedAt: '',
+        stats: {}
+      });
+
+      const incoming = {
+        dead: g.pedestrians.list[0].dead,
+        wrecked: g.traffic.list[0].rig.wrecked,
+        taken: g.armourPickups[0].taken,
+        pickupVisible: g.armourPickups[0].group.visible,
+        mode: g.mode,
+        activeVehicle: g.activeVehicle === null
+      };
+
+      g.setUser((window as any).__smokeProfileA);
+      return { incoming, restoredMoney: g.money };
+    }));
+
+  expect(switched.incoming.dead).toBe(false);
+  expect(switched.incoming.wrecked).toBe(false);
+  expect(switched.incoming.taken).toBe(false);
+  expect(switched.incoming.pickupVisible).toBe(true);
+  expect(switched.incoming.mode).toBe('foot');
+  expect(switched.incoming.activeVehicle).toBe(true);
+  expect(switched.restoredMoney).toBeGreaterThan(4000);
+
   expect(errors, errors.join('\n')).toEqual([]);
 });
