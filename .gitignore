@@ -49,6 +49,12 @@ captures/
 .cxx/
 .kotlin/
 
+# Test artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
 # Logs and OS files
 *.log
 .DS_Store

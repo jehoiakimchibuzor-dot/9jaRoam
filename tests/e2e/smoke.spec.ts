@@ -1,0 +1,178 @@
+import { expect, test } from '@playwright/test';
+
+/**
+ * End-to-end guard for the regressions that keep reaching production:
+ * walk vs run, skydiving limb signs, firing, vehicle entry, and save/restore.
+ * The game loop is stepped manually because rAF is throttled in a hidden tab.
+ */
+test('boot → walk → run → air pose → fire → drive → save → restore', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console: ${message.text()}`);
+  });
+
+  // Fresh guest profile on first load; keep the session across the reload.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('__smoke_seeded')) {
+      localStorage.setItem('9ja_roam_onboard_seen', '1');
+      localStorage.removeItem('9ja_roam_session_v1');
+      localStorage.removeItem('9ja_roam_persona_seen');
+      sessionStorage.setItem('__smoke_seeded', '1');
+    }
+  });
+
+  await test.step('boot through the real intro flow', async () => {
+    await page.goto('/?diag=smoke');
+    await expect(page.getByText('ENTER THE CITY')).toBeVisible();
+    await page.locator('#btn-start-guest').click();
+    await page.locator('#btn-create-character').click();
+    await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
+    await page.waitForFunction(() => (window as any).__roam?.game?.running === true);
+  });
+
+  const movement = await test.step('walk and run are distinct poses', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.paused = true;
+      const p: any = g.player;
+      const rig: any = p.rig;
+      const key = (code: string, down: boolean) =>
+        window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, bubbles: true }));
+
+      const sim = (codes: string[]) => {
+        g.input.reset();
+        codes.forEach((code) => key(code, true));
+        p.group.position.set(0, 0, 60);
+        p.velocity.set(0, 0, 0);
+        p.onGround = true;
+        p.yaw = 0;
+        p.group.rotation.y = 0;
+        p.animator.phase = 0;
+        p.animator.blend = 0;
+
+        const start = p.group.position.clone();
+        const knee: number[] = [];
+        const elbow: number[] = [];
+        const arm: number[] = [];
+        const lean: number[] = [];
+        for (let i = 0; i < 150; i += 1) {
+          g.update(1 / 60);
+          if (i > 70) {
+            knee.push(rig.leftKnee.rotation.x);
+            elbow.push(rig.leftElbow.rotation.x);
+            arm.push(rig.leftArm.rotation.x);
+            lean.push(rig.torso.rotation.x);
+          }
+        }
+        codes.forEach((code) => key(code, false));
+        const range = (values: number[]) => Math.max(...values) - Math.min(...values);
+        return {
+          dist: +start.distanceTo(p.group.position).toFixed(2),
+          speed: +p.speed.toFixed(2),
+          hz: +(p.animator.phase / (2 * Math.PI) / 2.5).toFixed(2),
+          kneeMax: +Math.max(...knee).toFixed(2),
+          elbowMin: +Math.min(...elbow).toFixed(2),
+          armRange: +range(arm).toFixed(2),
+          leanMax: +Math.max(...lean).toFixed(2)
+        };
+      };
+
+      return { walk: sim(['KeyW']), run: sim(['KeyW', 'ShiftLeft']) };
+    }));
+
+  expect(movement.walk.speed).toBeGreaterThan(2.8);
+  expect(movement.walk.speed).toBeLessThan(3.6);
+  expect(movement.run.speed).toBeGreaterThan(6);
+  expect(movement.run.dist).toBeGreaterThan(movement.walk.dist * 1.7);
+  expect(movement.run.kneeMax).toBeGreaterThan(0.9);
+  expect(movement.run.elbowMin).toBeLessThan(-1.1);
+  expect(movement.run.armRange).toBeGreaterThan(1.5);
+  expect(movement.run.leanMax).toBeGreaterThan(0.2);
+  expect(movement.run.hz).toBeGreaterThan(2);
+
+  const air = await test.step('skydiving limbs splay outward instead of crossing', async () =>
+    page.evaluate(() => {
+      const p: any = (window as any).__roam.game.player;
+      const rig: any = p.rig;
+      p.freefallPose(0);
+      const freefall = {
+        leftLegZ: rig.leftLeg.rotation.z,
+        rightLegZ: rig.rightLeg.rotation.z,
+        leftArmZ: rig.leftArm.rotation.z,
+        rightArmZ: rig.rightArm.rotation.z
+      };
+      p.canopyPose(0);
+      const canopy = {
+        leftLegZ: rig.leftLeg.rotation.z,
+        rightLegZ: rig.rightLeg.rotation.z,
+        leftArmZ: rig.leftArm.rotation.z,
+        rightArmZ: rig.rightArm.rotation.z
+      };
+      return { freefall, canopy };
+    }));
+
+  for (const pose of [air.freefall, air.canopy]) {
+    expect(pose.leftLegZ).toBeGreaterThan(0);
+    expect(pose.rightLegZ).toBeLessThan(0);
+  }
+  expect(air.freefall.leftArmZ).toBeGreaterThan(0);
+  expect(air.freefall.rightArmZ).toBeLessThan(0);
+  expect(air.canopy.leftArmZ).toBeLessThan(0);
+  expect(air.canopy.rightArmZ).toBeGreaterThan(0);
+
+  const shot = await test.step('firing consumes ammo', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const selected = g.weapons.select('pistol');
+      g.player.setArmed(true);
+      const before = g.weapons.magazine;
+      g.fireWeapon(false);
+      return { selected, before, after: g.weapons.magazine };
+    }));
+  expect(shot.selected).toBe(true);
+  expect(shot.after).toBe(shot.before - 1);
+
+  const drive = await test.step('enter a car and finish the entry sequence', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const p: any = g.player;
+      const vehicle: any = g.drivableVehicles[0];
+      p.group.position.set(vehicle.group.position.x, 0, vehicle.group.position.z);
+      p.velocity.set(0, 0, 0);
+      p.onGround = true;
+      g.entryCooldown = 0;
+      g.beginEnter(vehicle);
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      return { mode: g.mode, active: g.activeVehicle === vehicle };
+    }));
+  expect(drive.mode).toBe('drive');
+  expect(drive.active).toBe(true);
+
+  const saved = await test.step('save is scoped to the profile', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.money = 4242;
+      g.saveProgress();
+      const key = `9ja-roam.progress.v1.user.${encodeURIComponent(g.user.id)}`;
+      const raw = localStorage.getItem(key);
+      return { key, data: raw ? JSON.parse(raw) : null };
+    }));
+  expect(saved.key).toContain('9ja-roam.progress.v1.user.');
+  expect(saved.data?.version).toBe(1);
+  expect(saved.data?.money).toBe(4242);
+
+  await test.step('reload restores the profile', async () => {
+    await page.reload();
+    await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
+    await page.waitForFunction(() => (window as any).__roam?.game?.running === true);
+    const restored = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      return { money: g.money, mode: g.mode };
+    });
+    expect(restored.money).toBe(4242);
+    expect(restored.mode).toBe('drive');
+  });
+
+  expect(errors, errors.join('\n')).toEqual([]);
+});

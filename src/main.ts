@@ -59,7 +59,6 @@ if (params.has('diag')) {
 
 // ── Start with auth / onboarding flow, then launch game ──
 const intro = new IntroFlow((user) => {
-  console.log('9ja Roam · authenticated as:', user.username, user.isGuest ? '(guest)' : '');
   game.setUser(user);
   game.start();
   gameStarted = true;
@@ -83,10 +82,14 @@ declare global {
   }
 }
 
-window.__roam = {
-  game,
-  portrait: window.innerHeight > window.innerWidth
-};
+// Keep the full Game instance out of production. Tests and local debugging opt
+// in with ?diag, so nothing gameplay-critical depends on this global.
+if (params.has('diag') || import.meta.env.DEV) {
+  window.__roam = {
+    game,
+    portrait: window.innerHeight > window.innerWidth
+  };
+}
 
 const settingsPanel = new SettingsPanel({
   onUserChanged: (user) => game.setUser(user),

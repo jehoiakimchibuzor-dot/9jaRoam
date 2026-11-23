@@ -30,6 +30,13 @@ function deadzone(v: number): number {
   return Math.abs(v) < 0.14 ? 0 : v;
 }
 
+/** True while the player is typing into a form field, not playing. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
 /* ---------------------------------------------------------------------------
    White line icons. Everything is stroke based so the icons stay crisp at any
    button size and pick up the button colour automatically.
@@ -742,6 +749,7 @@ export class Input {
 
   private bindKeyboard(): void {
     const down = (e: KeyboardEvent): void => {
+      if (isTypingTarget(e.target)) return;
       this.keys.add(e.code);
       const repeat = e.repeat;
       if (e.code === 'KeyJ' || e.code === 'Enter') {
@@ -757,11 +765,16 @@ export class Input {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     };
     const up = (e: KeyboardEvent): void => {
+      if (isTypingTarget(e.target)) return;
       this.keys.delete(e.code);
       this.refreshKeyboard();
     };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    // Dropping focus into a text field must not leave a movement key stuck.
+    window.addEventListener('focusin', (event) => {
+      if (isTypingTarget(event.target)) this.reset();
+    });
   }
 
   private refreshKeyboard(): void {

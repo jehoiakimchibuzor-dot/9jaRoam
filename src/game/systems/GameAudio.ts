@@ -5,6 +5,8 @@ export class GameAudio {
   private master: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
+  private sirenLfo: OscillatorNode | null = null;
+  private sirenLfoGain: GainNode | null = null;
   private sirenOn = false;
   private noise: AudioBuffer | null = null;
 
@@ -167,12 +169,24 @@ export class GameAudio {
       lfo.start(now);
       this.sirenOsc = osc;
       this.sirenGain = gain;
+      this.sirenLfo = lfo;
+      this.sirenLfoGain = lfoGain;
     } else if (this.sirenOsc && this.sirenGain && this.ctx) {
       const now = this.ctx.currentTime;
+      const stopAt = now + 0.35;
       this.sirenGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
-      this.sirenOsc.stop(now + 0.35);
+      this.sirenOsc.stop(stopAt);
+      // The LFO was modulating the siren frequency; leaving it running leaked
+      // an oscillator every time the siren toggled.
+      this.sirenLfo?.stop(stopAt);
+      this.sirenOsc.disconnect();
+      this.sirenGain.disconnect();
+      this.sirenLfo?.disconnect();
+      this.sirenLfoGain?.disconnect();
       this.sirenOsc = null;
       this.sirenGain = null;
+      this.sirenLfo = null;
+      this.sirenLfoGain = null;
     }
   }
 }
