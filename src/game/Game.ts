@@ -5,9 +5,7 @@ import { Player } from './entities/Player';
 import {
   appearanceFromProfile,
   DEFAULT_PLAYER_APPEARANCE,
-  isPlayerAppearance,
-  normalizePlayerAppearance,
-  type PlayerAppearance
+  normalizePlayerAppearance
 } from './entities/PlayerAppearance';
 import {
   createBike,
@@ -78,10 +76,9 @@ import { InteriorInstance, InteriorPointDef, Interiors } from './world/Interiors
 import { ThugSpawn, Thugs } from './npcs/Thugs';
 import { Police, PoliceContext } from './npcs/Police';
 import { WEAPONS, WeaponInventory } from './combat/Weapons';
-import type { WeaponInventorySnapshot, WeaponId } from './combat/Weapons';
+import type { WeaponId } from './combat/Weapons';
 import {
   MissionDef,
-  MissionProgressSnapshot,
   MissionTransitMode,
   Missions
 } from './missions/Missions';
@@ -94,21 +91,26 @@ import { SpatialGrid } from './systems/SpatialGrid';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
-import { readCloudSave, writeCloudSave } from './systems/CloudProgressService';
 import {
-  decideCloudLoad,
-  decideCloudWrite,
-  isValidSavedAt,
-  nextCloudSavedAt
-} from './systems/CloudSaveConflict';
+  isFiniteNumber,
+  parseSavedVehicleState,
+  readSavedVector,
+  roundSaved,
+  savedVectorFrom,
+  SaveOrchestrator,
+  STARTING_BANK_BALANCE,
+  vehicleSignature,
+  vehicleStateFromRig,
+  type ProgressSaveData,
+  type SaveProfile,
+  type SavedPlayerState,
+  type SavedResumeState,
+  type SavedVehicleState,
+  type SavedVector
+} from './systems/SaveOrchestrator';
 import { RemotePlayers } from './entities/RemotePlayers';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
-import {
-  bankBalanceKey as scopedBankBalanceKey,
-  migrateLegacySaveKeys,
-  progressSaveKey as scopedProgressSaveKey
-} from './systems/SaveKeys';
 import { getTheme, subscribeTheme } from './systems/ThemeService';
 
 type Mode = 'foot' | 'drive' | 'entering' | 'exiting' | 'falling';
@@ -375,90 +377,6 @@ interface HudElements {
   deathButton: HTMLElement | null;
 }
 
-interface SavedVector {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface SavedVehicleState {
-  saveId?: string;
-  position: SavedVector;
-  yaw: number;
-  signature?: string;
-  kind?: VehicleRig['kind'];
-  label?: string;
-  speed?: number;
-  fuel?: number;
-  maxFuel?: number;
-  health?: number;
-  maxHealth?: number;
-  pitch?: number;
-  roll?: number;
-  altitude?: number;
-  verticalSpeed?: number;
-  rotorSpeed?: number;
-}
-
-interface SavedPlayerState {
-  position: SavedVector;
-  yaw: number;
-}
-
-interface SavedResumeState {
-  player: SavedPlayerState | null;
-  mode: 'foot' | 'drive';
-  insideSiteId: string | null;
-  vehicle: SavedVehicleState | null;
-  health: number;
-  armour: number;
-  wanted: number;
-  chutes: number;
-  gameClockMs: number;
-}
-
-interface ProgressSaveData {
-  version: 1;
-  /** Local/cloud timestamp used to choose the newer save on sign-in. */
-  savedAt?: number;
-  money: number;
-  loanBalance: number;
-  missions: MissionProgressSnapshot;
-  lootedIds: string[];
-  vehicleFuel: Record<string, number>;
-  weapons?: WeaponInventorySnapshot;
-  appearance?: PlayerAppearance;
-  appearanceCustomized?: boolean;
-  occupationBonusKey?: string;
-  vehicleStates?: Record<string, SavedVehicleState>;
-  /** Optional so pre-property saves still load. Only owned ids are persisted. */
-  properties?: { owned: string[]; homeId?: string | null };
-  resume?: SavedResumeState;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-function roundSaved(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function savedVectorFrom(position: THREE.Vector3): SavedVector {
-  return {
-    x: roundSaved(position.x),
-    y: roundSaved(position.y),
-    z: roundSaved(position.z)
-  };
-}
-
-function readSavedVector(value: unknown): SavedVector | null {
-  if (!value || typeof value !== 'object') return null;
-  const raw = value as Partial<SavedVector>;
-  if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y) || !isFiniteNumber(raw.z)) return null;
-  return { x: raw.x, y: raw.y, z: raw.z };
-}
-
 const CAR_ACCEL = 8.5;
 const CAR_BRAKE = 12;
 const CAR_MAX = 22;
@@ -474,7 +392,6 @@ const MICROFINANCE_REPAYMENT_AMOUNT = 600;
 const FUEL_PRICE_PER_UNIT = 4;
 const FUEL_USE_PER_METER = 0.0045;
 const DANFO_FARE = 100;
-const STARTING_BANK_BALANCE = 2000;
 const TRAIN_FARE = 250;
 
 const THUG_SPAWNS: ThugSpawn[] = [
@@ -533,16 +450,14 @@ export class Game {
   private lastOnlineCount = -1;
   private bankBalance = STARTING_BANK_BALANCE;
   private loanBalance = 0;
-  private bankStorageAvailable = true;
-  private progressStorageAvailable = true;
   private progressAutosaveTimer = 0;
-  private cloudSaveTimer: number | null = null;
-  private cloudLoadPromise: Promise<void> = Promise.resolve();
-  /** Generation guards against an older profile's async load landing last. */
-  private cloudLoadGeneration = 0;
-  /** Writes are disabled until this profile's cloud/local comparison succeeds. */
-  private cloudReady = true;
-  private lastCloudSavedAt = 0;
+  private readonly saves = new SaveOrchestrator({
+    applyCloudSave: () => {
+      this.resetProgressRuntimeState();
+      this.loadProgress();
+    },
+    toast: (message) => this.showToast(message)
+  });
   private resumeRestored = false;
   private appearanceCustomized = false;
   private fuelWarned = false;
@@ -1199,28 +1114,26 @@ export class Game {
       if (this.inside) this.applyExitSite();
       this.recoverOnFoot();
       this.saveProgress();
-      if (this.cloudSaveTimer !== null) {
-        window.clearTimeout(this.cloudSaveTimer);
-        this.cloudSaveTimer = null;
-      }
+      this.saves.cancelCloudTimer();
       void this.flushCloudSave();
     }
 
     this.user = user;
     if (userChanged) {
-      const generation = ++this.cloudLoadGeneration;
+      const profile = this.saveProfile as SaveProfile;
       // Block cloud writes until the incoming profile's cloud save has been
       // compared with the local one, otherwise stale local data can overwrite
       // a newer remote save.
-      this.cloudReady = user.isGuest;
-      this.lastCloudSavedAt = 0;
+      const generation = this.saves.beginProfile(profile);
       this.resetProgressRuntimeState();
-      this.migrateLegacySaves();
+      this.saves.migrateLegacy(profile);
       this.loadBankBalance();
       this.loadProgress();
-      this.cloudLoadPromise = user.isGuest
-        ? Promise.resolve()
-        : this.loadCloudProgressFor(user.id, generation);
+      this.saves.setCloudLoad(
+        profile.isGuest
+          ? Promise.resolve()
+          : this.saves.loadCloudProgressFor(profile, generation)
+      );
     }
 
     // A full creator look saved on the account wins over the quick persona
@@ -1270,6 +1183,10 @@ export class Game {
 
     this.occupationBonusKey = key;
     this.saveProgress();
+  }
+
+  private get saveProfile(): SaveProfile | null {
+    return this.user ? { id: this.user.id, isGuest: this.user.isGuest } : null;
   }
 
   private get occupation(): string {
@@ -1350,7 +1267,7 @@ export class Game {
     if (this.running) return;
     // Signed-in players wait for the cloud save comparison before the first
     // frame, so gameplay never overwrites newer remote progress.
-    void this.cloudLoadPromise.then(() => {
+    void this.saves.loadPromise.then(() => {
       if (this.running) return;
       this.running = true;
       this.lastTime = performance.now();
@@ -4054,8 +3971,7 @@ export class Game {
 
     this.money = 150;
     this.bankBalance = STARTING_BANK_BALANCE;
-    this.bankStorageAvailable = true;
-    this.progressStorageAvailable = true;
+    this.saves.resetStorageFlags();
     this.progressAutosaveTimer = 0;
     this.loanBalance = 0;
     this.occupationBonusKey = '';
@@ -4289,123 +4205,9 @@ export class Game {
     }
   }
 
-  private migrateLegacySaves(): void {
-    if (!this.user) return;
-    try {
-      migrateLegacySaveKeys(window.localStorage, this.user.id);
-    } catch (error) {
-      console.error('Unable to migrate the legacy device-wide save.', error);
-    }
-  }
-
-  private async loadCloudProgressFor(userId: string, generation: number): Promise<void> {
-    const isCurrent = () => this.user?.id === userId && generation === this.cloudLoadGeneration;
-    try {
-      const envelope = await readCloudSave(userId);
-      if (!isCurrent()) return;
-
-      if (envelope) {
-        // Remember the remote timestamp even when the copy is not applied, so
-        // the next upload is strictly newer than what is already in the cloud.
-        if (isValidSavedAt(envelope.savedAt)) this.lastCloudSavedAt = envelope.savedAt;
-
-        let cloudData: unknown;
-        try {
-          cloudData = JSON.parse(envelope.json);
-        } catch {
-          cloudData = null;
-        }
-        if (cloudData && typeof cloudData === 'object') {
-          const localRaw = window.localStorage.getItem(scopedProgressSaveKey(userId));
-          let localSavedAt = 0;
-          if (localRaw) {
-            try {
-              const local = JSON.parse(localRaw) as { savedAt?: unknown };
-              if (isValidSavedAt(local.savedAt)) localSavedAt = local.savedAt;
-            } catch {
-              localSavedAt = 0;
-            }
-          }
-
-          const decision = decideCloudLoad(
-            { savedAt: envelope.savedAt, json: envelope.json },
-            localSavedAt,
-            Date.now()
-          );
-          if (decision === 'apply-cloud') {
-            window.localStorage.setItem(scopedProgressSaveKey(userId), envelope.json);
-            this.resetProgressRuntimeState();
-            this.loadProgress();
-          } else if (decision === 'reject-cloud') {
-            console.warn('9ja Roam · ignored a future-dated cloud save');
-          }
-        }
-      }
-    } catch (error) {
-      if (isCurrent()) {
-        // A failed read is not evidence that no cloud save exists. Disabling
-        // writes here stops a stale local copy from overwriting newer progress.
-        this.cloudReady = false;
-        console.warn('9ja Roam · cloud progress load failed:', error);
-        this.showToast('CLOUD SAVE UNAVAILABLE · PROGRESS STAYS ON THIS DEVICE');
-      }
-    } finally {
-      if (isCurrent() && this.cloudReady) {
-        this.cloudReady = true;
-        this.scheduleCloudSave();
-      }
-    }
-  }
-
-  private scheduleCloudSave(): void {
-    const user = this.user;
-    if (!user || user.isGuest || !this.cloudReady) return;
-    if (this.cloudSaveTimer !== null) window.clearTimeout(this.cloudSaveTimer);
-    this.cloudSaveTimer = window.setTimeout(() => {
-      this.cloudSaveTimer = null;
-      void this.flushCloudSave();
-    }, 1200);
-  }
-
-  private async flushCloudSave(): Promise<void> {
-    const user = this.user;
-    if (!user || user.isGuest || !this.cloudReady) return;
-    const generation = this.cloudLoadGeneration;
-    const raw = window.localStorage.getItem(scopedProgressSaveKey(user.id));
-    if (!raw) return;
-
-    let localSavedAt = 0;
-    try {
-      const data = JSON.parse(raw) as { savedAt?: unknown };
-      if (!isValidSavedAt(data.savedAt)) return;
-      localSavedAt = data.savedAt;
-    } catch {
-      // Malformed local data must never be uploaded.
-      return;
-    }
-
-    const knownCloudSavedAt = this.lastCloudSavedAt > 0 ? this.lastCloudSavedAt : null;
-    const decision = decideCloudWrite(localSavedAt, knownCloudSavedAt, Date.now());
-    if (decision === 'skip') return;
-    if (decision === 'reject-local') {
-      console.warn('9ja Roam · refused to upload a future-dated save');
-      return;
-    }
-
-    const writeAt = nextCloudSavedAt(localSavedAt, this.lastCloudSavedAt, Date.now());
-    try {
-      const result = await writeCloudSave(user.id, raw, writeAt);
-      // Ignore completions from a profile that is no longer attached.
-      if (this.user?.id !== user.id || generation !== this.cloudLoadGeneration) return;
-      if (result === 'written') {
-        this.lastCloudSavedAt = writeAt;
-      } else if (result === 'superseded') {
-        // Another device won the race. Adopt its save instead of retrying ours.
-        void this.loadCloudProgressFor(user.id, generation);
-      }
-    } catch (error) {
-      console.warn('9ja Roam · cloud progress save failed:', error);
-    }
+  private flushCloudSave(): Promise<void> {
+    const profile = this.saveProfile;
+    return profile ? this.saves.flushCloudSave(profile) : Promise.resolve();
   }
 
   private loadBankBalance(): void {
@@ -4413,76 +4215,28 @@ export class Game {
       this.bankBalance = STARTING_BANK_BALANCE;
       return;
     }
-    try {
-      const saved = window.localStorage.getItem(scopedBankBalanceKey(this.user.id));
-      if (saved === null) return;
-      const balance = Number(saved);
-      if (!Number.isSafeInteger(balance) || balance < 0) {
-        throw new Error('Stored bank balance is not a non-negative integer');
-      }
-      this.bankBalance = balance;
-    } catch (error) {
-      console.error('Unable to load the bank balance; cash withdrawals are disabled.', error);
-      this.bankStorageAvailable = false;
-      this.showToast('BANK ACCOUNT UNAVAILABLE · WITHDRAWALS DISABLED');
-    }
+    const balance = this.saves.readBankBalance(this.saveProfile as SaveProfile);
+    if (balance !== null) this.bankBalance = balance;
   }
 
   private saveBankBalance(balance: number): boolean {
-    if (!this.user || !this.bankStorageAvailable) return false;
-    try {
-      window.localStorage.setItem(scopedBankBalanceKey(this.user.id), String(balance));
-      return true;
-    } catch (error) {
-      console.error('Unable to save the bank balance; withdrawal was cancelled.', error);
-      this.bankStorageAvailable = false;
-      this.showToast('WITHDRAWAL FAILED · ACCOUNT NOT SAVED');
-      return false;
-    }
+    const profile = this.saveProfile;
+    return profile ? this.saves.writeBankBalance(profile, balance) : false;
   }
 
   private loadProgress(): void {
     if (!this.user) return;
+    const result = this.saves.readProgress(this.saveProfile as SaveProfile);
+    if (result.status === 'missing') return;
+    if (result.status === 'invalid') {
+      console.error('Unable to load saved progress; saving is disabled for this session.', result.error);
+      this.showToast('SAVE UNAVAILABLE \u00b7 PROGRESS NOT RESTORED');
+      this.updatePropertySigns();
+      return;
+    }
+    const data = result.data;
     try {
-      const saved = window.localStorage.getItem(scopedProgressSaveKey(this.user.id));
-      if (saved === null) return;
-      const parsed: unknown = JSON.parse(saved);
-      if (!parsed || typeof parsed !== 'object') {
-        throw new Error('Stored progress is not an object');
-      }
-      const data = parsed as Partial<ProgressSaveData>;
-      if (data.version !== 1) throw new Error('Stored progress has an unsupported version');
-      if (typeof data.money !== 'number' || !Number.isSafeInteger(data.money) || data.money < 0) {
-        throw new Error('Stored cash balance is not a non-negative integer');
-      }
       const loanBalance = data.loanBalance ?? 0;
-      if (!Number.isSafeInteger(loanBalance) || loanBalance < 0) {
-        throw new Error('Stored loan balance is not a non-negative integer');
-      }
-      if (data.appearance !== undefined && !isPlayerAppearance(data.appearance)) {
-        throw new Error('Stored player appearance is invalid');
-      }
-      if (data.appearanceCustomized !== undefined && typeof data.appearanceCustomized !== 'boolean') {
-        throw new Error('Stored appearance customisation flag is invalid');
-      }
-      if (!Array.isArray(data.lootedIds)) throw new Error('Stored loot state is invalid');
-      if (data.vehicleFuel !== undefined && (!data.vehicleFuel || typeof data.vehicleFuel !== 'object')) {
-        throw new Error('Stored vehicle fuel state is invalid');
-      }
-      if (data.occupationBonusKey !== undefined && typeof data.occupationBonusKey !== 'string') {
-        throw new Error('Stored occupation bonus state is invalid');
-      }
-      if (data.properties !== undefined) {
-        if (!data.properties || !Array.isArray(data.properties.owned)) {
-          throw new Error('Stored property ownership is invalid');
-        }
-        if (
-          data.properties.homeId !== undefined &&
-          data.properties.homeId !== null &&
-          typeof data.properties.homeId !== 'string'
-        ) throw new Error('Stored home property is invalid');
-      }
-
       this.money = data.money;
       this.occupationBonusKey = data.occupationBonusKey ?? '';
       this.loanBalance = loanBalance;
@@ -4516,7 +4270,7 @@ export class Game {
       this.resumeRestored = this.restoreWorldState(data.resume, data.vehicleStates);
     } catch (error) {
       console.error('Unable to load saved progress; saving is disabled for this session.', error);
-      this.progressStorageAvailable = false;
+      this.saves.disableProgressSaving();
       this.showToast('SAVE UNAVAILABLE \u00b7 PROGRESS NOT RESTORED');
     }
     this.updatePropertySigns();
@@ -4525,7 +4279,7 @@ export class Game {
   private saveProgress(): void {
     // Never write device-wide progress: every save belongs to the attached
     // profile id, including guest ids restored from the session.
-    if (!this.progressStorageAvailable || !this.user) return;
+    if (!this.saves.canSaveProgress || !this.user) return;
 
     const vehicleStates: Record<string, SavedVehicleState> = {};
     for (const vehicle of this.drivableVehicles) {
@@ -4535,7 +4289,7 @@ export class Game {
         saveId: id,
         position: savedVectorFrom(vehicle.group.position),
         yaw: roundSaved(vehicle.group.rotation.y),
-        signature: this.vehicleSignature(vehicle),
+        signature: vehicleSignature(vehicle),
         kind: vehicle.kind,
         label: vehicle.access?.label,
         speed: roundSaved(this.activeVehicle === vehicle ? this.carSpeed : 0),
@@ -4586,7 +4340,7 @@ export class Game {
         player: { position: playerPosition, yaw: playerYaw },
         mode: wasDriving && !dead ? 'drive' : 'foot',
         insideSiteId: !dead && this.inside ? this.activeInterior?.site.id ?? null : null,
-        vehicle: activeVehicle ? this.vehicleStateFromRig(activeVehicle) : null,
+        vehicle: activeVehicle ? vehicleStateFromRig(activeVehicle, this.carSpeed) : null,
         health: dead ? PLAYER_MAX_HP : roundSaved(this.health.hp),
         armour: dead ? 0 : roundSaved(this.armour),
         wanted: dead ? 0 : roundSaved(this.wanted),
@@ -4594,71 +4348,7 @@ export class Game {
         gameClockMs: Math.round(this.gameClockMs)
       }
     };
-    try {
-      window.localStorage.setItem(scopedProgressSaveKey(this.user.id), JSON.stringify(data));
-      this.scheduleCloudSave();
-    } catch (error) {
-      console.error('Unable to save player progress.', error);
-      this.progressStorageAvailable = false;
-      this.showToast('SAVE FAILED \u00b7 PROGRESS NOT SAVED');
-    }
-  }
-
-  private vehicleStateFromRig(vehicle: VehicleRig): SavedVehicleState {
-    const id = vehicle.group.userData.saveId;
-    return {
-      saveId: typeof id === 'string' ? id : undefined,
-      position: savedVectorFrom(vehicle.group.position),
-      yaw: roundSaved(vehicle.group.rotation.y),
-      signature: this.vehicleSignature(vehicle),
-      kind: vehicle.kind,
-      label: vehicle.access?.label,
-      speed: roundSaved(this.carSpeed),
-      fuel: roundSaved(vehicle.fuel ?? vehicle.maxFuel ?? 100),
-      maxFuel: roundSaved(vehicle.maxFuel ?? 100),
-      health: vehicle.health === undefined ? undefined : roundSaved(vehicle.health),
-      maxHealth: vehicle.maxHealth === undefined ? undefined : roundSaved(vehicle.maxHealth),
-      pitch: vehicle.pitch === undefined ? undefined : roundSaved(vehicle.pitch),
-      roll: vehicle.roll === undefined ? undefined : roundSaved(vehicle.roll),
-      altitude: vehicle.altitude === undefined ? undefined : roundSaved(vehicle.altitude),
-      verticalSpeed: vehicle.verticalSpeed === undefined ? undefined : roundSaved(vehicle.verticalSpeed),
-      rotorSpeed: vehicle.rotorSpeed === undefined ? undefined : roundSaved(vehicle.rotorSpeed)
-    };
-  }
-
-  private vehicleSignature(vehicle: VehicleRig): string {
-    return vehicle.kind ?? vehicle.access?.label ?? 'vehicle';
-  }
-
-  private parseSavedVehicleState(value: unknown): SavedVehicleState | null {
-    if (!value || typeof value !== 'object') return null;
-    const raw = value as Partial<SavedVehicleState>;
-    const position = readSavedVector(raw.position);
-    if (!position || !isFiniteNumber(raw.yaw)) return null;
-    const kind =
-      raw.kind === 'car' || raw.kind === 'bike' || raw.kind === 'plane' || raw.kind === 'helicopter'
-        ? raw.kind
-        : undefined;
-    const optionalNumber = (input: unknown): number | undefined =>
-      isFiniteNumber(input) ? input : undefined;
-    return {
-      saveId: typeof raw.saveId === 'string' ? raw.saveId : undefined,
-      position,
-      yaw: raw.yaw,
-      signature: typeof raw.signature === 'string' ? raw.signature : undefined,
-      kind,
-      label: typeof raw.label === 'string' ? raw.label : undefined,
-      speed: optionalNumber(raw.speed),
-      fuel: optionalNumber(raw.fuel),
-      maxFuel: optionalNumber(raw.maxFuel),
-      health: optionalNumber(raw.health),
-      maxHealth: optionalNumber(raw.maxHealth),
-      pitch: optionalNumber(raw.pitch),
-      roll: optionalNumber(raw.roll),
-      altitude: optionalNumber(raw.altitude),
-      verticalSpeed: optionalNumber(raw.verticalSpeed),
-      rotorSpeed: optionalNumber(raw.rotorSpeed)
-    };
+    this.saves.writeProgress(this.saveProfile as SaveProfile, data);
   }
 
   private restoreWorldState(resumeValue: unknown, vehicleStatesValue: unknown): boolean {
@@ -4667,7 +4357,7 @@ export class Game {
     const rawPlayer = data.player as Partial<SavedPlayerState> | undefined;
     const playerPosition = rawPlayer ? readSavedVector(rawPlayer.position) : null;
     const playerYaw = rawPlayer && isFiniteNumber(rawPlayer.yaw) ? rawPlayer.yaw : Math.PI;
-    const vehicleState = this.parseSavedVehicleState(data.vehicle);
+    const vehicleState = parseSavedVehicleState(data.vehicle);
     const mode: 'foot' | 'drive' = data.mode === 'drive' ? 'drive' : 'foot';
 
     this.health.hp = isFiniteNumber(data.health)
@@ -4684,7 +4374,7 @@ export class Game {
     if (vehicleStatesValue && typeof vehicleStatesValue === 'object' && !Array.isArray(vehicleStatesValue)) {
       for (const [id, rawState] of Object.entries(vehicleStatesValue)) {
         const vehicle = this.drivableVehicles.find((candidate) => candidate.group.userData.saveId === id);
-        const state = this.parseSavedVehicleState(rawState);
+        const state = parseSavedVehicleState(rawState);
         if (!vehicle || !state) continue;
         this.applySavedVehiclePose(vehicle, state);
       }
@@ -4756,7 +4446,7 @@ export class Game {
     if (state.saveId && vehicle.group.userData.saveId === state.saveId) return true;
     if (state.kind && vehicle.kind === state.kind) return true;
     if (!state.signature) return false;
-    const current = this.vehicleSignature(vehicle).toLowerCase();
+    const current = vehicleSignature(vehicle).toLowerCase();
     const saved = state.signature.toLowerCase();
     return current === saved || current.includes(saved) || saved.includes(current);
   }
@@ -4870,13 +4560,13 @@ export class Game {
   private openCashWithdrawal(spot: ServiceSpot): void {
     const amount = spot.withdrawalAmount;
     const enoughFunds = this.bankBalance >= amount;
-    const body = this.bankStorageAvailable
+    const body = this.saves.canSaveBank
       ? `Bank balance: \u20a6${this.bankBalance.toLocaleString('en-NG')}\nCash on hand: \u20a6${this.money.toLocaleString('en-NG')}\n\n${enoughFunds
         ? `Withdraw \u20a6${amount.toLocaleString('en-NG')} into cash?`
         : `You need \u20a6${amount.toLocaleString('en-NG')} in your account for this withdrawal.`}`
       : 'Your bank balance could not be loaded safely, so withdrawals are unavailable.';
     const options: DialogueOption[] = [];
-    if (this.bankStorageAvailable && enoughFunds) {
+    if (this.saves.canSaveBank && enoughFunds) {
       options.push({
         label: `WITHDRAW \u20a6${amount.toLocaleString('en-NG')}`,
         action: () => this.withdrawFromBank(spot)
@@ -4887,7 +4577,7 @@ export class Game {
   }
 
   private withdrawFromBank(spot: ServiceSpot): void {
-    if (!this.bankStorageAvailable) {
+    if (!this.saves.canSaveBank) {
       this.setHint('Bank withdrawals are unavailable because the account could not be saved');
       return;
     }

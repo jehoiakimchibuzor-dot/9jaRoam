@@ -1,8 +1,8 @@
-import { get, initRealtimeDatabase, ref, remove, runTransaction, set } from './firebase';
-import { isCloudSaveEnvelope, type CloudSaveEnvelope } from './CloudSaveTypes';
+import { get, initRealtimeDatabase, ref, remove, runTransaction, set } from './firebase.ts';
+import { isCloudSaveEnvelope, type CloudSaveEnvelope } from './CloudSaveTypes.ts';
 
-export type { CloudSaveEnvelope } from './CloudSaveTypes';
-export { isCloudSaveEnvelope } from './CloudSaveTypes';
+export type { CloudSaveEnvelope } from './CloudSaveTypes.ts';
+export { isCloudSaveEnvelope } from './CloudSaveTypes.ts';
 
 export type CloudWriteResult = 'written' | 'superseded' | 'unavailable';
 
