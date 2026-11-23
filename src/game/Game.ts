@@ -87,7 +87,8 @@ import {
 } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
-import { clamp, pushOutColliders, rayWallDistance } from './systems/Physics';
+import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
+import { SpatialGrid } from './systems/SpatialGrid';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
@@ -578,6 +579,16 @@ export class Game {
   private sunSkyDirection = new THREE.Vector3();
   private moonSkyDirection = new THREE.Vector3();
   private cameraColliders: Collider[] = [];
+  // Static colliders never move, so both indexes are built once after the
+  // world (including interior shells) is assembled. Scratch arrays keep the
+  // per-frame queries allocation-free.
+  private readonly cityColliderGrid = new SpatialGrid<Collider>(32);
+  private readonly cameraColliderGrid = new SpatialGrid<Collider>(32);
+  private readonly footColliderScratch: Collider[] = [];
+  private readonly carColliderScratch: Collider[] = [];
+  private readonly exitColliderScratch: Collider[] = [];
+  private readonly cameraColliderScratch: Collider[] = [];
+  private readonly obstacleScratch = new THREE.Vector3();
   private snapCameraNext = false;
   private camTarget = new THREE.Vector3();
   // Reused so the camera does not allocate a Vector3 every frame (GC pauses
@@ -787,6 +798,7 @@ export class Game {
         maxZ: site.z + site.depth / 2
       });
     }
+    for (const collider of this.cameraColliders) this.cameraColliderGrid.insert(collider);
 
     this.player.group.position.copy(SPAWN);
     this.player.faceYaw(Math.PI);
@@ -852,6 +864,8 @@ export class Game {
     );
 
     this.interiors = new Interiors(this.scene, this.city);
+    // Interiors adds exterior shell colliders to the city, so index only now.
+    for (const collider of this.city.colliders) this.cityColliderGrid.insert(collider);
     this.trains = new TrainService(this.scene, this.city);
     this.traffic = new Traffic(this.scene, this.city, IS_ANDROID ? 10 : 40);
     this.traffic.onCrash = (position, speed) => this.onTrafficCrash(position, speed);
@@ -5323,7 +5337,15 @@ export class Game {
         dir.z += (Math.random() * 2 - 1) * spec.spread;
         dir.normalize();
       }
-      const wallDistance = rayWallDistance(colliders, origin, dir, spec.range);
+      const shotEndY = origin.y + dir.y * spec.range;
+      const wallDistance = rayWallDistance(
+        colliders,
+        origin,
+        dir,
+        spec.range,
+        Math.min(origin.y, shotEndY) - 0.25,
+        Math.max(origin.y, shotEndY) + 0.25
+      );
       const reach = Math.min(spec.range, wallDistance);
       const hit = this.castAt(origin, dir, reach);
       let end: THREE.Vector3;
@@ -5653,8 +5675,16 @@ export class Game {
   private resolveFootCollisions(): void {
     const position = this.player.group.position;
     const radius = this.player.crouched ? 0.28 : 0.34;
-    const colliders = this.inside && this.activeInterior ? this.activeInterior.colliders : this.city.colliders;
-    pushOutColliders(colliders, position, radius);
+    const minY = position.y - 0.3;
+    const maxY = position.y + 1.9;
+    if (this.inside && this.activeInterior) {
+      pushOutColliders(this.activeInterior.colliders, position, radius, minY, maxY);
+    } else {
+      const candidates = this.cityColliderGrid.queryRadius(
+        position.x, position.z, radius + 1, this.footColliderScratch
+      );
+      pushOutColliders(candidates, position, radius, minY, maxY);
+    }
     if (!this.inside) {
       constrainPlayerToFootbridge(position, radius);
       this.resolveTrafficFoot();
@@ -5749,10 +5779,19 @@ export class Game {
     }
 
     let hitWorld = false;
+    const reach = Math.hypot(car.width, car.length) / 2 + 1;
+    const minY = position.y - 0.3;
+    const maxY = position.y + 1.9;
     for (let pass = 0; pass < 3; pass += 1) {
       let resolvedCollision = false;
-      for (const collider of this.city.colliders) {
-        const obstacle = new THREE.Vector3(
+      // Re-query after every correction so a car pushed across a cell boundary
+      // still meets the colliders on the other side in the same frame.
+      const candidates = this.cityColliderGrid.queryRadius(
+        position.x, position.z, reach, this.carColliderScratch
+      );
+      for (const collider of candidates) {
+        if (!colliderOverlapsY(collider, minY, maxY)) continue;
+        const obstacle = this.obstacleScratch.set(
           (collider.minX + collider.maxX) / 2,
           position.y,
           (collider.minZ + collider.maxZ) / 2
@@ -6143,7 +6182,9 @@ export class Game {
     const radius = 0.34;
     if (x < this.city.worldMinX + 1.2 || x > this.city.worldMaxX - 1.2) return false;
     if (z < this.city.worldMinZ + 4 || z > this.city.worldMaxZ - 4) return false;
-    for (const c of this.city.colliders) {
+    const candidates = this.cityColliderGrid.queryRadius(x, z, radius + 1, this.exitColliderScratch);
+    for (const c of candidates) {
+      if (!colliderOverlapsY(c, y - 0.3, y + 1.9)) continue;
       if (x > c.minX - radius && x < c.maxX + radius && z > c.minZ - radius && z < c.maxZ + radius) return false;
     }
     for (const vehicle of this.traffic.list) {
@@ -6236,7 +6277,15 @@ export class Game {
       const length = Math.hypot(ox, oz);
       if (length > 0.01) {
         this.camDir.set(ox / length, 0, oz / length);
-        const hit = rayWallDistance(this.cameraColliders, base, this.camDir, length);
+        const pad = 1;
+        const candidates = this.cameraColliderGrid.query(
+          Math.min(base.x, desired.x) - pad,
+          Math.max(base.x, desired.x) + pad,
+          Math.min(base.z, desired.z) - pad,
+          Math.max(base.z, desired.z) + pad,
+          this.cameraColliderScratch
+        );
+        const hit = rayWallDistance(candidates, base, this.camDir, length);
         if (hit < length) {
           const k = Math.max(0.32, (hit - 0.3) / length);
           const lift = desired.y - (baseY + height + 0.65);

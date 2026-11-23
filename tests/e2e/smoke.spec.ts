@@ -31,6 +31,21 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     await page.waitForFunction(() => (window as any).__roam?.game?.running === true);
   });
 
+  await test.step('collision index and Y bounds are active', async () => {
+    const stats = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      return {
+        indexed: g.cityColliderGrid.count,
+        total: g.city.colliders.length,
+        yTagged: g.city.colliders.filter((c: any) => Number.isFinite(c.maxY)).length,
+        cameraIndexed: g.cameraColliderGrid.count
+      };
+    });
+    expect(stats.indexed).toBe(stats.total);
+    expect(stats.yTagged).toBeGreaterThan(0);
+    expect(stats.cameraIndexed).toBeGreaterThan(0);
+  });
+
   const movement = await test.step('walk and run are distinct poses', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

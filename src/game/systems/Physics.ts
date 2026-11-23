@@ -1,8 +1,26 @@
 import * as THREE from 'three';
 import type { Collider } from '../world/City';
 
+const DEFAULT_ACTOR_HEIGHT = 1.75;
+
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+/**
+ * Optional Y bounds are opt-in: a collider without them stays vertically
+ * infinite, exactly as before. Tagged colliders only apply at overlapping
+ * heights, so a bridge deck ignores the buildings underneath it.
+ */
+export function colliderOverlapsY(
+  collider: Collider,
+  minY: number,
+  maxY: number,
+  epsilon = 0.05
+): boolean {
+  const cMin = collider.minY ?? -Infinity;
+  const cMax = collider.maxY ?? Infinity;
+  return cMax >= minY - epsilon && cMin <= maxY + epsilon;
 }
 
 export function colliderBlocksPoint(collider: Collider, x: number, z: number, radius: number): boolean {
@@ -14,8 +32,15 @@ export function colliderBlocksPoint(collider: Collider, x: number, z: number, ra
   );
 }
 
-export function pushOutColliders(colliders: readonly Collider[], point: THREE.Vector3, radius: number): void {
+export function pushOutColliders(
+  colliders: readonly Collider[],
+  point: THREE.Vector3,
+  radius: number,
+  minY = point.y,
+  maxY = point.y + DEFAULT_ACTOR_HEIGHT
+): void {
   for (const c of colliders) {
+    if (!colliderOverlapsY(c, minY, maxY)) continue;
     if (!colliderBlocksPoint(c, point.x, point.z, radius)) continue;
     const dl = point.x - (c.minX - radius);
     const dr = c.maxX + radius - point.x;
@@ -34,11 +59,14 @@ export function segmentBlocked(
   ax: number,
   az: number,
   bx: number,
-  bz: number
+  bz: number,
+  minY = -Infinity,
+  maxY = Infinity
 ): boolean {
   const dx = bx - ax;
   const dz = bz - az;
   for (const c of colliders) {
+    if (!colliderOverlapsY(c, minY, maxY)) continue;
     let tMin = 0;
     let tMax = 1;
     if (Math.abs(dx) < 0.000001) {
@@ -70,14 +98,27 @@ export function hasLineOfSight(
   return !segmentBlocked(colliders, from.x, from.z, to.x, to.z);
 }
 
+export function hasLineOfSightY(
+  colliders: readonly Collider[],
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  minY: number,
+  maxY: number
+): boolean {
+  return !segmentBlocked(colliders, from.x, from.z, to.x, to.z, minY, maxY);
+}
+
 export function rayWallDistance(
   colliders: readonly Collider[],
   origin: THREE.Vector3,
   dir: THREE.Vector3,
-  maxRange: number
+  maxRange: number,
+  minY = -Infinity,
+  maxY = Infinity
 ): number {
   let nearest = maxRange;
   for (const c of colliders) {
+    if (!colliderOverlapsY(c, minY, maxY)) continue;
     let tMin = -Infinity;
     let tMax = Infinity;
 

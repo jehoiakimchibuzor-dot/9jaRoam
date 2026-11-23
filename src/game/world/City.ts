@@ -7,6 +7,9 @@ export interface Collider {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** Optional height band. Colliders without these stay vertically infinite. */
+  minY?: number;
+  maxY?: number;
 }
 
 export type SiteKind =
@@ -1442,7 +1445,7 @@ function addBuilding(
     minZ: z - depth / 2,
     maxZ: z + depth / 2
   };
-  colliders.push(footprint);
+  colliders.push({ ...footprint, minY: 0, maxY: height });
   buildings.push({ ...footprint });
 
   box(color, 0.95, width, height, depth, x, height / 2, z);
@@ -2141,7 +2144,8 @@ function buildKofarMata(
     }
     colliders.push({
       minX: x0, maxX: x1,
-      minZ: wallZ - wallT / 2, maxZ: wallZ + wallT / 2
+      minZ: wallZ - wallT / 2, maxZ: wallZ + wallT / 2,
+      minY: 0, maxY: wallH + 1.3
     });
   }
 
@@ -2156,7 +2160,8 @@ function buildKofarMata(
     }
     colliders.push({
       minX: tx - 3.2, maxX: tx + 3.2,
-      minZ: wallZ - 3.2, maxZ: wallZ + 3.2
+      minZ: wallZ - 3.2, maxZ: wallZ + 3.2,
+      minY: 0, maxY: 13.2
     });
   }
 
@@ -2972,7 +2977,8 @@ export function createCity(): City {
       minX: site.x - site.radius * 0.72,
       maxX: site.x + site.radius * 0.72,
       minZ: site.z - site.radius * 0.72,
-      maxZ: site.z + site.radius * 0.72
+      maxZ: site.z + site.radius * 0.72,
+      minY: 0, maxY: site.height
     });
   }
 
@@ -5013,7 +5019,8 @@ export function createCity(): City {
         minX: Math.min(x0, x1) - 1,
         maxX: Math.max(x0, x1) + 1,
         minZ: Math.min(z0, z1) - 1,
-        maxZ: Math.max(z0, z1) + 1
+        maxZ: Math.max(z0, z1) + 1,
+        minY: 0, maxY: postHeight
       });
     }
 
@@ -5277,7 +5284,8 @@ export function createCity(): City {
 
       colliders.push({
         minX: tX - tw / 2 - 1, maxX: tX + tw / 2 + 1,
-        minZ: tZ - tw / 2 - 1, maxZ: tZ + tw / 2 + 1
+        minZ: tZ - tw / 2 - 1, maxZ: tZ + tw / 2 + 1,
+        minY: 0, maxY: th + 5.6
       });
 
       // Rotating Radar Dish Assembly on tower roof
@@ -5341,7 +5349,8 @@ export function createCity(): City {
 
         colliders.push({
           minX: hx - hw / 2, maxX: hx + hw / 2,
-          minZ: apz + 62 - hd / 2, maxZ: apz + 62 + hd / 2
+          minZ: apz + 62 - hd / 2, maxZ: apz + 62 + hd / 2,
+          minY: 0, maxY: hh + 0.6
         });
       }
 
@@ -5365,7 +5374,7 @@ export function createCity(): City {
         group.add(stripe);
       }
       addSign(group, 'JET-A & AVGAS FUEL DEPOT', '#b7094c', '#ffffff', fX, 8.5, fZ + 10, 0, 8);
-      colliders.push({ minX: fX - 12, maxX: fX + 12, minZ: fZ - 10, maxZ: fZ + 10 });
+      colliders.push({ minX: fX - 12, maxX: fX + 12, minZ: fZ - 10, maxZ: fZ + 10, minY: 0, maxY: 8.5 });
 
       // Fuel Service Tanker Truck
       box(0x005f73, 0.8, 3.2, 2.4, 3.6, fX - 16, 1.2, fZ + 4);
