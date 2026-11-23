@@ -767,9 +767,7 @@ export class Game {
       if (site) this.armourPickups.push(this.createArmourPickup(site));
     }
 
-    const unlock = (): void => this.audio.ensure();
-    window.addEventListener('pointerdown', unlock, { once: true });
-    window.addEventListener('keydown', unlock, { once: true });
+    this.audio.attachUnlock();
     window.addEventListener('resize', () => this.onResize());
 
     // Swiping the app away fires visibilitychange/pagehide rather than a clean
@@ -4676,7 +4674,7 @@ export class Game {
 
     this.player.setAiming(true);
     if (!fromVehicle) this.player.shoot();
-    this.audio.shot(spec.id === 'machete' ? 'melee' : spec.id);
+    this.audio.shot(spec.id);
     this.pedestrians.panic(origin, 34);
 
     const colliders = this.city.colliders;

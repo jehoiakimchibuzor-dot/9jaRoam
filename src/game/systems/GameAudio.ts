@@ -1,6 +1,48 @@
+import type { WeaponId } from '../combat/Weapons.ts';
+
 type AudioContextCtor = typeof AudioContext;
 
+/** Fists and the machete share the same short noise cue. */
+export type AudioCue = WeaponId | 'melee';
+
+export interface GameAudioDeps {
+  /** Defaults to window.AudioContext / webkitAudioContext. Injected for tests. */
+  contextFactory?: () => AudioContextCtor | undefined | null;
+  /** Defaults to Math.random. Injected so noise buffers are deterministic. */
+  random?: () => number;
+}
+
+/** The small slice of Window used to unlock playback on a first gesture. */
+export interface AudioUnlockTarget {
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions | boolean
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: EventListenerOptions | boolean
+  ): void;
+}
+
+function defaultContextFactory(): AudioContextCtor | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext
+  );
+}
+
+/**
+ * Pure Web Audio sink. Gameplay code supplies semantic events; all synthesis
+ * recipes and the persistent siren graph stay here.
+ */
 export class GameAudio {
+  private readonly contextFactory: () => AudioContextCtor | undefined | null;
+  private readonly random: () => number;
+  private readonly unlockHandler: () => void;
+  private unlockTarget: AudioUnlockTarget | null = null;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
@@ -10,14 +52,35 @@ export class GameAudio {
   private sirenOn = false;
   private noise: AudioBuffer | null = null;
 
+  constructor(deps: GameAudioDeps = {}) {
+    this.contextFactory = deps.contextFactory ?? defaultContextFactory;
+    this.random = deps.random ?? Math.random;
+    this.unlockHandler = () => this.ensure();
+  }
+
+  /** Register the first pointer/key gesture that lets Web Audio start. */
+  attachUnlock(target?: AudioUnlockTarget): void {
+    if (this.unlockTarget) return;
+    const resolved = target ?? (typeof window === 'undefined' ? null : window);
+    if (!resolved) return;
+    resolved.addEventListener('pointerdown', this.unlockHandler, { once: true });
+    resolved.addEventListener('keydown', this.unlockHandler, { once: true });
+    this.unlockTarget = resolved;
+  }
+
+  detachUnlock(): void {
+    if (!this.unlockTarget) return;
+    this.unlockTarget.removeEventListener('pointerdown', this.unlockHandler);
+    this.unlockTarget.removeEventListener('keydown', this.unlockHandler);
+    this.unlockTarget = null;
+  }
+
   ensure(): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       return;
     }
-    const ctor: AudioContextCtor | undefined =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
+    const ctor = this.contextFactory();
     if (!ctor) return;
     try {
       this.ctx = new ctor();
@@ -28,6 +91,7 @@ export class GameAudio {
     } catch {
       this.ctx = null;
       this.master = null;
+      this.noise = null;
     }
   }
 
@@ -36,7 +100,7 @@ export class GameAudio {
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i += 1) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+      data[i] = (this.random() * 2 - 1) * (1 - i / length);
     }
     return buffer;
   }
@@ -92,27 +156,34 @@ export class GameAudio {
     return Boolean(this.ctx);
   }
 
-  shot(weapon: 'pistol' | 'revolver' | 'smg' | 'shotgun' | 'rifle' | 'carbine' | 'melee'): void {
-    if (weapon === 'melee') {
+  /** True while the siren intent is on, including before the audio context exists. */
+  get sirenActive(): boolean {
+    return this.sirenOn;
+  }
+
+  shot(weapon: AudioCue): void {
+    // The machete is a weapon, but it uses the unarmed melee cue.
+    const cue: AudioCue = weapon === 'machete' ? 'melee' : weapon;
+    if (cue === 'melee') {
       this.burst(0.08, 0.06, 900);
       return;
     }
-    if (weapon === 'shotgun') {
+    if (cue === 'shotgun') {
       this.burst(0.16, 0.28, 1600);
       this.tone(90, 0.14, 0.16, 'sawtooth', 45);
       return;
     }
-    if (weapon === 'rifle' || weapon === 'carbine') {
+    if (cue === 'rifle' || cue === 'carbine') {
       this.burst(0.12, 0.22, 2200);
       this.tone(130, 0.1, 0.14, 'square', 55);
       return;
     }
-    if (weapon === 'smg') {
+    if (cue === 'smg') {
       this.burst(0.06, 0.12, 2000);
       this.tone(180, 0.05, 0.09, 'square', 90);
       return;
     }
-    if (weapon === 'revolver') {
+    if (cue === 'revolver') {
       this.burst(0.11, 0.2, 1700);
       this.tone(125, 0.08, 0.11, 'square', 60);
       return;
@@ -188,5 +259,51 @@ export class GameAudio {
       this.sirenLfo = null;
       this.sirenLfoGain = null;
     }
+  }
+
+  /** Stop and release everything. Safe to call more than once. */
+  dispose(): void {
+    this.detachUnlock();
+    const osc = this.sirenOsc;
+    const gain = this.sirenGain;
+    const lfo = this.sirenLfo;
+    const lfoGain = this.sirenLfoGain;
+    this.sirenOsc = null;
+    this.sirenGain = null;
+    this.sirenLfo = null;
+    this.sirenLfoGain = null;
+    this.sirenOn = false;
+
+    if (osc) {
+      try {
+        osc.stop();
+      } catch {
+        // Already stopped; nothing to release.
+      }
+    }
+    if (lfo) {
+      try {
+        lfo.stop();
+      } catch {
+        // Already stopped; nothing to release.
+      }
+    }
+    osc?.disconnect();
+    gain?.disconnect();
+    lfo?.disconnect();
+    lfoGain?.disconnect();
+
+    if (this.master) {
+      this.master.disconnect();
+      this.master = null;
+    }
+    if (this.ctx) {
+      const ctx = this.ctx;
+      this.ctx = null;
+      void ctx.close().catch(() => {
+        // A closed or already-closing context is fine during teardown.
+      });
+    }
+    this.noise = null;
   }
 }
