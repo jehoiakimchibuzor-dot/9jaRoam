@@ -35,41 +35,13 @@ import {
   City,
   CitySite,
   Collider,
-  DUNES_MAX_X,
-  DUNES_MAX_Z,
-  DUNES_MIN_X,
-  DUNES_MIN_Z,
-  LAKE_MAX_X,
-  LAKE_MAX_Z,
-  LAKE_MIN_X,
-  LAKE_MIN_Z,
-  PLATEAU_MAX_X,
-  PLATEAU_MAX_Z,
-  PLATEAU_MIN_X,
-  PLATEAU_MIN_Z,
   PropertyListing,
-  SAVANNA_MAX_X,
-  SAVANNA_MAX_Z,
-  SAVANNA_MIN_X,
-  SAVANNA_MIN_Z,
   constrainPlayerToFootbridge,
   constrainVehicleToBridge,
   createCity,
-  CAUSEWAY_HALF_W,
-  CAUSEWAY_X,
-  CROSS_HALF,
-  EAST_ROAD_X,
-  HIGH_BRIDGE_CROSSINGS,
-  HIGH_BRIDGE_EAST_END_X,
-  HIGH_BRIDGE_WEST_END_X,
-  ROAD_HALF,
-  roadHalfFor,
   RailStation,
   ServiceSpot,
   TransitStop,
-  WEST_DISTRICT_MAX_X,
-  WEST_DISTRICT_MIN_X,
-  WEST_SHORE_X,
   fuelPumpApproach
 } from './world/City';
 import { InteriorInstance, InteriorPointDef, Interiors } from './world/Interiors';
@@ -112,111 +84,14 @@ import { RemotePlayers } from './entities/RemotePlayers';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
 import { getTheme, subscribeTheme } from './systems/ThemeService';
+import {
+  MapRenderer,
+  type MapPickup,
+  type MapVehicleMark,
+  type MapWorldView
+} from './systems/MapRenderer';
 
 type Mode = 'foot' | 'drive' | 'entering' | 'exiting' | 'falling';
-
-interface MapPalette {
-  base: string;
-  water: string;
-  land: string;
-  district: string;
-  river: string;
-  plateau: string;
-  savanna: string;
-  dunes: string;
-  lake: string;
-  building: string;
-  road: string;
-  scenic: string;
-  labelBg: string;
-  labelFg: string;
-  furniture: string;
-  furnitureFaint: string;
-  border: string;
-  miniBase: string;
-  miniWater: string;
-  miniDistrict: string;
-  miniRiver: string;
-  miniBuilding: string;
-  miniRoadMajor: string;
-  miniRoad: string;
-  miniBridge: string;
-  miniScenic: string;
-  miniCentre: string;
-  miniCentreMinor: string;
-  northBg: string;
-  northFg: string;
-}
-
-const DARK_MAP_PALETTE: MapPalette = {
-  base: '#102b3a',
-  water: '#173b4d',
-  land: '#777665',
-  district: '#65705c',
-  river: '#327481',
-  plateau: '#687f58',
-  savanna: '#87905d',
-  dunes: '#bfa36f',
-  lake: '#2c6f85',
-  building: '#39443f',
-  road: '#555d62',
-  scenic: '#6c757a',
-  labelBg: 'rgba(17, 26, 29, 0.76)',
-  labelFg: 'rgba(235, 231, 211, 0.82)',
-  furniture: 'rgba(244, 240, 229, 0.82)',
-  furnitureFaint: 'rgba(244, 240, 229, 0.7)',
-  border: 'rgba(225, 233, 223, 0.18)',
-  miniBase: 'rgba(10, 16, 22, 0.94)',
-  miniWater: '#173b4d',
-  miniDistrict: '#58614f',
-  miniRiver: '#2f6d78',
-  miniBuilding: '#243230',
-  miniRoadMajor: '#5b6168',
-  miniRoad: '#4d535a',
-  miniBridge: '#4d8da8',
-  miniScenic: '#606a70',
-  miniCentre: '#c9b35c',
-  miniCentreMinor: '#9a8b4c',
-  northBg: 'rgba(12, 19, 26, 0.84)',
-  northFg: 'rgba(244, 240, 229, 0.86)'
-};
-
-const LIGHT_MAP_PALETTE: MapPalette = {
-  base: '#f5f1e6',
-  water: '#a7cbd6',
-  land: '#e8dfc5',
-  district: '#d6ddbd',
-  river: '#79b8c8',
-  plateau: '#adc59a',
-  savanna: '#c9cf86',
-  dunes: '#e8c88a',
-  lake: '#82bdcf',
-  building: '#8a8d7e',
-  road: '#b6ae98',
-  scenic: '#8e9688',
-  labelBg: 'rgba(255, 253, 248, 0.96)',
-  labelFg: '#101713',
-  furniture: '#26332c',
-  furnitureFaint: '#3e4c43',
-  border: 'rgba(40, 48, 40, 0.45)',
-  miniBase: 'rgba(255, 253, 246, 0.98)',
-  miniWater: '#a7cbd6',
-  miniDistrict: '#d6ddbd',
-  miniRiver: '#79b8c8',
-  miniBuilding: '#8a8d7e',
-  miniRoadMajor: '#b6ae98',
-  miniRoad: '#cbc3ae',
-  miniBridge: '#5f9db0',
-  miniScenic: '#8e9688',
-  miniCentre: '#8a5a0a',
-  miniCentreMinor: '#a86a00',
-  northBg: 'rgba(255, 255, 255, 0.96)',
-  northFg: '#101713'
-};
-
-function activeMapPalette(): MapPalette {
-  return getTheme() === 'light' ? LIGHT_MAP_PALETTE : DARK_MAP_PALETTE;
-}
 
 export interface GameHud {
   speed: HTMLElement | null;
@@ -526,27 +401,39 @@ export class Game {
   private reloadWasActive = false;
   private tracers: Tracer[] = [];
   private impacts: Impact[] = [];
-  private minimapCtx: CanvasRenderingContext2D | null = null;
-  private minimapDrawnAt = -1;
-  private minimapZoom = 1;
-  private minimapHeadingUp = true;
-  private minimapPointers = new Map<number, { x: number; y: number }>();
-  private minimapPinchDistance = 0;
-  private minimapPinchGesture = false;
-  private minimapTapTimer: number | null = null;
-  private minimapLastTapAt = -9999;
-  private worldMapCtx: CanvasRenderingContext2D | null = null;
-  private worldMapElement: HTMLElement | null = null;
-  private worldMapOpen = false;
-  private worldMapZoom = 1;
-  private worldMapPanX = 0;
-  private worldMapPanY = 0;
-  private mapPointers = new Map<number, { x: number; y: number }>();
-  private mapDragStart: { pointerId: number; x: number; y: number; panX: number; panY: number } | null = null;
-  private mapDragGesture = false;
-  private mapPinchDistance = 0;
-  private mapPinchGesture = false;
-  private pinnedWaypoint: THREE.Vector3 | null = null;
+  private readonly maps = new MapRenderer({
+    getWorld: () => this.mapWorldSnapshot(),
+    getTheme,
+    now: () => performance.now(),
+    setTimeout: (handler, ms) => window.setTimeout(handler, ms),
+    clearTimeout: (id) => window.clearTimeout(id),
+    devicePixelRatio: () => window.devicePixelRatio || 1,
+    resetInput: () => this.input.reset()
+  });
+  private readonly mapFocus = new THREE.Vector3();
+  private readonly mapPickupMarks: MapPickup[] = [];
+  private readonly mapTrafficPositions: THREE.Vector3[] = [];
+  private readonly mapVehicleMarks: MapVehicleMark[] = [];
+  private readonly mapNextGiver = { x: 0, z: 0 };
+  private readonly mapSnapshot: MapWorldView = {
+    city: null!,
+    focus: this.mapFocus,
+    heading: 0,
+    cameraYaw: 0,
+    driving: false,
+    inside: false,
+    interior: null,
+    ownedProperties: new Set<string>(),
+    armourPickups: [],
+    traffic: [],
+    drivable: [],
+    objective: null,
+    missionActive: false,
+    nextGiver: null,
+    markerTime: 0,
+    wanted: 0,
+    elapsed: 0
+  };
   // Sharp enough for a 2.5-3x phone panel without paying full 3x fill rate.
   // The old 1.5-1.6 cap was what made the game look soft; the culling and mesh
   // fixes elsewhere now give us the headroom to raise it again.
@@ -811,213 +698,20 @@ export class Game {
     this.hudSpeed = hud.speed;
     this.hudHint = hud.hint;
     this.hudDiag = hud.diag;
-    if (hud.minimap) this.minimapCtx = hud.minimap.getContext('2d');
-
     const byId = (id: string): HTMLElement | null => document.getElementById(id);
-    this.worldMapElement = byId('world-map');
-    const worldMapCanvas = document.getElementById('world-map-canvas') as HTMLCanvasElement | null;
-    if (worldMapCanvas) this.worldMapCtx = worldMapCanvas.getContext('2d');
-    subscribeTheme(() => {
-      this.minimapDrawnAt = -1;
-      this.drawMinimap();
-      this.drawWorldMap();
+    this.maps.attach({
+      minimap: hud.minimap,
+      modeChip: byId('minimap-mode'),
+      panel: byId('world-map'),
+      canvas: document.getElementById('world-map-canvas') as HTMLCanvasElement | null,
+      close: byId('map-close'),
+      clear: byId('map-clear'),
+      zoomIn: byId('map-zoom-in'),
+      zoomOut: byId('map-zoom-out'),
+      reset: byId('map-reset'),
+      destination: byId('map-destination')
     });
-    const minimap = hud.minimap;
-    if (minimap) {
-      const cancelTapOpen = (): void => {
-        if (this.minimapTapTimer !== null) {
-          window.clearTimeout(this.minimapTapTimer);
-          this.minimapTapTimer = null;
-        }
-      };
-      minimap.addEventListener('pointerdown', (event: PointerEvent) => {
-        if (this.minimapPointers.size === 0) cancelTapOpen();
-        this.minimapPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        minimap.setPointerCapture(event.pointerId);
-        if (this.minimapPointers.size >= 2) {
-          this.minimapPinchGesture = true;
-          const [first, second] = [...this.minimapPointers.values()];
-          this.minimapPinchDistance = Math.hypot(first.x - second.x, first.y - second.y);
-        }
-        event.preventDefault();
-      });
-      minimap.addEventListener('pointermove', (event: PointerEvent) => {
-        if (!this.minimapPointers.has(event.pointerId)) return;
-        this.minimapPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        if (!this.minimapPinchGesture || this.minimapPointers.size < 2) return;
-        const [first, second] = [...this.minimapPointers.values()];
-        const distance = Math.hypot(first.x - second.x, first.y - second.y);
-        if (this.minimapPinchDistance > 0 && distance > 0) {
-          this.minimapZoom = clamp(
-            this.minimapZoom * (distance / this.minimapPinchDistance),
-            0.6,
-            3.4
-          );
-          this.minimapDrawnAt = -1;
-          this.drawMinimap();
-        }
-        this.minimapPinchDistance = distance;
-        event.preventDefault();
-      });
-      const endMinimapPointer = (event: PointerEvent, allowTap: boolean): void => {
-        const wasPinch = this.minimapPinchGesture;
-        this.minimapPointers.delete(event.pointerId);
-        if (this.minimapPointers.size > 0) return;
-        this.minimapPinchGesture = false;
-        this.minimapPinchDistance = 0;
-        if (wasPinch || !allowTap) return;
-        // One tap opens the full city map. A second tap inside the window
-        // resets the zoom instead, which is the quick way back out of a
-        // pinch. The open is delayed so a double tap never fires both.
-        const now = performance.now();
-        if (now - this.minimapLastTapAt < 320) {
-          cancelTapOpen();
-          this.minimapLastTapAt = -9999;
-          this.minimapZoom = 1;
-          this.minimapDrawnAt = -1;
-          this.drawMinimap();
-          return;
-        }
-        this.minimapLastTapAt = now;
-        cancelTapOpen();
-        this.minimapTapTimer = window.setTimeout(() => {
-          this.minimapTapTimer = null;
-          this.setWorldMapOpen(true);
-        }, 280);
-      };
-      minimap.addEventListener('pointerup', (event: PointerEvent) => endMinimapPointer(event, true));
-      minimap.addEventListener('pointercancel', (event: PointerEvent) => endMinimapPointer(event, false));
-    }
-    byId('minimap-mode')?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.minimapHeadingUp = !this.minimapHeadingUp;
-      const chip = byId('minimap-mode');
-      if (chip) chip.textContent = this.minimapHeadingUp ? 'HDG' : 'N';
-      this.minimapDrawnAt = -1;
-      this.drawMinimap();
-    });
-    this.worldMapElement?.addEventListener('click', (event) => {
-      if (event.target === this.worldMapElement) this.setWorldMapOpen(false);
-    });
-    window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.worldMapOpen) this.setWorldMapOpen(false);
-    });
-    byId('map-close')?.addEventListener('click', () => this.setWorldMapOpen(false));
-    byId('map-clear')?.addEventListener('click', () => {
-      this.pinnedWaypoint = null;
-      this.updateMapDestinationLabel();
-      this.drawMinimap();
-      this.drawWorldMap();
-    });
-    const toCanvas = (clientX: number, clientY: number): [number, number] => {
-      if (!worldMapCanvas) return [0, 0];
-      const bounds = worldMapCanvas.getBoundingClientRect();
-      const borderX = (bounds.width - worldMapCanvas.clientWidth) / 2;
-      const borderY = (bounds.height - worldMapCanvas.clientHeight) / 2;
-      const x = clamp(clientX - bounds.left - borderX, 0, worldMapCanvas.clientWidth);
-      const y = clamp(clientY - bounds.top - borderY, 0, worldMapCanvas.clientHeight);
-      return [
-        (x / worldMapCanvas.clientWidth) * worldMapCanvas.width,
-        (y / worldMapCanvas.clientHeight) * worldMapCanvas.height
-      ];
-    };
-    const canvasPoint = (event: PointerEvent | WheelEvent): [number, number] =>
-      toCanvas(event.clientX, event.clientY);
-    const zoomWorldMapBy = (factor: number): void => {
-      if (!worldMapCanvas) return;
-      this.zoomWorldMap(factor, worldMapCanvas.width / 2, worldMapCanvas.height / 2);
-    };
-    byId('map-zoom-in')?.addEventListener('click', () => zoomWorldMapBy(1.4));
-    byId('map-zoom-out')?.addEventListener('click', () => zoomWorldMapBy(1 / 1.4));
-    byId('map-reset')?.addEventListener('click', () => {
-      this.worldMapZoom = 1;
-      this.worldMapPanX = 0;
-      this.worldMapPanY = 0;
-      this.drawWorldMap();
-    });
-
-    worldMapCanvas?.addEventListener('pointerdown', (event: PointerEvent) => {
-      if (this.mapPointers.size === 0) {
-        this.mapPinchGesture = false;
-        this.mapDragGesture = false;
-        this.mapDragStart = {
-          pointerId: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          panX: this.worldMapPanX,
-          panY: this.worldMapPanY
-        };
-      }
-      this.mapPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      worldMapCanvas.setPointerCapture(event.pointerId);
-      if (this.mapPointers.size >= 2) {
-        this.mapPinchGesture = true;
-        this.mapDragStart = null;
-        const [first, second] = [...this.mapPointers.values()];
-        this.mapPinchDistance = Math.hypot(first.x - second.x, first.y - second.y);
-      }
-      event.preventDefault();
-    });
-    worldMapCanvas?.addEventListener('pointermove', (event: PointerEvent) => {
-      if (!this.mapPointers.has(event.pointerId)) return;
-      this.mapPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (this.mapPinchGesture && this.mapPointers.size >= 2) {
-        const [first, second] = [...this.mapPointers.values()];
-        const distance = Math.hypot(first.x - second.x, first.y - second.y);
-        if (this.mapPinchDistance > 0 && distance > 0) {
-          const [anchorX, anchorY] = toCanvas(
-            (first.x + second.x) / 2,
-            (first.y + second.y) / 2
-          );
-          this.zoomWorldMap(distance / this.mapPinchDistance, anchorX, anchorY);
-        }
-        this.mapPinchDistance = distance;
-        event.preventDefault();
-      } else if (this.mapDragStart?.pointerId === event.pointerId) {
-        const bounds = worldMapCanvas.getBoundingClientRect();
-        const dx = (event.clientX - this.mapDragStart.x) * (worldMapCanvas.width / bounds.width);
-        const dy = (event.clientY - this.mapDragStart.y) * (worldMapCanvas.height / bounds.height);
-        if (Math.hypot(dx, dy) > 5) this.mapDragGesture = true;
-        if (this.mapDragGesture) {
-          this.worldMapPanX = this.mapDragStart.panX + dx;
-          this.worldMapPanY = this.mapDragStart.panY + dy;
-          this.constrainWorldMapPan(worldMapCanvas.width, worldMapCanvas.height);
-          this.drawWorldMap();
-          event.preventDefault();
-        }
-      }
-    });
-    worldMapCanvas?.addEventListener('pointerup', (event: PointerEvent) => {
-      if (!this.mapPinchGesture && !this.mapDragGesture && this.worldMapCtx) {
-        const [px, py] = canvasPoint(event);
-        this.pinnedWaypoint = this.mapToWorld(px, py, worldMapCanvas.width, worldMapCanvas.height);
-        this.updateMapDestinationLabel();
-        this.drawMinimap();
-      }
-      this.mapPointers.delete(event.pointerId);
-      if (this.mapPointers.size === 0) {
-        this.mapPinchGesture = false;
-        this.mapDragGesture = false;
-        this.mapDragStart = null;
-        this.mapPinchDistance = 0;
-      }
-      this.drawWorldMap();
-    });
-    worldMapCanvas?.addEventListener('pointercancel', (event: PointerEvent) => {
-      this.mapPointers.delete(event.pointerId);
-      if (this.mapPointers.size === 0) {
-        this.mapPinchGesture = false;
-        this.mapDragGesture = false;
-        this.mapDragStart = null;
-        this.mapPinchDistance = 0;
-      }
-    });
-    worldMapCanvas?.addEventListener('wheel', (event: WheelEvent) => {
-      const [px, py] = canvasPoint(event);
-      this.zoomWorldMap(Math.exp(-event.deltaY * 0.0015), px, py);
-      event.preventDefault();
-    }, { passive: false });
-    this.updateMapDestinationLabel();
+    subscribeTheme(() => this.maps.invalidate());
     this.ui = {
       healthFill: byId('health-fill'),
       healthText: byId('health-text'),
@@ -1553,10 +1247,10 @@ export class Game {
       this.saveProgress();
       this.progressAutosaveTimer = 0;
     }
-    if (this.worldMapOpen) {
+    if (this.maps.isWorldMapOpen) {
       this.input.reset();
-      this.drawWorldMap();
-      this.drawMinimap();
+      this.maps.drawWorldMap();
+      this.maps.drawMinimap();
       return;
     }
     this.entryCooldown = Math.max(0, this.entryCooldown - dt);
@@ -1585,7 +1279,7 @@ export class Game {
       this.audio.siren(false);
       this.updateCamera(dt);
       this.updateHud(dt);
-      this.drawMinimap();
+      this.maps.drawMinimap();
       return;
     }
 
@@ -1596,7 +1290,7 @@ export class Game {
       this.audio.siren(false);
       this.updateCamera(dt);
       this.updateHud(dt);
-      this.drawMinimap();
+      this.maps.drawMinimap();
       return;
     }
 
@@ -1606,7 +1300,7 @@ export class Game {
       this.updateSiteSequence(dt);
       this.updateCamera(dt);
       this.updateHud(dt);
-      this.drawMinimap();
+      this.maps.drawMinimap();
       this.updateButtonLabels();
       return;
     }
@@ -1615,7 +1309,7 @@ export class Game {
       this.updateTransitSequence(dt);
       this.updateCamera(dt);
       this.updateHud(dt);
-      this.drawMinimap();
+      this.maps.drawMinimap();
       this.updateButtonLabels();
       return;
     }
@@ -1776,7 +1470,7 @@ export class Game {
     this.trains.update(dt);
     this.updateCamera(dt);
     this.updateHud(dt);
-    this.drawMinimap();
+    this.maps.drawMinimap();
     this.updateButtonLabels();
   }
 
@@ -4019,7 +3713,7 @@ export class Game {
     this.nitroCooldown = 0;
     this.carSpeed = 0;
     this.gameClockMs = Date.now();
-    this.pinnedWaypoint = null;
+    this.maps.clearPin();
 
     // World state is not part of a save file, but it is still owned by the
     // session: a new profile must not inherit corpses, wrecks or a hot chase.
@@ -6206,625 +5900,64 @@ export class Game {
     }
   }
 
-  private setWorldMapOpen(open: boolean): void {
-    this.worldMapOpen = open;
-    this.worldMapElement?.classList.toggle('open', open);
-    this.worldMapElement?.setAttribute('aria-hidden', String(!open));
-    if (open) {
-      this.input.reset();
-      this.fitWorldMapCanvas();
-      this.constrainWorldMapPan(this.worldMapCanvasSize().width, this.worldMapCanvasSize().height);
-      this.drawWorldMap();
-    }
-  }
+  private mapWorldSnapshot(): MapWorldView {
+    const view = this.mapSnapshot;
+    const driving = this.mode === 'drive' && this.activeVehicle !== null;
+    view.city = this.city;
+    view.focus.copy(driving ? this.activeVehicle!.group.position : this.player.group.position);
+    view.heading = driving ? this.carYaw : this.player.yaw;
+    view.cameraYaw = this.cameraCtl.yaw;
+    view.driving = driving;
+    view.inside = this.inside;
+    view.interior = this.interiors.activeInterior;
+    view.ownedProperties = this.ownedProperties;
 
-  // The map panel is a flex box, so its real size depends on the phone and the
-  // safe areas. Match the canvas backing store to the box that is actually
-  // displayed; otherwise the 900x700 bitmap is letterboxed and the city is
-  // squeezed into a stamp in the middle of a wide landscape screen.
-  private fitWorldMapCanvas(): void {
-    const ctx = this.worldMapCtx;
-    const canvas = ctx?.canvas;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 40 || rect.height < 40) return;
-    const dpr = clamp(window.devicePixelRatio || 1, 1, 2);
-    const width = Math.round(rect.width * dpr);
-    const height = Math.round(rect.height * dpr);
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-  }
-
-  private worldMapCanvasSize(): { width: number; height: number } {
-    const canvas = this.worldMapCtx?.canvas;
-    return { width: canvas?.width ?? 900, height: canvas?.height ?? 700 };
-  }
-
-  private updateMapDestinationLabel(): void {
-    const label = document.getElementById('map-destination');
-    if (!label) return;
-    label.textContent = this.pinnedWaypoint
-      ? `PINNED · ${this.city.districtAt(this.pinnedWaypoint.x, this.pinnedWaypoint.z)}`
-      : 'Tap anywhere to pin · drag to pan · pinch or −/+ to zoom';
-  }
-
-  private mapToWorld(px: number, py: number, width: number, height: number): THREE.Vector3 {
-    const { left, top, scale } = this.worldMapTransform(width, height);
-    return new THREE.Vector3(
-      THREE.MathUtils.clamp(this.city.worldMaxX - (px - left) / scale, this.city.worldMinX, this.city.worldMaxX),
-      0,
-      THREE.MathUtils.clamp(this.city.worldMaxZ - (py - top) / scale, this.city.worldMinZ, this.city.worldMaxZ)
-    );
-  }
-
-  private worldMapTransform(
-    width: number,
-    height: number
-  ): { left: number; top: number; scale: number; mapWidth: number; mapHeight: number } {
-    const padding = 34;
-    const scale =
-      Math.min(
-        (width - padding * 2) / (this.city.worldMaxX - this.city.worldMinX),
-        (height - padding * 2) / (this.city.worldMaxZ - this.city.worldMinZ)
-      ) * this.worldMapZoom;
-    const mapWidth = (this.city.worldMaxX - this.city.worldMinX) * scale;
-    const mapHeight = (this.city.worldMaxZ - this.city.worldMinZ) * scale;
-    return {
-      left: (width - mapWidth) / 2 + this.worldMapPanX,
-      top: (height - mapHeight) / 2 + this.worldMapPanY,
-      scale,
-      mapWidth,
-      mapHeight
-    };
-  }
-
-  // Zoom the city map around a point in canvas pixels, the way a pinch or a
-  // wheel should feel: the world under the finger stays put while the scale
-  // changes. Also used by the +/- buttons (anchored on the canvas centre).
-  private zoomWorldMap(factor: number, anchorX: number, anchorY: number): void {
-    const ctx = this.worldMapCtx;
-    if (!ctx) return;
-    const width = ctx.canvas.width;
-    const height = ctx.canvas.height;
-    const next = clamp(this.worldMapZoom * factor, 0.5, 8);
-    if (Math.abs(next - this.worldMapZoom) < 0.0001) return;
-    const before = this.worldMapTransform(width, height);
-    const worldX = this.city.worldMinX + (anchorX - before.left) / before.scale;
-    const worldZ = this.city.worldMaxZ - (anchorY - before.top) / before.scale;
-    this.worldMapZoom = next;
-    const after = this.worldMapTransform(width, height);
-    this.worldMapPanX =
-      anchorX - (worldX - this.city.worldMinX) * after.scale - (width - after.mapWidth) / 2;
-    this.worldMapPanY =
-      anchorY - (this.city.worldMaxZ - worldZ) * after.scale - (height - after.mapHeight) / 2;
-    this.constrainWorldMapPan(width, height);
-    this.drawWorldMap();
-  }
-
-  private constrainWorldMapPan(width: number, height: number): void {
-    const padding = 34;
-    const scale =
-      Math.min(
-        (width - padding * 2) / (this.city.worldMaxX - this.city.worldMinX),
-        (height - padding * 2) / (this.city.worldMaxZ - this.city.worldMinZ)
-      ) * this.worldMapZoom;
-    const mapWidth = (this.city.worldMaxX - this.city.worldMinX) * scale;
-    const mapHeight = (this.city.worldMaxZ - this.city.worldMinZ) * scale;
-    const maxPanX = Math.max(0, (mapWidth - width) / 2 + padding);
-    const maxPanY = Math.max(0, (mapHeight - height) / 2 + padding);
-    this.worldMapPanX = clamp(this.worldMapPanX, -maxPanX, maxPanX);
-    this.worldMapPanY = clamp(this.worldMapPanY, -maxPanY, maxPanY);
-  }
-
-  private drawWorldMap(): void {
-    const ctx = this.worldMapCtx;
-    if (!ctx) return;
-    const { width, height } = ctx.canvas;
-    const { left, top, scale, mapWidth, mapHeight } = this.worldMapTransform(width, height);
-    const point = (x: number, z: number): [number, number] => [
-      // Mirror x: with +z at the top, a true top-down view puts +x on the left.
-      left + (this.city.worldMaxX - x) * scale,
-      top + (this.city.worldMaxZ - z) * scale
-    ];
-    const rect = (x0: number, x1: number, z0: number, z1: number, color: string): void => {
-      const [x, y] = point(x0, z1);
-      const [right, bottom] = point(x1, z0);
-      ctx.fillStyle = color;
-      ctx.fillRect(
-        Math.min(x, right),
-        Math.min(y, bottom),
-        Math.abs(right - x),
-        Math.abs(bottom - y)
-      );
-    };
-
-    const palette = activeMapPalette();
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = palette.base;
-    ctx.fillRect(0, 0, width, height);
-    rect(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, palette.water);
-    rect(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, palette.district);
-    rect(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, palette.water);
-    rect(WEST_SHORE_X, this.city.river.minX, this.city.worldMinZ, this.city.worldMaxZ, palette.land);
-    rect(this.city.river.minX, this.city.river.maxX, this.city.worldMinZ, this.city.worldMaxZ, palette.river);
-    rect(this.city.river.maxX, this.city.worldMaxX, this.city.worldMinZ, this.city.worldMaxZ, palette.land);
-    // The expansion states read as distinct terrain at map zoom instead of one
-    // endless flat desert square.
-    rect(PLATEAU_MIN_X, PLATEAU_MAX_X, PLATEAU_MIN_Z, PLATEAU_MAX_Z, palette.plateau);
-    rect(SAVANNA_MIN_X, SAVANNA_MAX_X, SAVANNA_MIN_Z, SAVANNA_MAX_Z, palette.savanna);
-    rect(DUNES_MIN_X, DUNES_MAX_X, DUNES_MIN_Z, DUNES_MAX_Z, palette.dunes);
-    rect(LAKE_MIN_X, LAKE_MAX_X, LAKE_MIN_Z, LAKE_MAX_Z, palette.lake);
-
-    for (const building of this.city.buildings) {
-      rect(building.minX, building.maxX, building.minZ, building.maxZ, palette.building);
-    }
-
-    ctx.lineCap = 'round';
-    for (const roadX of [-ROAD_HALF, ROAD_HALF, ...this.city.sideRoads, CAUSEWAY_X]) {
-      const half = roadX === CAUSEWAY_X ? CAUSEWAY_HALF_W : roadX === 0 || Math.abs(roadX) === ROAD_HALF
-        ? ROAD_HALF
-        : roadHalfFor(roadX);
-      rect(roadX - half, roadX + half, this.city.worldMinZ, this.city.worldMaxZ, palette.road);
-    }
-    for (const crossZ of this.city.crossZs) {
-      rect(this.city.worldMinX, this.city.worldMaxX, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
-    }
-    const [railStartX, railStartY] = point(EAST_ROAD_X, this.city.worldMinZ);
-    const [railEndX, railEndY] = point(EAST_ROAD_X, this.city.worldMaxZ);
-    ctx.save();
-    ctx.setLineDash([6, 4]);
-    ctx.strokeStyle = '#79c7a2';
-    ctx.lineWidth = Math.max(2, scale * 1.4);
-    ctx.beginPath();
-    ctx.moveTo(railStartX, railStartY);
-    ctx.lineTo(railEndX, railEndY);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(255, 210, 74, 0.45)';
-    ctx.lineWidth = Math.max(1, scale * 0.5);
-    for (const crossing of HIGH_BRIDGE_CROSSINGS) {
-      const [x1, y] = point(HIGH_BRIDGE_WEST_END_X, crossing);
-      const [x2] = point(HIGH_BRIDGE_EAST_END_X, crossing);
-      ctx.beginPath();
-      ctx.moveTo(x1, y);
-      ctx.lineTo(x2, y);
-      ctx.stroke();
-    }
-
-    // Mountain pass and Lake Chad flyover are real road centrelines, so they
-    // belong on the map instead of disappearing behind the terrain rectangle.
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (const road of this.city.scenicRoads) {
-      ctx.strokeStyle = palette.scenic;
-      ctx.lineWidth = Math.max(2, road.halfWidth * 2 * scale);
-      ctx.beginPath();
-      road.points.forEach(([x, z], index) => {
-        const [px, py] = point(x, z);
-        if (index === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = 'rgba(240, 218, 135, 0.55)';
-      ctx.lineWidth = Math.max(1, scale * 0.45);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    const districtLabelPositions: Array<[number, number]> = [];
-    for (const district of this.city.districts) {
-      if (district.radius < 88) continue;
-      const [x, y] = point(district.x, district.z);
-      if (districtLabelPositions.some(([px, py]) => Math.hypot(x - px, y - py) < 70)) continue;
-      districtLabelPositions.push([x, y]);
-      ctx.font = '700 9px Segoe UI, sans-serif';
-      ctx.textAlign = 'center';
-      const labelWidth = ctx.measureText(district.name.toUpperCase()).width + 10;
-      ctx.fillStyle = palette.labelBg;
-      ctx.fillRect(x - labelWidth / 2, y - 9, labelWidth, 14);
-      ctx.fillStyle = palette.labelFg;
-      ctx.fillText(district.name.toUpperCase(), x, y);
-    }
-
-    const propertySiteIds = new Set(this.city.properties.map((property) => property.siteId));
-    for (const site of this.city.sites) {
-      // Buyable houses get their own ownership-aware icon below.
-      if (propertySiteIds.has(site.id)) continue;
-      const [x, y] = point(site.x, site.z);
-      drawEnterableSiteMapIcon(ctx, site, x, y, 16, this.worldMapZoom >= 1.8);
-    }
-    for (const property of this.city.properties) {
-      const [x, y] = point(property.x, property.z);
-      drawPropertyMapIcon(
-        ctx, x, y, 16,
-        this.ownedProperties.has(property.siteId),
-        this.worldMapZoom >= 1.8,
-        property.label
-      );
-    }
-    for (const stop of this.city.transitStops) {
-      const [x, y] = point(stop.x, stop.z + 12);
-      drawTransitMapIcon(ctx, stop, x, y, 15, this.worldMapZoom >= 1.8);
-    }
-    for (const station of this.city.railStations) {
-      const [x, y] = point(station.x, station.z);
-      drawRailMapIcon(ctx, station, x, y, 15, this.worldMapZoom >= 1.8);
-    }
-
-    const player = this.mode === 'drive' && this.activeVehicle
-      ? this.activeVehicle.group.position
-      : this.player.group.position;
-    const [playerX, playerY] = point(player.x, player.z);
-    if (this.pinnedWaypoint) {
-      const [pinX, pinY] = point(this.pinnedWaypoint.x, this.pinnedWaypoint.z);
-      ctx.save();
-      ctx.setLineDash([6, 5]);
-      ctx.strokeStyle = 'rgba(255, 107, 91, 0.9)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(playerX, playerY);
-      ctx.lineTo(pinX, pinY);
-      ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = '#ff6b5b';
-      ctx.beginPath();
-      ctx.arc(pinX, pinY, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff4e9';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#fff4e9';
-      ctx.font = '700 11px Segoe UI, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('DESTINATION', pinX + 12, pinY + 4);
-    }
-
-    const heading = this.mode === 'drive' ? this.carYaw : this.player.yaw;
-    ctx.save();
-    ctx.translate(playerX, playerY);
-    ctx.rotate(-heading);
-    ctx.fillStyle = '#55e18c';
-    ctx.strokeStyle = '#0a1712';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(-7, 7);
-    ctx.lineTo(0, 4);
-    ctx.lineTo(7, 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.strokeStyle = palette.border;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(left, top, mapWidth, mapHeight);
-    // Compass and scale are screen furniture: they stay in the corners instead
-    // of drifting off the edge when the map is panned or zoomed right out.
-    ctx.textAlign = 'center';
-    ctx.font = '700 11px Segoe UI, sans-serif';
-    ctx.fillStyle = palette.furniture;
-    ctx.fillText('N', width - 24, 22);
-    ctx.strokeStyle = palette.furnitureFaint;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(width - 24, 26);
-    ctx.lineTo(width - 24, 40);
-    ctx.moveTo(width - 28, 32);
-    ctx.lineTo(width - 24, 26);
-    ctx.lineTo(width - 20, 32);
-    ctx.stroke();
-    // Pick a round distance that lands near 90 px so the bar reads at any zoom.
-    const targetMetres = 90 / scale;
-    const magnitude = Math.pow(10, Math.floor(Math.log10(targetMetres)));
-    const niceMetres =
-      [1, 2, 5, 10].map((step) => step * magnitude).find((m) => m >= targetMetres) ??
-      magnitude * 10;
-    const scaleLength = niceMetres * scale;
-    ctx.strokeStyle = palette.furnitureFaint;
-    ctx.beginPath();
-    ctx.moveTo(14, height - 14);
-    ctx.lineTo(14 + scaleLength, height - 14);
-    ctx.moveTo(14, height - 18);
-    ctx.lineTo(14, height - 10);
-    ctx.moveTo(14 + scaleLength, height - 18);
-    ctx.lineTo(14 + scaleLength, height - 10);
-    ctx.stroke();
-    ctx.font = '600 9px Segoe UI, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = palette.furnitureFaint;
-    ctx.fillText(`${niceMetres} m`, 20 + scaleLength, height - 11);
-  }
-
-  private drawMinimap(): void {
-    const ctx = this.minimapCtx;
-    if (!ctx) return;
-    // Redrawing the whole city into the minimap every frame is wasted work on
-    // a phone (it is hundreds of polygon fills). Ten updates a second is
-    // indistinguishable while driving and removes a real per-frame stall.
-    if (this.elapsed - this.minimapDrawnAt < 0.1) return;
-    this.minimapDrawnAt = this.elapsed;
-    const palette = activeMapPalette();
-    const size = 180;
-    ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = palette.miniBase;
-    ctx.fillRect(0, 0, size, size);
-
-    const interior = this.interiors.activeInterior;
-    if (this.inside && interior) {
-      ctx.fillStyle = 'rgba(90, 120, 110, 0.22)';
-      ctx.fillRect(24, 34, 132, 112);
-      ctx.strokeStyle = 'rgba(255, 210, 74, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(24, 34, 132, 112);
-      const centerX = 90;
-      const centerY = 90;
-      ctx.fillStyle = '#5ad45a';
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, 4, 0, Math.PI * 2);
-      ctx.fill();
-      const exitPoint = interior.points.find((p) => p.kind === 'exit');
-      if (exitPoint) {
-        const ex = centerX + (exitPoint.position.x - interior.center.x) * 7;
-        const ey = centerY - (exitPoint.position.z - interior.center.z) * 7;
-        ctx.fillStyle = '#ffd24a';
-        ctx.fillRect(ex - 3, ey - 3, 6, 6);
-      }
-      ctx.strokeStyle = 'rgba(255, 210, 74, 0.5)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(1, 1, size - 2, size - 2);
-      return;
-    }
-
-    const worldX = this.mode === 'drive' && this.activeVehicle
-      ? this.activeVehicle.group.position.x
-      : this.player.group.position.x;
-    const worldZ = this.mode === 'drive' && this.activeVehicle
-      ? this.activeVehicle.group.position.z
-      : this.player.group.position.z;
-    const scale = 0.52 * this.minimapZoom;
-    // The world is right-handed, so a true top-down view with +z (north) at
-    // the top has +x on the LEFT. The old map drew +x on the right, which made
-    // the whole thing a mirror image and is why turning/moving felt inverted.
-    // Heading-up then rotates that correct projection so the camera direction
-    // is always at the top of the minimap. The chip switches to north-up.
-    const mapRotation = this.minimapHeadingUp ? this.cameraCtl.yaw + Math.PI : 0;
-    const cosRot = Math.cos(mapRotation);
-    const sinRot = Math.sin(mapRotation);
-    const map = (x: number, z: number): [number, number] => {
-      const dx = x - worldX;
-      const dz = z - worldZ;
-      return [
-        size / 2 + (-dx * cosRot + dz * sinRot) * scale,
-        size / 2 + (-dx * sinRot - dz * cosRot) * scale
-      ];
-    };
-
-    const poly = (x0: number, x1: number, z0: number, z1: number, color: string): void => {
-      const corners = [map(x0, z0), map(x1, z0), map(x1, z1), map(x0, z1)];
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(corners[0][0], corners[0][1]);
-      for (let i = 1; i < 4; i += 1) ctx.lineTo(corners[i][0], corners[i][1]);
-      ctx.closePath();
-      ctx.fill();
-    };
-
-    // Cull distance follows the zoom so a pinch-out still fills the corners
-    // without pushing the whole city through the canvas at 10 Hz.
-    const viewScale = 0.52 / scale;
-    const far = (x: number, z: number, range: number): boolean =>
-      Math.hypot(x - worldX, z - worldZ) > Math.min(340, range * viewScale);
-
-    // Sea and the developed west-bank district beyond the causeway.
-    poly(this.city.worldMinX, WEST_DISTRICT_MIN_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniWater);
-    poly(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniDistrict);
-    poly(WEST_DISTRICT_MAX_X, WEST_SHORE_X, this.city.worldMinZ, this.city.worldMaxZ, palette.miniWater);
-
-    // The river cuts the map in two; bridges read as road over blue.
-    poly(
-      this.city.river.minX,
-      this.city.river.maxX,
-      this.city.river.minZ,
-      this.city.river.maxZ,
-      palette.miniRiver
-    );
-
-    // Buildings give the map its real shape.
-    for (const b of this.city.buildings) {
-      const cx = (b.minX + b.maxX) / 2;
-      const cz = (b.minZ + b.maxZ) / 2;
-      if (far(cx, cz, 180)) continue;
-      poly(b.minX, b.maxX, b.minZ, b.maxZ, palette.miniBuilding);
-    }
-
-    // Roads: boulevard, avenues, ring roads and cross streets.
-    poly(-ROAD_HALF, ROAD_HALF, this.city.worldMinZ, this.city.worldMaxZ, palette.miniRoadMajor);
-    for (const sx of this.city.sideRoads) {
-      const half = roadHalfFor(sx);
-      poly(sx - half, sx + half, this.city.worldMinZ, this.city.worldMaxZ, palette.miniRoad);
-    }
-    poly(
-      CAUSEWAY_X - CAUSEWAY_HALF_W,
-      CAUSEWAY_X + CAUSEWAY_HALF_W,
-      this.city.worldMinZ,
-      this.city.worldMaxZ,
-      palette.miniRoad
-    );
-    for (const cz of this.city.crossZs) {
-      poly(this.city.worldMinX, this.city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
-    }
-    poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, this.city.worldMinZ, this.city.worldMaxZ, palette.miniBridge);
-
-    // Scenic highways: the mountain pass and the Lake Chad flyover.
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (const road of this.city.scenicRoads) {
-      ctx.strokeStyle = palette.miniScenic;
-      ctx.lineWidth = Math.max(1.5, road.halfWidth * scale * 1.6);
-      ctx.beginPath();
-      road.points.forEach(([x, z], index) => {
-        const [rx, ry] = map(x, z);
-        if (index === 0) ctx.moveTo(rx, ry);
-        else ctx.lineTo(rx, ry);
-      });
-      ctx.stroke();
-    }
-
-    // Centre lines.
-    poly(-0.25, 0.25, this.city.worldMinZ, this.city.worldMaxZ, palette.miniCentre);
-    for (const cz of this.city.crossZs) {
-      poly(this.city.worldMinX, this.city.worldMaxX, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
-    }
-
-    const propertySiteIds = new Set(this.city.properties.map((property) => property.siteId));
-    for (const site of this.city.sites) {
-      if (propertySiteIds.has(site.id) || far(site.x, site.z, 170)) continue;
-      const [siteX, siteY] = map(site.x, site.z);
-      drawEnterableSiteMapIcon(ctx, site, siteX, siteY, 10, false);
-    }
-    for (const property of this.city.properties) {
-      if (far(property.x, property.z, 170)) continue;
-      const [propertyX, propertyY] = map(property.x, property.z);
-      drawPropertyMapIcon(
-        ctx, propertyX, propertyY, 10,
-        this.ownedProperties.has(property.siteId),
-        false,
-        property.label
-      );
-    }
-    for (const stop of this.city.transitStops) {
-      if (far(stop.x, stop.z + 12, 170)) continue;
-      const [stopX, stopY] = map(stop.x, stop.z + 12);
-      drawTransitMapIcon(ctx, stop, stopX, stopY, 9, false);
-    }
-    for (const station of this.city.railStations) {
-      if (far(station.x, station.z, 170)) continue;
-      const [stationX, stationY] = map(station.x, station.z);
-      drawRailMapIcon(ctx, station, stationX, stationY, 10, false);
-    }
-
+    const pickups = this.mapPickupMarks;
+    let pickupCount = 0;
     for (const pickup of this.armourPickups) {
-      if (pickup.taken || far(pickup.x, pickup.z, 170)) continue;
-      const [ax, ay] = map(pickup.x, pickup.z);
-      ctx.fillStyle = '#6a9bff';
-      ctx.fillRect(ax - 2, ay - 2, 4, 4);
+      const mark = pickups[pickupCount] ?? (pickups[pickupCount] = { x: 0, z: 0, taken: false });
+      mark.x = pickup.x;
+      mark.z = pickup.z;
+      mark.taken = pickup.taken;
+      pickupCount += 1;
     }
+    pickups.length = pickupCount;
+    view.armourPickups = pickups;
 
-    for (const vehicle of this.traffic.list) {
-      if (far(vehicle.rig.group.position.x, vehicle.rig.group.position.z, 140)) continue;
-      const [vx, vy] = map(vehicle.rig.group.position.x, vehicle.rig.group.position.z);
-      ctx.fillStyle = '#d8d4c8';
-      ctx.beginPath();
-      ctx.arc(vx, vy, 1.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    const traffic = this.mapTrafficPositions;
+    let trafficCount = 0;
+    for (const car of this.traffic.list) traffic[trafficCount++] = car.rig.group.position;
+    traffic.length = trafficCount;
+    view.traffic = traffic;
 
+    const vehicles = this.mapVehicleMarks;
+    let vehicleCount = 0;
     for (const vehicle of this.drivableVehicles) {
-      if (far(vehicle.group.position.x, vehicle.group.position.z, 140)) continue;
-      const [vx, vy] = map(vehicle.group.position.x, vehicle.group.position.z);
-      ctx.fillStyle = vehicle === this.activeVehicle ? '#ffd24a' : '#d08a25';
-      ctx.fillRect(vx - 2, vy - 2, 4, 4);
+      const mark = vehicles[vehicleCount] ?? (vehicles[vehicleCount] = {
+        position: vehicle.group.position,
+        active: false
+      });
+      mark.position = vehicle.group.position;
+      mark.active = vehicle === this.activeVehicle;
+      vehicleCount += 1;
     }
+    vehicles.length = vehicleCount;
+    view.drivable = vehicles;
 
-    const objective = this.missions.objectivePosition();
-    if (this.missions.active && objective) {
-      let [ox, oy] = map(objective.x, objective.z);
-      const d = Math.hypot(ox - size / 2, oy - size / 2);
-      if (d > 78) {
-        ox = size / 2 + ((ox - size / 2) / d) * 78;
-        oy = size / 2 + ((oy - size / 2) / d) * 78;
-      }
-      ctx.strokeStyle = '#ffd24a';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(ox, oy, 5 + Math.sin(this.markerTime * 4) * 1.5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
+    view.objective = this.missions.objectivePosition();
+    view.missionActive = this.missions.active !== null;
     const next = this.missions.nextMission();
-    if (!this.missions.active && next) {
-      let [gx, gy] = map(next.giverX, next.giverZ);
-      const d = Math.hypot(gx - size / 2, gy - size / 2);
-      if (d > 78) {
-        gx = size / 2 + ((gx - size / 2) / d) * 78;
-        gy = size / 2 + ((gy - size / 2) / d) * 78;
-      }
-      ctx.fillStyle = '#5ad45a';
-      ctx.beginPath();
-      ctx.arc(gx, gy, 4, 0, Math.PI * 2);
-      ctx.fill();
+    if (next) {
+      this.mapNextGiver.x = next.giverX;
+      this.mapNextGiver.z = next.giverZ;
+      view.nextGiver = this.mapNextGiver;
+    } else {
+      view.nextGiver = null;
     }
-
-    if (this.pinnedWaypoint) {
-      const [pinX, pinY] = map(this.pinnedWaypoint.x, this.pinnedWaypoint.z);
-      const edgeX = clamp(pinX, 8, size - 8);
-      const edgeY = clamp(pinY, 8, size - 8);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(2, 2, size - 4, size - 4);
-      ctx.clip();
-      ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = 'rgba(255, 107, 91, 0.9)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(size / 2, size / 2);
-      ctx.lineTo(edgeX, edgeY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#ff6b5b';
-      ctx.beginPath();
-      ctx.arc(edgeX, edgeY, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff4e9';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // The marker points the way the player or car is actually facing. The
-    // negative heading is the mirror fix: facing +x now points left, just like
-    // it does on the corrected map. Heading-up adds the map rotation.
-    const heading = this.mode === 'drive' ? this.carYaw : this.player.yaw;
-    ctx.fillStyle = '#5ad45a';
-    ctx.strokeStyle = 'rgba(8, 14, 10, 0.9)';
-    ctx.lineWidth = 1.5;
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-    ctx.rotate(-heading + mapRotation);
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(-5.5, 5.5);
-    ctx.lineTo(5.5, 5.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    // North tick on the rim, so heading-up still tells you where north is.
-    const northX = size / 2 + Math.sin(mapRotation) * (size / 2 - 13);
-    const northY = size / 2 - Math.cos(mapRotation) * (size / 2 - 13);
-    ctx.save();
-    ctx.fillStyle = palette.northBg;
-    ctx.beginPath();
-    ctx.arc(northX, northY, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = palette.northFg;
-    ctx.font = '700 9px Segoe UI, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('N', northX, northY + 0.5);
-    ctx.restore();
-
-
-    ctx.strokeStyle = this.wanted >= 1 ? 'rgba(255, 80, 60, 0.75)' : 'rgba(255, 210, 74, 0.5)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, size - 2, size - 2);
+    view.markerTime = this.markerTime;
+    view.wanted = this.wanted;
+    view.elapsed = this.elapsed;
+    return view;
   }
 }
 
@@ -6834,224 +5967,6 @@ function easeOut(t: number): number {
 
 function roadAxisForYaw(yaw: number): 'x' | 'z' {
   return Math.abs(Math.sin(yaw)) > Math.abs(Math.cos(yaw)) ? 'x' : 'z';
-}
-
-function drawGarageMapIcon(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = '#172126';
-  ctx.strokeStyle = '#ffd24a';
-  ctx.lineWidth = Math.max(1, size * 0.075);
-  ctx.beginPath();
-  ctx.arc(0, 0, size * 0.68, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.strokeStyle = '#fff0bd';
-  ctx.lineWidth = Math.max(1.4, size * 0.16);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-size * 0.08, size * 0.35);
-  ctx.lineTo(-size * 0.08, -size * 0.05);
-  ctx.moveTo(-size * 0.3, -size * 0.28);
-  ctx.quadraticCurveTo(-size * 0.08, -size * 0.08, size * 0.14, -size * 0.28);
-  ctx.lineTo(size * 0.27, -size * 0.42);
-  ctx.stroke();
-
-  ctx.fillStyle = '#f0d878';
-  ctx.fillRect(size * 0.12, -size * 0.03, size * 0.25, size * 0.42);
-  ctx.fillRect(size * 0.18, -size * 0.19, size * 0.16, size * 0.12);
-  ctx.fillStyle = '#d7e8e4';
-  ctx.fillRect(size * 0.2, size * 0.06, size * 0.09, size * 0.12);
-  ctx.restore();
-}
-
-const SITE_MAP_COLORS: Record<CitySite['kind'], string> = {
-  hotel: '#d9a85d',
-  club: '#c879ee',
-  police: '#74a7ff',
-  market: '#e6b64f',
-  school: '#77d4c3',
-  hospital: '#ff7770',
-  garage: '#ffd24a',
-  restaurant: '#f08c62',
-  shop: '#f5d274',
-  house: '#b7c58a',
-  fuel: '#ffb15c'
-};
-
-const SITE_MAP_GLYPHS: Record<CitySite['kind'], string> = {
-  hotel: 'H',
-  club: 'C',
-  police: 'P',
-  market: 'M',
-  school: 'S',
-  hospital: '+',
-  garage: 'G',
-  restaurant: 'R',
-  shop: '$',
-  house: 'R',
-  fuel: 'F'
-};
-
-function drawEnterableSiteMapIcon(
-  ctx: CanvasRenderingContext2D,
-  site: CitySite,
-  x: number,
-  y: number,
-  size: number,
-  showLabel: boolean
-): void {
-  if (site.kind === 'garage') {
-    drawGarageMapIcon(ctx, x, y, size);
-  } else {
-    const color = site.id === 'lapo-office' ? '#38bc83' : SITE_MAP_COLORS[site.kind];
-    const glyph = site.id === 'lapo-office' ? 'L' : SITE_MAP_GLYPHS[site.kind];
-    ctx.save();
-    ctx.fillStyle = '#172126';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1, size * 0.09);
-    ctx.beginPath();
-    ctx.arc(x, y, size * 0.56, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.font = `700 ${Math.max(7, size * 0.78)}px Segoe UI, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(glyph, x, y + 0.5);
-    ctx.restore();
-  }
-
-  if (!showLabel) return;
-  ctx.save();
-  ctx.font = '700 9px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText(site.label).width + 8;
-  const labelY = y + size * 0.72 + 7;
-  ctx.fillStyle = 'rgba(17, 26, 29, 0.9)';
-  ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
-  ctx.fillStyle = '#f4f0e5';
-  ctx.fillText(site.label, x, labelY);
-  ctx.restore();
-}
-
-function drawPropertyMapIcon(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  owned: boolean,
-  showLabel: boolean,
-  label: string
-): void {
-  const color = owned ? '#5be08a' : '#e8c15a';
-  const w = size * 0.9;
-  ctx.save();
-  ctx.fillStyle = owned ? 'rgba(24, 70, 44, 0.95)' : 'rgba(24, 26, 22, 0.85)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(1, size * 0.09);
-  ctx.beginPath();
-  ctx.moveTo(x - w / 2, y);
-  ctx.lineTo(x, y - w / 2);
-  ctx.lineTo(x + w / 2, y);
-  ctx.lineTo(x + w / 2, y + w / 2);
-  ctx.lineTo(x - w / 2, y + w / 2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.fillRect(x - w * 0.12, y + w * 0.08, w * 0.24, w * 0.42);
-  ctx.restore();
-
-  if (!showLabel) return;
-  ctx.save();
-  ctx.font = '700 9px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText(label).width + 8;
-  const labelY = y + size * 0.85 + 7;
-  ctx.fillStyle = 'rgba(17, 26, 29, 0.9)';
-  ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
-  ctx.fillStyle = owned ? '#b9f5cd' : '#f4f0e5';
-  ctx.fillText(label, x, labelY);
-  ctx.restore();
-}
-
-function drawTransitMapIcon(
-  ctx: CanvasRenderingContext2D,
-  stop: TransitStop,
-  x: number,
-  y: number,
-  size: number,
-  showLabel: boolean
-): void {
-  ctx.save();
-  ctx.fillStyle = '#17364b';
-  ctx.strokeStyle = '#78c6ef';
-  ctx.lineWidth = Math.max(1, size * 0.1);
-  ctx.beginPath();
-  ctx.arc(x, y, size * 0.58, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#d6f1ff';
-  ctx.font = `700 ${Math.max(7, size * 0.78)}px Segoe UI, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('D', x, y + 0.5);
-  ctx.restore();
-
-  if (!showLabel) return;
-  ctx.save();
-  ctx.font = '700 9px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText(stop.label).width + 8;
-  const labelY = y + size * 0.72 + 7;
-  ctx.fillStyle = 'rgba(17, 26, 29, 0.9)';
-  ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
-  ctx.fillStyle = '#d6f1ff';
-  ctx.fillText(stop.label, x, labelY);
-  ctx.restore();
-}
-
-function drawRailMapIcon(
-  ctx: CanvasRenderingContext2D,
-  station: RailStation,
-  x: number,
-  y: number,
-  size: number,
-  showLabel: boolean
-): void {
-  ctx.save();
-  ctx.fillStyle = '#174437';
-  ctx.strokeStyle = '#85d9b0';
-  ctx.lineWidth = Math.max(1, size * 0.1);
-  ctx.beginPath();
-  ctx.roundRect(x - size * 0.62, y - size * 0.48, size * 1.24, size * 0.96, size * 0.24);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#e4fff0';
-  ctx.font = `700 ${Math.max(7, size * 0.72)}px Segoe UI, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('T', x, y + 0.5);
-  ctx.restore();
-
-  if (!showLabel) return;
-  ctx.save();
-  ctx.font = '700 9px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText(station.label).width + 8;
-  const labelY = y + size * 0.72 + 7;
-  ctx.fillStyle = 'rgba(17, 26, 29, 0.9)';
-  ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
-  ctx.fillStyle = '#e4fff0';
-  ctx.fillText(station.label, x, labelY);
-  ctx.restore();
 }
 
 function easeInOut(t: number): number {

@@ -46,6 +46,24 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(stats.cameraIndexed).toBeGreaterThan(0);
   });
 
+  await test.step('map renderer owns both canvases', async () => {
+    const map = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const before = g.maps.isWorldMapOpen;
+      g.maps.setWorldMapOpen(true);
+      const panel = document.getElementById('world-map');
+      const canvas = document.getElementById('world-map-canvas') as HTMLCanvasElement | null;
+      const open = panel?.classList.contains('open') === true;
+      const sized = !!canvas && canvas.width > 0 && canvas.height > 0;
+      g.maps.setWorldMapOpen(false);
+      return { before, open, sized, after: g.maps.isWorldMapOpen };
+    });
+    expect(map.before).toBe(false);
+    expect(map.open).toBe(true);
+    expect(map.sized).toBe(true);
+    expect(map.after).toBe(false);
+  });
+
   const movement = await test.step('walk and run are distinct poses', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
