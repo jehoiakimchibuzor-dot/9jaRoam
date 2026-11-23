@@ -87,6 +87,7 @@ import {
 } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
+import { CameraController } from './systems/CameraController';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
@@ -556,7 +557,6 @@ export class Game {
   private transitSeq: TransitSequence | null = null;
   private sinceDamage = 99;
   private damageFlash = 0;
-  private camShake = 0;
   private crashCooldown = 0;
   private wasSeen = false;
   private escapeNotified = false;
@@ -568,17 +568,13 @@ export class Game {
   private currentInteriorPoint: InteriorPointDef | null = null;
   private toastTimer = 0;
 
-  private camYaw = 0;
-  private camPitch = 0.2;
-  private camDist = 5.4;
-  private camPos = new THREE.Vector3(0, 2.6, 8);
-  private camDir = new THREE.Vector3();
   private sunDirection = new THREE.Vector3();
   private moonDirection = new THREE.Vector3();
   // Sky-body tracks sit lower than the lighting direction so the sun and moon
   // stay inside the normal third-person camera view.
   private sunSkyDirection = new THREE.Vector3();
   private moonSkyDirection = new THREE.Vector3();
+  private readonly cameraCtl = new CameraController();
   private readonly collision = new CollisionSystem();
   // Pass-throughs keep the diagnostic/e2e surface stable while the index
   // itself lives in CollisionSystem.
@@ -588,11 +584,8 @@ export class Game {
   get cameraColliderGrid(): SpatialGrid<Collider> {
     return this.collision.cameraGrid;
   }
-  private snapCameraNext = false;
-  private camTarget = new THREE.Vector3();
   // Reused so the camera does not allocate a Vector3 every frame (GC pauses
   // show up as visible hitches while driving on a phone).
-  private camDesired = new THREE.Vector3();
   private moveFwd = new THREE.Vector3();
   private fuelStart = new THREE.Vector3();
   private eulerScratch = new THREE.Euler();
@@ -716,8 +709,8 @@ export class Game {
     // camera never comes closer than ~2 m, so 0.5 costs nothing and buys 5x
     // the depth precision where it is needed.
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 480);
-    this.camPos.set(-5.0, 3.65, 27.2);
-    this.camera.position.copy(this.camPos);
+    this.cameraCtl.position.set(-5.0, 3.65, 27.2);
+    this.camera.position.copy(this.cameraCtl.position);
     this.camera.lookAt(-5.0, 1.6, 22);
     this.scene.add(this.camera);
 
@@ -1568,10 +1561,10 @@ export class Game {
       -1.05
     ).normalize();
 
-    this.sunLight.position.copy(this.camTarget).addScaledVector(this.sunDirection, 60);
-    this.sunLight.target.position.copy(this.camTarget);
-    this.moonLight.position.copy(this.camTarget).addScaledVector(this.moonDirection, 60);
-    this.moonLight.target.position.copy(this.camTarget);
+    this.sunLight.position.copy(this.cameraCtl.target).addScaledVector(this.sunDirection, 60);
+    this.sunLight.target.position.copy(this.cameraCtl.target);
+    this.moonLight.position.copy(this.cameraCtl.target).addScaledVector(this.moonDirection, 60);
+    this.moonLight.target.position.copy(this.cameraCtl.target);
 
     // Keep the sky bodies anchored far away from the camera, the way a real
     // sun and moon sit on the celestial sphere.
@@ -1651,7 +1644,7 @@ export class Game {
     }
     this.entryCooldown = Math.max(0, this.entryCooldown - dt);
     this.crashCooldown = Math.max(0, this.crashCooldown - dt);
-    this.camShake = Math.max(0, this.camShake - dt * 1.7);
+    this.cameraCtl.decayShake(dt);
     this.sinceDamage += dt;
     this.weapons.update(dt);
     this.updateMarkers(dt);
@@ -1713,13 +1706,10 @@ export class Game {
     const look = this.input.consumeLook();
     const zoom = this.input.consumeZoom();
     // Drag the world around with your thumb: swipe right to look right, and
-    // swipe down to lift the camera and look down (was inverted).
-    this.camYaw -= look.x * 0.0045;
-    // Cap the pitch well short of straight down. The old 0.95 rad limit let a
-    // single long swipe put the chase camera almost overhead and it stayed
-    // there, which reads as the game suddenly switching to a satellite view.
-    this.camPitch = clamp(this.camPitch - look.y * 0.0035, -0.12, 0.58);
-    this.camDist = clamp(this.camDist + zoom, 2.2, 14);
+    // swipe down to lift the camera and look down (was inverted). Pitch stays
+    // well short of straight down so one long swipe cannot flip into a
+    // satellite view.
+    this.cameraCtl.applyLook(look.x, look.y, zoom);
 
     const a = this.input.consumeA();
     const b = this.input.consumeB();
@@ -1892,7 +1882,7 @@ export class Game {
     this.player.update(
       dt,
       { x: state.moveX * (swim ? 0.55 : 1), y: state.moveY * (swim ? 0.55 : 1), sprint },
-      this.camYaw
+      this.cameraCtl.yaw
     );
     this.resolveFootCollisions();
     this.pedestrians.pushOut(this.player.group.position, this.player.crouched ? 0.28 : 0.34);
@@ -1994,7 +1984,7 @@ export class Game {
   private updateInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
     const state = this.input.state;
     const sprint = !this.player.crouched && state.sprintHeld;
-    this.player.update(dt, { x: state.moveX, y: state.moveY, sprint }, this.camYaw);
+    this.player.update(dt, { x: state.moveX, y: state.moveY, sprint }, this.cameraCtl.yaw);
     const colliders = this.interiors.activeColliders;
     pushOutColliders(colliders, this.player.group.position, this.player.crouched ? 0.28 : 0.34);
     this.interiors.pushOutActors(this.player.group.position, this.player.crouched ? 0.28 : 0.34);
@@ -2132,7 +2122,7 @@ export class Game {
 
     if (Math.abs(steer) > 0.12) {
       const behind = this.carYaw + Math.PI;
-      this.camYaw += wrapAngle(behind - this.camYaw) * (1 - Math.exp(-3.4 * dt));
+      this.cameraCtl.yaw += wrapAngle(behind - this.cameraCtl.yaw) * (1 - Math.exp(-3.4 * dt));
     }
 
     const fwd = this.moveFwd.set(Math.sin(this.carYaw), 0, Math.cos(this.carYaw));
@@ -2680,9 +2670,9 @@ export class Game {
     this.carSpeed = 0;
     this.carYaw = vehicle.group.rotation.y;
     const isBike = isMotorcycle(vehicle);
-    this.camDist = isBike ? 2.2 : 5.4;
-    this.camPitch = isBike ? 0.16 : 0.22;
-    this.camYaw = this.carYaw + Math.PI;
+    this.cameraCtl.distance = isBike ? 2.2 : 5.4;
+    this.cameraCtl.pitch = isBike ? 0.16 : 0.22;
+    this.cameraCtl.yaw = this.carYaw + Math.PI;
     if (vehicle.driver) vehicle.driver.visible = true;
     vehicle.doorOpen = Boolean(vehicle.doorPivot);
     this.audio.door();
@@ -2771,9 +2761,9 @@ export class Game {
     };
     this.mode = 'falling';
     this.carSpeed = 0;
-    this.camYaw = this.carYaw + Math.PI;
-    this.camPitch = 0.2;
-    this.camDist = 7.5;
+    this.cameraCtl.yaw = this.carYaw + Math.PI;
+    this.cameraCtl.pitch = 0.2;
+    this.cameraCtl.distance = 7.5;
     this.input.reset();
     this.resetActionTracking();
     this.audio.door();
@@ -2958,8 +2948,8 @@ export class Game {
     this.fall = null;
     this.mode = 'foot';
     if (this.parachuteMesh) this.parachuteMesh.visible = false;
-    this.camDist = 5.4;
-    this.camPitch = 0.2;
+    this.cameraCtl.distance = 5.4;
+    this.cameraCtl.pitch = 0.2;
     this.entryCooldown = 0.6;
     this.input.reset();
     this.resetActionTracking();
@@ -3308,9 +3298,9 @@ export class Game {
     this.player.faceYaw(interior.spawnYaw);
     this.player.velocity.set(0, 0, 0);
     this.player.resetActions();
-    this.camYaw = interior.spawnYaw + Math.PI;
-    this.camDist = 2.8;
-    this.snapCameraNext = true;
+    this.cameraCtl.yaw = interior.spawnYaw + Math.PI;
+    this.cameraCtl.distance = 2.8;
+    this.cameraCtl.snapNext = true;
     this.input.reset();
     this.saveProgress();
   }
@@ -3396,9 +3386,9 @@ export class Game {
     this.player.group.position.y = this.city.groundHeightAt(result.position.x, result.position.z);
     this.player.faceYaw(result.yaw);
     this.player.velocity.set(0, 0, 0);
-    this.camYaw = result.yaw + Math.PI;
-    this.camDist = 5.4;
-    this.snapCameraNext = true;
+    this.cameraCtl.yaw = result.yaw + Math.PI;
+    this.cameraCtl.distance = 5.4;
+    this.cameraCtl.snapNext = true;
     this.entryCooldown = 1;
     this.autoEntryLock = true;
     this.input.reset();
@@ -3949,8 +3939,8 @@ export class Game {
       this.player.group.position.copy(sequence.destination);
       this.player.faceYaw(Math.PI);
       this.player.velocity.set(0, 0, 0);
-      this.camYaw = this.player.yaw + Math.PI;
-      this.snapCameraNext = true;
+      this.cameraCtl.yaw = this.player.yaw + Math.PI;
+      this.cameraCtl.snapNext = true;
       sequence.swapped = true;
     }
     if (sequence.timer <= 0) {
@@ -4090,7 +4080,7 @@ export class Game {
     this.escapeNotified = false;
     this.sinceDamage = 99;
     this.damageFlash = 0;
-    this.camShake = 0;
+    this.cameraCtl.shake = 0;
     this.crashCooldown = 0;
     this.currentInteraction = null;
     this.currentInteriorPoint = null;
@@ -4716,7 +4706,7 @@ export class Game {
           );
           this.player.faceYaw(playerYaw);
           this.resolveFootCollisions();
-          this.snapCameraNext = true;
+          this.cameraCtl.snapNext = true;
         }
         return true;
       }
@@ -4841,10 +4831,10 @@ export class Game {
       if (isBike) this.player.ridePose(0);
       this.input.setControlMode('car');
     }
-    this.camYaw = this.carYaw + Math.PI;
-    this.camPitch = 0.2;
+    this.cameraCtl.yaw = this.carYaw + Math.PI;
+    this.cameraCtl.pitch = 0.2;
     this.entryCooldown = 0;
-    this.snapCameraNext = true;
+    this.cameraCtl.snapNext = true;
     this.input.reset();
     this.resetActionTracking();
   }
@@ -4863,11 +4853,11 @@ export class Game {
     this.player.velocity.set(0, 0, 0);
     this.player.resetActions();
     this.carSpeed = 0;
-    this.camYaw = yaw + Math.PI;
-    this.camPitch = 0.2;
-    this.camDist = 5.4;
+    this.cameraCtl.yaw = yaw + Math.PI;
+    this.cameraCtl.pitch = 0.2;
+    this.cameraCtl.distance = 5.4;
     this.entryCooldown = 0;
-    this.snapCameraNext = true;
+    this.cameraCtl.snapNext = true;
     this.input.setControlMode('foot');
     this.input.reset();
     this.resolveFootCollisions();
@@ -5274,9 +5264,9 @@ export class Game {
     this.activeInterior = null;
     this.activeVehicle = null;
     this.carSpeed = 0;
-    this.camYaw = 0;
-    this.camPitch = 0.2;
-    this.camDist = 5.4;
+    this.cameraCtl.yaw = 0;
+    this.cameraCtl.pitch = 0.2;
+    this.cameraCtl.distance = 5.4;
     this.wanted = 0;
     this.wantedDelay = 0;
     this.sinceDamage = 99;
@@ -5305,7 +5295,7 @@ export class Game {
     const origin = car
       ? car.group.position.clone().add(new THREE.Vector3(0, 1.35, 0))
       : this.player.getMuzzleWorldPosition();
-    const forward = this.cameraForward();
+    const forward = this.cameraCtl.forward();
     const aimPoint = this.findAimPoint(origin, forward, spec.range);
     const baseDir = aimPoint.clone().sub(origin);
     if (baseDir.lengthSq() < 0.000001) baseDir.copy(forward);
@@ -5354,7 +5344,7 @@ export class Game {
     const damage = melee ? this.weapons.spec.damage : 20;
     const origin = this.player.group.position.clone();
     origin.y += 1.1;
-    const dir = this.cameraForward();
+    const dir = this.cameraCtl.forward();
     const hit = this.castAt(origin, dir, melee ? 2.4 : 1.8);
     if (hit) {
       hit.hit(damage, dir, true);
@@ -5436,15 +5426,11 @@ export class Game {
 
   private faceAimDirection(): void {
     const origin = this.player.group.position;
-    const forward = this.cameraForward();
+    const forward = this.cameraCtl.forward();
     const from = origin.clone();
     from.y += 1.2;
     const point = this.findAimPoint(from, forward, 42);
     this.player.faceYaw(Math.atan2(point.x - origin.x, point.z - origin.z));
-  }
-
-  private cameraForward(): THREE.Vector3 {
-    return new THREE.Vector3(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
   }
 
   /** Orange flare dropped from the wing of a fixed-wing aircraft. */
@@ -5725,7 +5711,7 @@ export class Game {
         runSpeed
       );
       if (result.hits > 0) {
-        this.camShake = Math.min(0.95, this.camShake + 0.24 + result.hits * 0.08);
+        this.cameraCtl.addShake(0.24 + result.hits * 0.08, 0.95);
         this.audio.hit();
         for (const point of result.points) this.spawnImpact(point, 0xff5a3a);
         if (result.killed > 0) {
@@ -5751,7 +5737,7 @@ export class Game {
       runSpeed
     );
     if (officerHit.hits > 0) {
-      this.camShake = Math.min(0.95, this.camShake + 0.28 + officerHit.hits * 0.08);
+      this.cameraCtl.addShake(0.28 + officerHit.hits * 0.08, 0.95);
       this.audio.hit();
       for (const point of officerHit.points) this.spawnImpact(point, 0xff5a3a);
       if (officerHit.killed > 0) {
@@ -6006,7 +5992,7 @@ export class Game {
       );
     }
     if (distance < 24) {
-      this.camShake = Math.min(1, this.camShake + 0.03 + speed * 0.004);
+      this.cameraCtl.addShake(0.03 + speed * 0.004, 1);
       if (speed > 9) this.pedestrians.panic(position, 14);
     }
   }
@@ -6016,7 +6002,7 @@ export class Game {
     const damage = clamp((relativeSpeed - 5.5) * 0.28, 0.35, 12);
     this.crashCooldown = 1.1;
     this.damageVehicle(damage);
-    this.camShake = Math.min(1, this.camShake + 0.22 + relativeSpeed * 0.012);
+    this.cameraCtl.addShake(0.22 + relativeSpeed * 0.012, 1);
     this.damageFlash = Math.min(0.6, this.damageFlash + 0.12);
     this.audio.hit();
     for (let i = 0; i < 3; i += 1) {
@@ -6206,95 +6192,21 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
-    const falling = this.mode === 'falling';
     const driving = this.mode === 'drive' || this.mode === 'entering' || this.mode === 'exiting';
-    const vehicle = this.activeVehicle;
-    const base = driving && vehicle ? vehicle.group.position : this.player.group.position;
-    const baseY = base.y;
-    const height = driving ? vehicle?.access?.cameraHeight ?? 1.75 : this.player.crouched ? 1.05 : 1.5;
-    this.camTarget.set(base.x, baseY + height, base.z);
-
-    const inside = this.inside;
-    const isBike = driving && vehicle ? isMotorcycle(vehicle) : false;
-    const isPlane = driving && vehicle?.kind === 'plane';
-    const isHelicopter = driving && vehicle?.kind === 'helicopter';
-    // Bridge blending is for road vehicles only. Triggering it from altitude
-    // made the chase camera zoom out every time an aircraft climbed above 6 m.
-    const bridgeBlend =
-      driving && !this.inside && !isPlane && !isHelicopter
-        ? clamp((baseY - 0.6) / 5.8, 0, 1)
-        : 0;
-    // A fixed flight boom keeps the chase camera steady. The old altitude-based
-    // boom added up to 8 m of distance as the aircraft climbed, which read as
-    // the camera zooming in and out.
-    const flightBoom = isPlane ? 7.5 : isHelicopter ? 5 : 0;
-    const dist = driving
-      ? clamp(
-          this.camDist + bridgeBlend * 4.5 + (isBike ? 3.2 : 5) + flightBoom,
-          isPlane ? 13 : isBike ? 4.5 : 7,
-          bridgeBlend > 0.95 ? 26 : isPlane ? 26 : 16
-        )
-      : inside
-        ? clamp(this.camDist, 2.2, 3.0)
-        : falling
-          ? Math.max(this.camDist, 7.5)
-          : this.camDist;
-    const pitch = clamp(this.camPitch + bridgeBlend * 0.3, -0.12, 0.82);
-    const offX = Math.sin(this.camYaw) * Math.cos(pitch) * dist;
-    const offY = Math.sin(pitch) * dist + (driving ? 0.25 : inside ? 0.35 : 0.65);
-    const offZ = Math.cos(this.camYaw) * Math.cos(pitch) * dist;
-    const desired = this.camDesired.set(base.x + offX, Math.max(0.55, baseY + height + offY), base.z + offZ);
-
-    if (inside && this.activeInterior) {
-      const room = this.activeInterior;
-      const margin = 0.55;
-      desired.x = clamp(desired.x, room.center.x - room.roomW / 2 + margin, room.center.x + room.roomW / 2 - margin);
-      desired.z = clamp(desired.z, room.center.z - room.roomD / 2 + margin, room.center.z + room.roomD / 2 - margin);
-      desired.y = Math.min(desired.y, INTERIOR_CEILING - 0.45);
-    } else {
-      const ox = desired.x - base.x;
-      const oz = desired.z - base.z;
-      const length = Math.hypot(ox, oz);
-      if (length > 0.01) {
-        this.camDir.set(ox / length, 0, oz / length);
-        const candidates = this.collision.cameraCandidates(
-          base.x, base.z, desired.x, desired.z, 1
-        );
-        const hit = rayWallDistance(candidates, base, this.camDir, length);
-        if (hit < length) {
-          const k = Math.max(0.32, (hit - 0.3) / length);
-          const lift = desired.y - (baseY + height + 0.65);
-          desired.x = base.x + ox * k;
-          desired.z = base.z + oz * k;
-          desired.y = baseY + height + 0.65 + lift * k;
-        }
-      }
-    }
-
-    const damp = this.snapCameraNext ? 1 : 1 - Math.exp(-(driving ? 7 : 9) * dt);
-    this.snapCameraNext = false;
-    this.camPos.lerp(desired, damp);
-    this.camera.position.copy(this.camPos);
-    if (this.camShake > 0.001) {
-      const amp = this.camShake * 0.32;
-      this.camera.position.x += (Math.random() - 0.5) * amp;
-      this.camera.position.y += (Math.random() - 0.5) * amp;
-      this.camera.position.z += (Math.random() - 0.5) * amp;
-    }
-    this.camera.lookAt(this.camTarget.x, this.camTarget.y + (driving ? 0.3 : 0.1), this.camTarget.z);
-
-    // Nitro widens the field of view to sell the speed, then eases back when
-    // the boost ends. Flames are hidden whenever the player leaves the car.
-    const boost = driving && vehicle && !isPlane && !isHelicopter ? this.nitroBoostInput : 0;
-    const targetFov = 58 + boost * 10;
-    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
-      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-7 * dt));
-      this.camera.updateProjectionMatrix();
-    }
-    if (vehicle) {
-      const flames = vehicle.group.userData.boostFlames as THREE.Group | undefined;
-      if (flames && boost <= 0.01) flames.visible = false;
-    }
+    this.cameraCtl.update(this.camera, {
+      dt,
+      mode: this.mode,
+      inside: this.inside,
+      activeInterior: this.activeInterior,
+      playerPosition: this.player.group.position,
+      playerCrouched: this.player.crouched,
+      vehicle: this.activeVehicle,
+      isBike: driving && this.activeVehicle ? isMotorcycle(this.activeVehicle) : false,
+      nitroBoostInput: this.nitroBoostInput,
+      interiorCeiling: INTERIOR_CEILING,
+      queryCameraColliders: (ax, az, bx, bz, pad) =>
+        this.collision.cameraCandidates(ax, az, bx, bz, pad)
+    });
   }
 
   private setHint(text: string): void {
@@ -6991,7 +6903,7 @@ export class Game {
     // the whole thing a mirror image and is why turning/moving felt inverted.
     // Heading-up then rotates that correct projection so the camera direction
     // is always at the top of the minimap. The chip switches to north-up.
-    const mapRotation = this.minimapHeadingUp ? this.camYaw + Math.PI : 0;
+    const mapRotation = this.minimapHeadingUp ? this.cameraCtl.yaw + Math.PI : 0;
     const cosRot = Math.cos(mapRotation);
     const sinRot = Math.sin(mapRotation);
     const map = (x: number, z: number): [number, number] => {
