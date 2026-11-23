@@ -58,7 +58,9 @@ import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './s
 import { SpatialGrid } from './systems/SpatialGrid';
 import { ProgressionSystem, WEAPON_PRICES } from './systems/ProgressionSystem';
 import { GameAudio } from './systems/GameAudio';
-import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
+import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
+import { RemotePlayers } from './entities/RemotePlayers';
+import { MultiplayerService, type PlayerPose } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
 import {
   isFiniteNumber,
@@ -77,7 +79,6 @@ import {
   type SavedVehicleState,
   type SavedVector
 } from './systems/SaveOrchestrator';
-import { RemotePlayers } from './entities/RemotePlayers';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
 import { getTheme, subscribeTheme } from './systems/ThemeService';
@@ -315,10 +316,7 @@ export class Game {
   private explosions: Explosion[] = [];
   private money = 150;
   private user: UserProfile | null = null;
-  private multiplayer = MultiplayerService.getInstance();
-  private remotePlayers: RemotePlayers | null = null;
-  private onlineBadge: HTMLElement | null = null;
-  private lastOnlineCount = -1;
+  private multiplayerCtl: MultiplayerCoordinator | null = null;
   private bankBalance = STARTING_BANK_BALANCE;
   private loanBalance = 0;
   private progressAutosaveTimer = 0;
@@ -515,13 +513,13 @@ export class Game {
     this.scene.background = new THREE.Color(0xa9cae8);
     this.scene.fog = new THREE.Fog(0xc4d9ea, 85, 340);
 
-    this.remotePlayers = new RemotePlayers(this.scene);
-    this.onlineBadge = document.createElement('div');
-    this.onlineBadge.id = 'online-count';
-    this.onlineBadge.className = 'online-count is-hidden';
-    this.onlineBadge.textContent = 'ONLINE · 1';
-    (document.getElementById('hud') ?? document.body).appendChild(this.onlineBadge);
-    this.multiplayer.subscribe((players) => this.onPlayersUpdated(players));
+    this.multiplayerCtl = new MultiplayerCoordinator({
+      scene: this.scene,
+      service: MultiplayerService.getInstance(),
+      remotePlayersFactory: (scene) => new RemotePlayers(scene),
+      getPose: () => this.multiplayerPose(),
+      onToast: (message) => this.showToast(message)
+    });
 
     this.hemisphereLight = new THREE.HemisphereLight(0xd9ecff, 0x7a6a52, 1.3);
     this.sunLight = new THREE.DirectionalLight(0xfff4dc, 2.7);
@@ -849,8 +847,7 @@ export class Game {
     // Presence must be refreshed on every profile change. Restored progress can
     // make the occupation bonus key match on later loads, but the player still
     // needs to rejoin the multiplayer room.
-    if (user.isGuest) this.multiplayer.stop();
-    else void this.multiplayer.start(user);
+    this.multiplayerCtl!.setUser(user);
 
     const hpMultiplier = this.vehicleHpMultiplier();
     for (const car of this.drivableVehicles) {
@@ -912,38 +909,18 @@ export class Game {
     return this.occupation === 'Police' ? 1.3 : 1;
   }
 
-  private onPlayersUpdated(players: RemotePlayerState[]): void {
-    // Count presence, not just renderable poses: a second phone can be online
-    // while it is paused or has not moved yet.
-    const count = this.multiplayer.onlineCount;
-    this.remotePlayers?.update(players, this.multiplayer.selfUid);
-
-    if (this.onlineBadge) {
-      this.onlineBadge.classList.toggle('is-hidden', count === 0);
-      this.onlineBadge.textContent = `ONLINE · ${count}`;
-    }
-
-    if (this.lastOnlineCount >= 0 && count !== this.lastOnlineCount && count > 0) {
-      this.showToast(count > this.lastOnlineCount ? 'PLAYER JOINED KANO' : 'PLAYER LEFT KANO');
-    }
-    this.lastOnlineCount = count;
-  }
-
-  private updateMultiplayer(dt: number): void {
-    if (!this.multiplayer.isConnected) return;
+  private multiplayerPose(): PlayerPose {
     const position = this.mode === 'drive' && this.activeVehicle
       ? this.activeVehicle.group.position
       : this.player.group.position;
     const yaw = this.mode === 'drive' && this.activeVehicle ? this.carYaw : this.player.yaw;
-
-    this.multiplayer.updatePose({
+    return {
       x: position.x,
       y: position.y,
       z: position.z,
       yaw,
       mode: this.mode
-    });
-    this.remotePlayers?.updateFrame(dt);
+    };
   }
 
   start(): void {
@@ -1036,7 +1013,7 @@ export class Game {
     this.gameClockMs += Math.min(rawDt, 0.25) * 1000 * Game.GAME_TIME_SCALE;
     this.expandShadow();
     this.update(dt);
-    this.updateMultiplayer(dt);
+    this.multiplayerCtl!.update(dt);
     this.updateClock();
     this.updatePointLightBudget();
     this.renderer.render(this.scene, this.camera);
