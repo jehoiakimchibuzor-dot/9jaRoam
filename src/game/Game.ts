@@ -49,17 +49,14 @@ import { ThugSpawn, Thugs } from './npcs/Thugs';
 import { Police, PoliceContext } from './npcs/Police';
 import { WEAPONS, WeaponInventory } from './combat/Weapons';
 import type { WeaponId } from './combat/Weapons';
-import {
-  MissionDef,
-  MissionTransitMode,
-  Missions
-} from './missions/Missions';
+import type { MissionDef, MissionTransitMode } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
+import { ProgressionSystem, WEAPON_PRICES } from './systems/ProgressionSystem';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerService, type RemotePlayerState } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
@@ -297,7 +294,7 @@ export class Game {
   private thugs: Thugs;
   private police: Police;
   private interiors: Interiors;
-  private missions = new Missions();
+  private readonly progression = new ProgressionSystem();
   private weapons = new WeaponInventory();
   private audio = new GameAudio();
   private input: Input;
@@ -318,7 +315,6 @@ export class Game {
   private explosions: Explosion[] = [];
   private money = 150;
   private user: UserProfile | null = null;
-  private occupationBonusKey = '';
   private multiplayer = MultiplayerService.getInstance();
   private remotePlayers: RemotePlayers | null = null;
   private onlineBadge: HTMLElement | null = null;
@@ -867,15 +863,14 @@ export class Game {
       car.health = clamp(Math.round(target * ratio), 0, target);
     }
 
-    const key = `${user.id}:${user.occupation}`;
-    if (this.occupationBonusKey === key) return;
+    const bonus = this.progression.claimOccupationBonus(user.id, user.occupation);
+    if (!bonus.changed) return;
 
-    if (user.occupation === 'Hustler') {
-      this.money += 100;
-      this.showToast('HUSTLER BONUS · +₦100');
+    if (bonus.amount > 0) {
+      this.money += bonus.amount;
+      this.showToast(`HUSTLER BONUS · +₦${bonus.amount}`);
     }
 
-    this.occupationBonusKey = key;
     this.saveProgress();
   }
 
@@ -917,10 +912,6 @@ export class Game {
 
   private wantedDecayMultiplier(): number {
     return this.occupation === 'Police' ? 1.3 : 1;
-  }
-
-  private missionReward(amount: number): number {
-    return this.occupation === 'Thief' ? Math.round(amount * 1.4) : amount;
   }
 
   private onPlayersUpdated(players: RemotePlayerState[]): void {
@@ -1012,7 +1003,7 @@ export class Game {
         this.setHint('A civilian is down. Police response is coming.');
       },
       onThugKilled: (event) => {
-        this.missions.notifyKill(event.groupId);
+        this.progression.notifyKill(event.groupId);
         this.money += 30;
         this.saveProgress();
         this.showToast('THUG DOWN \u00b7 +\u20a630');
@@ -1418,7 +1409,7 @@ export class Game {
         this.resolveTrafficCar();
       }
 
-      const missionResult = this.missions.update({
+      const missionResult = this.progression.update({
         position: playerPosition,
         driving: this.mode === 'drive',
         wanted: this.wanted,
@@ -3011,7 +3002,7 @@ export class Game {
     if (this.entryCooldown > 0) return null;
 
     const position = this.player.group.position;
-    const nextMission = this.missions.nextMission();
+    const nextMission = this.progression.nextMission();
     if (nextMission) {
       const distance = Math.hypot(position.x - nextMission.giverX, position.z - nextMission.giverZ);
       if (distance < 3.4) {
@@ -3317,14 +3308,14 @@ export class Game {
       }
       if (!this.weapons.isUnlocked('revolver')) {
         options.push({
-          label: 'BUY REVOLVER \u00b7 \u20a6650',
-          action: () => this.purchaseWeapon('revolver', 650)
+          label: `BUY REVOLVER \u00b7 \u20a6${WEAPON_PRICES.revolver}`,
+          action: () => this.purchaseWeapon('revolver', WEAPON_PRICES.revolver)
         });
       }
       if (!this.weapons.isUnlocked('carbine')) {
         options.push({
-          label: 'BUY CARBINE \u00b7 \u20a61800',
-          action: () => this.purchaseWeapon('carbine', 1800)
+          label: `BUY CARBINE \u00b7 \u20a6${WEAPON_PRICES.carbine}`,
+          action: () => this.purchaseWeapon('carbine', WEAPON_PRICES.carbine)
         });
       }
       options.push({
@@ -3558,7 +3549,7 @@ export class Game {
       this.transitSeq = null;
       if (this.ui.fade) this.ui.fade.style.opacity = '0';
       this.showToast(sequence.arrivalLabel);
-      const completedMission = this.missions.completeTransit(
+      const completedMission = this.progression.completeTransit(
         sequence.mode,
         sequence.destinationId
       );
@@ -3668,11 +3659,10 @@ export class Game {
     this.saves.resetStorageFlags();
     this.progressAutosaveTimer = 0;
     this.loanBalance = 0;
-    this.occupationBonusKey = '';
     this.looted.clear();
     this.ownedProperties.clear();
     this.homePropertyId = null;
-    this.missions.reset();
+    this.progression.reset();
     this.weapons.reset();
     this.player.setAppearance(DEFAULT_PLAYER_APPEARANCE);
     this.player.setWeapon('pistol');
@@ -3932,7 +3922,6 @@ export class Game {
     try {
       const loanBalance = data.loanBalance ?? 0;
       this.money = data.money;
-      this.occupationBonusKey = data.occupationBonusKey ?? '';
       this.loanBalance = loanBalance;
       if (data.appearance) this.player.setAppearance(data.appearance);
       // Older saves have no flag; only preserve their look if it was clearly
@@ -3952,7 +3941,7 @@ export class Game {
       this.homePropertyId = typeof savedHomeId === 'string' && this.ownedProperties.has(savedHomeId)
         ? savedHomeId
         : null;
-      this.missions.restore(data.missions);
+      this.progression.restore(data);
       if (data.weapons !== undefined) this.weapons.restore(data.weapons);
       for (const vehicle of this.drivableVehicles) {
         const id = vehicle.group.userData.saveId;
@@ -4008,18 +3997,19 @@ export class Game {
       : savedVectorFrom(this.player.group.position);
     const playerYaw = dead ? Math.PI : roundSaved(this.player.yaw);
     const activeVehicle = dead ? null : this.activeVehicle;
+    const progression = this.progression.snapshot();
 
     const data: ProgressSaveData = {
       version: 1,
       savedAt: Date.now(),
       money: this.money,
       loanBalance: this.loanBalance,
-      missions: this.missions.snapshot(),
+      missions: progression.missions,
       lootedIds: [...this.looted],
       appearance: this.player.appearance,
       appearanceCustomized: this.appearanceCustomized,
       weapons: this.weapons.snapshot(),
-      occupationBonusKey: this.occupationBonusKey,
+      occupationBonusKey: progression.occupationBonusKey,
       properties: {
         owned: [...this.ownedProperties],
         homeId: this.homePropertyId
@@ -4298,7 +4288,7 @@ export class Game {
   }
 
   private startMission(def: MissionDef): void {
-    const started = this.missions.start(def.id);
+    const started = this.progression.start(def.id);
     if (!started) {
       this.setHint('That mission is not available now');
       return;
@@ -4316,22 +4306,21 @@ export class Game {
   }
 
   private completeMission(def: MissionDef): void {
-    const reward = this.missionReward(def.rewardMoney);
-    this.money += reward;
-    if (def.rewardWeapon) {
-      const rewardAmmo = def.rewardAmmo ?? 30;
-      this.weapons.unlock(def.rewardWeapon, undefined, 0);
-      this.weapons.addAmmo(def.rewardWeapon, rewardAmmo);
-      this.weapons.select(def.rewardWeapon);
+    const payout = this.progression.payoutFor(def, this.occupation);
+    this.money += payout.reward;
+    if (payout.rewardWeapon) {
+      this.weapons.unlock(payout.rewardWeapon, undefined, 0);
+      this.weapons.addAmmo(payout.rewardWeapon, payout.rewardAmmo);
+      this.weapons.select(payout.rewardWeapon);
       this.player.setArmed(true);
-      this.player.setWeapon(def.rewardWeapon);
+      this.player.setWeapon(payout.rewardWeapon);
       this.weapons.addAmmo('pistol', 18);
     } else {
-      this.weapons.addAmmo('pistol', def.rewardAmmo ?? 18);
+      this.weapons.addAmmo('pistol', payout.rewardAmmo);
     }
     this.saveProgress();
     this.audio.pickup();
-    this.showToast(`MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${reward}`);
+    this.showToast(`MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${payout.reward}`);
     this.setHint(`Mission complete: ${def.title}`);
   }
 
@@ -4591,7 +4580,7 @@ export class Game {
       this.inside = false;
       this.activeInterior = null;
     }
-    this.missions.failActive();
+    this.progression.failActive();
     this.saveProgress();
     this.police.reset();
     this.wanted = 0;
@@ -4997,8 +4986,8 @@ export class Game {
 
   private updateMarkers(dt: number): void {
     this.markerTime += dt;
-    const active = this.missions.active;
-    const next = this.missions.nextMission();
+    const active = this.progression.active;
+    const next = this.progression.nextMission();
 
     if (active && active.type !== 'survive') {
       this.objectiveMarker.visible = true;
@@ -5787,13 +5776,13 @@ export class Game {
       else this.ui.ammo.textContent = `${this.weapons.magazine} / ${this.weapons.reserve}`;
     }
 
-    const active = this.missions.active;
-    const next = this.missions.nextMission();
+    const active = this.progression.active;
+    const next = this.progression.nextMission();
     if (this.ui.objectiveTitle && this.ui.objectiveBody) {
       if (active) {
         this.ui.objectiveTitle.textContent = active.title.toUpperCase();
         let body = active.objective;
-        const progress = this.missions.progressText();
+        const progress = this.progression.progressText();
         if (progress) body += ` \u00b7 ${progress}`;
         if (this.inside) body += ' \u00b7 Leave the building';
         else if (active.type !== 'survive') {
@@ -5944,9 +5933,9 @@ export class Game {
     vehicles.length = vehicleCount;
     view.drivable = vehicles;
 
-    view.objective = this.missions.objectivePosition();
-    view.missionActive = this.missions.active !== null;
-    const next = this.missions.nextMission();
+    view.objective = this.progression.objectivePosition();
+    view.missionActive = this.progression.active !== null;
+    const next = this.progression.nextMission();
     if (next) {
       this.mapNextGiver.x = next.giverX;
       this.mapNextGiver.z = next.giverZ;

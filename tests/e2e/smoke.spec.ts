@@ -189,11 +189,26 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       g.saveProgress();
       const key = `9ja-roam.progress.v1.user.${encodeURIComponent(g.user.id)}`;
       const raw = localStorage.getItem(key);
-      return { key, data: raw ? JSON.parse(raw) : null };
+      return {
+        key,
+        userId: g.user.id,
+        data: raw ? JSON.parse(raw) : null,
+        progression: {
+          active: g.progression.active?.id ?? null,
+          bonusKey: g.progression.snapshot().occupationBonusKey
+        }
+      };
     }));
   expect(saved.key).toContain('9ja-roam.progress.v1.user.');
   expect(saved.data?.version).toBe(1);
   expect(saved.data?.money).toBe(4242);
+  // The extracted progression system must keep the legacy save fields flat:
+  // older saves and cloud validation both expect missions/occupationBonusKey
+  // at the top level, not a nested progression object.
+  expect(Array.isArray(saved.data?.missions?.completedIds)).toBe(true);
+  expect('activeId' in (saved.data?.missions ?? {})).toBe(true);
+  expect(saved.data?.occupationBonusKey).toBe(saved.progression.bonusKey);
+  expect(saved.progression.bonusKey).toContain(saved.userId);
 
   await test.step('reload restores the profile', async () => {
     await page.reload();
