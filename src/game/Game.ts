@@ -87,6 +87,7 @@ import {
 } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
+import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
 import { GameAudio } from './systems/GameAudio';
@@ -578,17 +579,15 @@ export class Game {
   // stay inside the normal third-person camera view.
   private sunSkyDirection = new THREE.Vector3();
   private moonSkyDirection = new THREE.Vector3();
-  private cameraColliders: Collider[] = [];
-  // Static colliders never move, so both indexes are built once after the
-  // world (including interior shells) is assembled. Scratch arrays keep the
-  // per-frame queries allocation-free.
-  private readonly cityColliderGrid = new SpatialGrid<Collider>(32);
-  private readonly cameraColliderGrid = new SpatialGrid<Collider>(32);
-  private readonly footColliderScratch: Collider[] = [];
-  private readonly carColliderScratch: Collider[] = [];
-  private readonly exitColliderScratch: Collider[] = [];
-  private readonly cameraColliderScratch: Collider[] = [];
-  private readonly obstacleScratch = new THREE.Vector3();
+  private readonly collision = new CollisionSystem();
+  // Pass-throughs keep the diagnostic/e2e surface stable while the index
+  // itself lives in CollisionSystem.
+  get cityColliderGrid(): SpatialGrid<Collider> {
+    return this.collision.cityGrid;
+  }
+  get cameraColliderGrid(): SpatialGrid<Collider> {
+    return this.collision.cameraGrid;
+  }
   private snapCameraNext = false;
   private camTarget = new THREE.Vector3();
   // Reused so the camera does not allocate a Vector3 every frame (GC pauses
@@ -787,18 +786,7 @@ export class Game {
 
     this.city = createCity();
     this.scene.add(this.city.group);
-    this.cameraColliders = this.city.colliders.filter(
-      (c) => Math.max(c.maxX - c.minX, c.maxZ - c.minZ) >= 3.2
-    );
-    for (const site of this.city.sites) {
-      this.cameraColliders.push({
-        minX: site.x - site.width / 2,
-        maxX: site.x + site.width / 2,
-        minZ: site.z - site.depth / 2,
-        maxZ: site.z + site.depth / 2
-      });
-    }
-    for (const collider of this.cameraColliders) this.cameraColliderGrid.insert(collider);
+    this.collision.buildCameraColliders(this.city.colliders, this.city.sites);
 
     this.player.group.position.copy(SPAWN);
     this.player.faceYaw(Math.PI);
@@ -865,7 +853,7 @@ export class Game {
 
     this.interiors = new Interiors(this.scene, this.city);
     // Interiors adds exterior shell colliders to the city, so index only now.
-    for (const collider of this.city.colliders) this.cityColliderGrid.insert(collider);
+    this.collision.buildCityIndex(this.city.colliders);
     this.trains = new TrainService(this.scene, this.city);
     this.traffic = new Traffic(this.scene, this.city, IS_ANDROID ? 10 : 40);
     this.traffic.onCrash = (position, speed) => this.onTrafficCrash(position, speed);
@@ -5680,9 +5668,7 @@ export class Game {
     if (this.inside && this.activeInterior) {
       pushOutColliders(this.activeInterior.colliders, position, radius, minY, maxY);
     } else {
-      const candidates = this.cityColliderGrid.queryRadius(
-        position.x, position.z, radius + 1, this.footColliderScratch
-      );
+      const candidates = this.collision.footCandidates(position.x, position.z, radius);
       pushOutColliders(candidates, position, radius, minY, maxY);
     }
     if (!this.inside) {
@@ -5786,16 +5772,10 @@ export class Game {
       let resolvedCollision = false;
       // Re-query after every correction so a car pushed across a cell boundary
       // still meets the colliders on the other side in the same frame.
-      const candidates = this.cityColliderGrid.queryRadius(
-        position.x, position.z, reach, this.carColliderScratch
-      );
+      const candidates = this.collision.carCandidates(position.x, position.z, reach);
       for (const collider of candidates) {
         if (!colliderOverlapsY(collider, minY, maxY)) continue;
-        const obstacle = this.obstacleScratch.set(
-          (collider.minX + collider.maxX) / 2,
-          position.y,
-          (collider.minZ + collider.maxZ) / 2
-        );
+        const obstacle = this.collision.obstacleAt(collider, position.y);
         const overlap = vehicleOverlap(
           position,
           this.carYaw,
@@ -6182,7 +6162,7 @@ export class Game {
     const radius = 0.34;
     if (x < this.city.worldMinX + 1.2 || x > this.city.worldMaxX - 1.2) return false;
     if (z < this.city.worldMinZ + 4 || z > this.city.worldMaxZ - 4) return false;
-    const candidates = this.cityColliderGrid.queryRadius(x, z, radius + 1, this.exitColliderScratch);
+    const candidates = this.collision.exitCandidates(x, z, radius);
     for (const c of candidates) {
       if (!colliderOverlapsY(c, y - 0.3, y + 1.9)) continue;
       if (x > c.minX - radius && x < c.maxX + radius && z > c.minZ - radius && z < c.maxZ + radius) return false;
@@ -6277,13 +6257,8 @@ export class Game {
       const length = Math.hypot(ox, oz);
       if (length > 0.01) {
         this.camDir.set(ox / length, 0, oz / length);
-        const pad = 1;
-        const candidates = this.cameraColliderGrid.query(
-          Math.min(base.x, desired.x) - pad,
-          Math.max(base.x, desired.x) + pad,
-          Math.min(base.z, desired.z) - pad,
-          Math.max(base.z, desired.z) + pad,
-          this.cameraColliderScratch
+        const candidates = this.collision.cameraCandidates(
+          base.x, base.z, desired.x, desired.z, 1
         );
         const hit = rayWallDistance(candidates, base, this.camDir, length);
         if (hit < length) {
