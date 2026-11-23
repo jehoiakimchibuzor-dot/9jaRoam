@@ -528,7 +528,9 @@ export class Game {
     this.billboard = new DigitalBillboard({
       scene: this.scene,
       position: { x: 14, y: 0.18, z: 120 },
-      rotationY: -Math.PI / 2
+      rotationY: -Math.PI / 2,
+      // Wide enough to read from the moving road, still true to the 3:4 art.
+      width: 6
     });
 
     this.hemisphereLight = new THREE.HemisphereLight(0xd9ecff, 0x7a6a52, 1.3);

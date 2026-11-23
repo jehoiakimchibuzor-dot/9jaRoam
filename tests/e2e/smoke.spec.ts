@@ -74,6 +74,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const dayIntensity = g.billboard.screenMaterial.emissiveIntensity;
       return {
         panels: g.billboard.group.children.length,
+        width: g.billboard.screenGeometry.parameters.width,
+        height: g.billboard.screenGeometry.parameters.height,
         textureWidth: g.billboard.texture?.image?.width ?? 0,
         x: g.billboard.group.position.x,
         glowInstances: streetGlow?.count ?? 0,
@@ -83,6 +85,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       };
     });
     expect(lights.panels).toBe(4);
+    expect(lights.width).toBe(6);
+    expect(lights.height).toBeCloseTo(8, 1);
     expect(lights.textureWidth).toBe(387);
     expect(lights.x).toBe(14);
     expect(lights.glowInstances).toBeGreaterThan(40);

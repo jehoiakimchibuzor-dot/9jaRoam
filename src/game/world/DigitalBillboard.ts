@@ -92,9 +92,9 @@ export class DigitalBillboard {
     halo.position.set(0, height / 2 + 2.6, -0.3);
     this.group.add(halo);
 
-    this.postGeometry = new THREE.CylinderGeometry(0.16, 0.22, 2.8, 6);
+    this.postGeometry = new THREE.CylinderGeometry(0.22, 0.3, 3, 6);
     const post = new THREE.Mesh(this.postGeometry, this.frameMaterial);
-    post.position.y = 1.4;
+    post.position.y = 1.5;
     this.group.add(post);
 
     options.scene.add(this.group);
