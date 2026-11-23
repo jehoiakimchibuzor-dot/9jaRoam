@@ -4401,6 +4401,8 @@ body.creator-active #app {
 }
 
 :root[data-theme='light'] #hud *,
+:root[data-theme='light'] #controls *,
+:root[data-theme='light'] #controls-help,
 :root[data-theme='light'] .splash-card *,
 :root[data-theme='light'] .onboard-card *,
 :root[data-theme='light'] .auth-card *,
@@ -4505,6 +4507,20 @@ body.creator-active #app {
   background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.9), rgba(214, 208, 190, 0.9) 65%);
 }
 
+/* The small touch captions are 7px and were tuned as white-on-dark. On the
+   new near-white buttons they read as grey smudges, including the cream
+   PAUSE/RESUME state. Keep them solid dark and fully opaque in light mode. */
+:root[data-theme='light'] #controls .tctrl-label,
+:root[data-theme='light'] #controls .stick-label,
+:root[data-theme='light'] #controls .tctrl.down .tctrl-label,
+:root[data-theme='light'] #controls .tctrl.is-on .tctrl-label,
+:root[data-theme='light'] #controls .arc-primary .tctrl-label {
+  color: var(--theme-text);
+  opacity: 1;
+  text-shadow: none;
+  font-weight: 700;
+}
+
 :root[data-theme='light'] .input-group input,
 :root[data-theme='light'] .auth-tabs,
 :root[data-theme='light'] .settings-status,
@@ -4592,6 +4608,7 @@ body.creator-active #app {
    tuned for bright text over dark glass. On white surfaces they make small
    labels look smeared, so explicitly remove them and keep text fully opaque. */
 :root[data-theme='light'] #hud *,
+:root[data-theme='light'] #controls *,
 :root[data-theme='light'] #controls-help *,
 :root[data-theme='light'] .world-map-panel *,
 :root[data-theme='light'] .splash-card *,

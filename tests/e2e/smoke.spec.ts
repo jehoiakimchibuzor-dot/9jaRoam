@@ -46,6 +46,50 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(stats.cameraIndexed).toBeGreaterThan(0);
   });
 
+  await test.step('online badge keeps its real DOM identity', async () => {
+    const badge = await page.evaluate(() => {
+      const el = document.getElementById('online-count');
+      return { id: el?.id ?? '', classes: el?.className ?? '' };
+    });
+    expect(badge.id).toBe('online-count');
+    expect(badge.classes).toContain('online-count');
+  });
+
+  await test.step('digital billboard and street glow are wired', async () => {
+    await page.waitForFunction(
+      () => (window as any).__roam.game.billboard.texture?.image?.width === 387,
+      undefined,
+      { timeout: 10_000 }
+    );
+    const lights = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const night = g.scene.getObjectByName('city-night-lights');
+      const streetGlow = night?.children[night.children.length - 1];
+      const before = g.billboard.screenMaterial.emissiveIntensity;
+      g.billboard.setNightFactor(1);
+      for (let i = 0; i < 120; i += 1) g.billboard.update(1 / 60);
+      const nightIntensity = g.billboard.screenMaterial.emissiveIntensity;
+      g.billboard.setNightFactor(0);
+      for (let i = 0; i < 120; i += 1) g.billboard.update(1 / 60);
+      const dayIntensity = g.billboard.screenMaterial.emissiveIntensity;
+      return {
+        panels: g.billboard.group.children.length,
+        textureWidth: g.billboard.texture?.image?.width ?? 0,
+        x: g.billboard.group.position.x,
+        glowInstances: streetGlow?.count ?? 0,
+        before,
+        nightIntensity,
+        dayIntensity
+      };
+    });
+    expect(lights.panels).toBe(4);
+    expect(lights.textureWidth).toBe(387);
+    expect(lights.x).toBe(14);
+    expect(lights.glowInstances).toBeGreaterThan(40);
+    expect(lights.nightIntensity).toBeGreaterThan(1);
+    expect(lights.dayIntensity).toBeLessThan(0.1);
+  });
+
   await test.step('map renderer owns both canvases', async () => {
     const map = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
@@ -269,6 +313,33 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(switched.incoming.mode).toBe('foot');
   expect(switched.incoming.activeVehicle).toBe(true);
   expect(switched.restoredMoney).toBeGreaterThan(4000);
+
+  await test.step('light theme keeps touch and pause labels readable', async () => {
+    const contrast = await page.evaluate(() => {
+      const root = document.documentElement;
+      const previous = root.dataset.theme;
+      const g: any = (window as any).__roam.game;
+      const wasPaused = g.paused;
+      g.paused = true;
+      g.input.setPaused(true);
+      root.dataset.theme = 'light';
+      const label = document.querySelector('#controls .tctrl-label') as HTMLElement | null;
+      const help = document.querySelector('#controls-help .help-desc') as HTMLElement | null;
+      const result = {
+        labelColor: label ? getComputedStyle(label).color : '',
+        labelShadow: label ? getComputedStyle(label).textShadow : '',
+        helpColor: help ? getComputedStyle(help).color : ''
+      };
+      if (previous === undefined) delete root.dataset.theme;
+      else root.dataset.theme = previous;
+      g.input.setPaused(wasPaused);
+      g.paused = wasPaused;
+      return result;
+    });
+    expect(contrast.labelColor).toMatch(/rgb\(16, 23, 19\)/);
+    expect(contrast.labelShadow).toBe('none');
+    expect(contrast.helpColor).toMatch(/rgb\(16, 23, 19\)/);
+  });
 
   expect(errors, errors.join('\n')).toEqual([]);
 });

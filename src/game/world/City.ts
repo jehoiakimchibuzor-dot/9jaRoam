@@ -789,6 +789,9 @@ const batchMaterialCache = new Map<number, THREE.MeshStandardMaterial>();
 const windowLightMatrices: THREE.Matrix4[] = [];
 const windowLightColors: number[] = [];
 const beaconMatrices: THREE.Matrix4[] = [];
+// Street-lamp fixtures glow as one instanced batch inside the night group.
+// They are pure emissive geometry and never enter the point-light budget.
+const streetGlowMatrices: THREE.Matrix4[] = [];
 
 /** White base material so per-instance colors can carry the real tint. */
 function batchMat(roughness: number): THREE.MeshStandardMaterial {
@@ -1025,6 +1028,23 @@ function buildCityNightLights(parent: THREE.Group): THREE.Group {
     beacons.receiveShadow = false;
     beacons.computeBoundingSphere();
     group.add(beacons);
+  }
+
+  if (streetGlowMatrices.length > 0) {
+    const streetGlow = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshBasicMaterial({ color: 0xffdca6, toneMapped: false }),
+      streetGlowMatrices.length
+    );
+    for (let i = 0; i < streetGlowMatrices.length; i += 1) {
+      streetGlow.setMatrixAt(i, streetGlowMatrices[i]);
+    }
+    streetGlow.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    streetGlow.instanceMatrix.needsUpdate = true;
+    streetGlow.castShadow = false;
+    streetGlow.receiveShadow = false;
+    streetGlow.computeBoundingSphere();
+    group.add(streetGlow);
   }
 
   group.visible = false;
@@ -1784,6 +1804,9 @@ function addStreetLight(colliders: Collider[], x: number, z: number, flip: boole
     receive: false
   });
   box(0xe8e2cd, 0.4, 0.7, 0.14, 0.24, x + dir * 1.5, 6.28 + y0, z, { receive: false });
+  streetGlowMatrices.push(
+    transform(x + dir * 1.5, 6.28 + y0, z + 0.13, 0.62, 0.1, 0.08, 0, 0, 0)
+  );
   colliders.push({ minX: x - 0.25, maxX: x + 0.25, minZ: z - 0.25, maxZ: z + 0.25 });
 }
 
@@ -2523,6 +2546,7 @@ export function createCity(): City {
   windowLightMatrices.length = 0;
   windowLightColors.length = 0;
   beaconMatrices.length = 0;
+  streetGlowMatrices.length = 0;
   const group = new THREE.Group();
   const colliders: Collider[] = [];
   const buildings: Collider[] = [];
@@ -4621,10 +4645,11 @@ export function createCity(): City {
     }
   }
 
-  // Street lights: one every ~170 m on the boulevard, alternating sides, and
-  // one every ~260 m on each avenue. Long, dark stretches between them.
-  for (let i = 0; i * 170 < ROAD_LENGTH; i += 1) {
-    const z = -half + 40 + i * 170;
+  // Street lights on every road. Alternating sides at ~85 m on the boulevard
+  // and ~130 m on each avenue, with the instanced night glow added by
+  // addStreetLight. These stay emissive-only so the point-light budget is safe.
+  for (let i = 0; i * 85 < ROAD_LENGTH; i += 1) {
+    const z = -half + 40 + i * 85;
     if (z > half - 20) break;
     const side = i % 2 === 0 ? -1 : 1;
     if (nearCross(z, 14)) continue;
@@ -4633,7 +4658,7 @@ export function createCity(): City {
 
   for (const sx of SIDE_ROADS) {
     const halfWidth = roadHalfFor(sx);
-    for (let z = -half + 70; z <= half - 70; z += 260) {
+    for (let z = -half + 70; z <= half - 70; z += 130) {
       if (nearCross(z, 14)) continue;
       addStreetLight(colliders, sx + Math.sign(sx) * (halfWidth + 0.95), z, sx < 0);
     }

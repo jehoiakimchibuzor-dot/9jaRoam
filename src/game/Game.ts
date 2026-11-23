@@ -60,6 +60,7 @@ import { ProgressionSystem, WEAPON_PRICES } from './systems/ProgressionSystem';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
 import { RemotePlayers } from './entities/RemotePlayers';
+import { DigitalBillboard } from './world/DigitalBillboard';
 import { MultiplayerService, type PlayerPose } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
 import {
@@ -317,6 +318,7 @@ export class Game {
   private money = 150;
   private user: UserProfile | null = null;
   private multiplayerCtl: MultiplayerCoordinator | null = null;
+  private billboard: DigitalBillboard | null = null;
   private bankBalance = STARTING_BANK_BALANCE;
   private loanBalance = 0;
   private progressAutosaveTimer = 0;
@@ -519,6 +521,14 @@ export class Game {
       remotePlayersFactory: (scene) => new RemotePlayers(scene),
       getPose: () => this.multiplayerPose(),
       onToast: (message) => this.showToast(message)
+    });
+
+    // Portrait LED board on the main boulevard. Night behaviour follows the
+    // in-game clock, never the UI theme.
+    this.billboard = new DigitalBillboard({
+      scene: this.scene,
+      position: { x: 14, y: 0.18, z: 120 },
+      rotationY: -Math.PI / 2
     });
 
     this.hemisphereLight = new THREE.HemisphereLight(0xd9ecff, 0x7a6a52, 1.3);
@@ -1015,6 +1025,8 @@ export class Game {
     this.update(dt);
     this.multiplayerCtl!.update(dt);
     this.updateClock();
+    this.billboard?.setNightFactor(1 - this.daylight);
+    this.billboard?.update(dt);
     this.updatePointLightBudget();
     this.renderer.render(this.scene, this.camera);
     this.adaptResolution(rawDt);

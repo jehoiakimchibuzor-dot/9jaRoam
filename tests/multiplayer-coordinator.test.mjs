@@ -114,8 +114,6 @@ function makeCoordinator() {
 test('constructor wires the badge, remote players and service subscription', () => {
   const { badge, host, remote, service } = makeCoordinator();
   assert.deepEqual(host.appended, [badge]);
-  assert.equal(badge.id, 'online-count');
-  assert.equal(badge.className, 'online-count is-hidden');
   assert.equal(badge.textContent, 'ONLINE · 0');
   assert.equal(badge.classes.has('is-hidden'), true);
   assert.deepEqual(badge.toggles[0], ['is-hidden', true]);
