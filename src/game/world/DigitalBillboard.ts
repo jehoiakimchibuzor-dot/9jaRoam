@@ -29,6 +29,7 @@ export class DigitalBillboard {
   private readonly haloGeometry: THREE.PlaneGeometry;
   private readonly frameGeometry: THREE.BoxGeometry;
   private readonly postGeometry: THREE.CylinderGeometry;
+  private readonly braceGeometry: THREE.BoxGeometry;
   private readonly texture: THREE.Texture | null;
   private nightFactor = 0;
   private targetNight = 0;
@@ -48,7 +49,7 @@ export class DigitalBillboard {
     try {
       texture = new THREE.TextureLoader().load(url);
       texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = 4;
+      texture.anisotropy = 8;
     } catch {
       texture = null;
     }
@@ -92,10 +93,18 @@ export class DigitalBillboard {
     halo.position.set(0, height / 2 + 2.6, -0.3);
     this.group.add(halo);
 
-    this.postGeometry = new THREE.CylinderGeometry(0.22, 0.3, 3, 6);
-    const post = new THREE.Mesh(this.postGeometry, this.frameMaterial);
-    post.position.y = 1.5;
-    this.group.add(post);
+    // A board this size needs a pair of legs and a tie beam, not one thin pole.
+    this.postGeometry = new THREE.CylinderGeometry(0.34, 0.46, 3.4, 6);
+    const postOffset = width * 0.3;
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(this.postGeometry, this.frameMaterial);
+      post.position.set(side * postOffset, 1.7, -0.14);
+      this.group.add(post);
+    }
+    this.braceGeometry = new THREE.BoxGeometry(width * 0.6 + 0.9, 0.32, 0.32);
+    const brace = new THREE.Mesh(this.braceGeometry, this.frameMaterial);
+    brace.position.set(0, 2.9, -0.14);
+    this.group.add(brace);
 
     options.scene.add(this.group);
   }
@@ -112,8 +121,10 @@ export class DigitalBillboard {
     const flicker = this.nightFactor > 0.35
       ? 1 + Math.sin(this.elapsed * 7.3) * 0.012 + Math.sin(this.elapsed * 19.7) * 0.006
       : 1;
-    this.screenMaterial.emissiveIntensity = this.nightFactor * 1.45 * flicker;
-    this.haloMaterial.opacity = this.nightFactor * 0.16 * flicker;
+    // Brighter screen and dimmer halo keep the artwork crisp instead of
+    // drowning it in blue bloom when the board is fully lit.
+    this.screenMaterial.emissiveIntensity = this.nightFactor * 1.9 * flicker;
+    this.haloMaterial.opacity = this.nightFactor * 0.1 * flicker;
     this.frameMaterial.color.setHex(this.nightFactor > 0.5 ? 0x0d1113 : 0x161b1e);
   }
 
@@ -123,6 +134,7 @@ export class DigitalBillboard {
     this.haloGeometry.dispose();
     this.frameGeometry.dispose();
     this.postGeometry.dispose();
+    this.braceGeometry.dispose();
     this.screenMaterial.dispose();
     this.haloMaterial.dispose();
     this.frameMaterial.dispose();

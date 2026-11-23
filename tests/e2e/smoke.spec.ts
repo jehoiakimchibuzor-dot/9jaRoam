@@ -78,17 +78,19 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         height: g.billboard.screenGeometry.parameters.height,
         textureWidth: g.billboard.texture?.image?.width ?? 0,
         x: g.billboard.group.position.x,
+        z: g.billboard.group.position.z,
         glowInstances: streetGlow?.count ?? 0,
         before,
         nightIntensity,
         dayIntensity
       };
     });
-    expect(lights.panels).toBe(4);
-    expect(lights.width).toBe(6);
-    expect(lights.height).toBeCloseTo(8, 1);
+    expect(lights.panels).toBe(6);
+    expect(lights.width).toBe(18);
+    expect(lights.height).toBeCloseTo(24, 1);
     expect(lights.textureWidth).toBe(387);
     expect(lights.x).toBe(14);
+    expect(lights.z).toBe(28);
     expect(lights.glowInstances).toBeGreaterThan(40);
     expect(lights.nightIntensity).toBeGreaterThan(1);
     expect(lights.dayIntensity).toBeLessThan(0.1);

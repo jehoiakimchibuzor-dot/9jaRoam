@@ -527,10 +527,12 @@ export class Game {
     // in-game clock, never the UI theme.
     this.billboard = new DigitalBillboard({
       scene: this.scene,
-      position: { x: 14, y: 0.18, z: 120 },
+      // Parked beside the east-side boulevard street lamp at z=16. The 18m
+      // panel runs from z=19..37, so the lamp stands just alongside it.
+      position: { x: 14, y: 0.18, z: 28 },
       rotationY: -Math.PI / 2,
-      // Wide enough to read from the moving road, still true to the 3:4 art.
-      width: 6
+      // Deliberately huge roadside LED wall: 18m x 24m, true 3:4 portrait.
+      width: 18
     });
 
     this.hemisphereLight = new THREE.HemisphereLight(0xd9ecff, 0x7a6a52, 1.3);
