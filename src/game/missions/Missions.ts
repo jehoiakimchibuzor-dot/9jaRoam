@@ -2,6 +2,40 @@ import * as THREE from 'three';
 
 export type MissionTransitMode = 'danfo' | 'train';
 export type MissionType = 'goto' | 'kill' | 'drive' | 'survive' | 'transit';
+export type MissionCategory = 'story' | 'contract';
+export type MissionStageType =
+  | 'goto'
+  | 'drive'
+  | 'wait'
+  | 'kill'
+  | 'survive'
+  | 'wanted'
+  | 'lose-wanted'
+  | 'checkpoint';
+
+export interface MissionCheckpoint {
+  x: number;
+  z: number;
+  radius: number;
+  label: string;
+}
+
+export interface MissionStage {
+  id: string;
+  objective: string;
+  type: MissionStageType;
+  targetX?: number;
+  targetZ?: number;
+  targetRadius?: number;
+  targetLabel?: string;
+  group?: string;
+  count?: number;
+  seconds?: number;
+  wantedLevel?: number;
+  checkpoints?: MissionCheckpoint[];
+  /** Applied once when the stage starts, e.g. raising heat for a chase. */
+  setWanted?: number;
+}
 
 export interface MissionDef {
   id: string;
@@ -24,6 +58,15 @@ export interface MissionDef {
   rewardMoney: number;
   rewardWeapon?: 'smg' | 'shotgun' | 'rifle' | 'revolver' | 'carbine';
   rewardAmmo?: number;
+  // --- Mission v2: optional, so old saves and legacy defs stay valid. ---
+  category?: MissionCategory;
+  stages?: MissionStage[];
+  timeLimit?: number;
+  requiredRespect?: number;
+  respectReward?: number;
+  failOnWreck?: boolean;
+  failOnBusted?: boolean;
+  bonusPerSecond?: number;
 }
 
 export type MissionStatus = 'available' | 'active' | 'complete' | 'failed';
@@ -33,6 +76,11 @@ interface MissionState {
   kills: number;
   survived: number;
   startedAt: number;
+  stageIndex: number;
+  elapsed: number;
+  checkpointIndex: number;
+  stageTime: number;
+  stageHold: number;
 }
 
 export interface MissionProgressSnapshot {
@@ -40,6 +88,10 @@ export interface MissionProgressSnapshot {
   activeId: string | null;
   activeKills: number;
   activeSurvived: number;
+  respect: number;
+  activeStage: number;
+  activeElapsed: number;
+  activeCheckpoint: number;
 }
 
 const DEFS: MissionDef[] = [
@@ -248,6 +300,232 @@ const DEFS: MissionDef[] = [
     targetLabel: 'KOFAR WAMBAI BUS STOP',
     rewardMoney: 500,
     rewardAmmo: 42
+  },
+
+  // --- GTA-style contracts -------------------------------------------------
+  // These are opt-in from the Contracts button. They do not disturb the
+  // original linear story chain or its first giver.
+  {
+    id: 'contract-getaway',
+    title: 'Getaway Driver',
+    giverName: 'Big Tunde',
+    giverLine: 'I need a driver wey no dey shake. Reach the safehouse, wait for my boys, then lose the police before you bring the car.',
+    giverX: 13.5,
+    giverZ: 60,
+    objective: 'Meet the crew, survive the chase and deliver the car',
+    type: 'drive',
+    targetX: -13.5,
+    targetZ: 6,
+    targetRadius: 5,
+    targetLabel: 'OKADA GARAGE',
+    rewardMoney: 1200,
+    rewardAmmo: 48,
+    category: 'contract',
+    requiredRespect: 0,
+    respectReward: 80,
+    timeLimit: 160,
+    failOnWreck: true,
+    failOnBusted: true,
+    stages: [
+      {
+        id: 'meet',
+        objective: 'Reach the safehouse',
+        type: 'goto',
+        targetX: -13.5,
+        targetZ: -90,
+        targetRadius: 5,
+        targetLabel: 'STASH SPOT'
+      },
+      {
+        id: 'wait',
+        objective: 'Wait for the crew',
+        type: 'wait',
+        seconds: 8,
+        targetX: -13.5,
+        targetZ: -90,
+        targetLabel: 'STASH SPOT'
+      },
+      {
+        id: 'route',
+        objective: 'Take the escape route',
+        type: 'drive',
+        targetX: 13.5,
+        targetZ: 60,
+        targetRadius: 7,
+        targetLabel: 'ESCAPE ROUTE'
+      },
+      {
+        id: 'chase',
+        objective: 'Lead the police for 6 seconds',
+        type: 'wanted',
+        wantedLevel: 2,
+        seconds: 6,
+        setWanted: 3
+      },
+      {
+        id: 'lose',
+        objective: 'Lose the police',
+        type: 'lose-wanted',
+        wantedLevel: 1,
+        seconds: 8
+      },
+      {
+        id: 'deliver',
+        objective: 'Deliver the car to Okada Garage',
+        type: 'drive',
+        targetX: -13.5,
+        targetZ: 6,
+        targetRadius: 5,
+        targetLabel: 'OKADA GARAGE'
+      }
+    ]
+  },
+  {
+    id: 'contract-turf-war',
+    title: 'Turf War',
+    giverName: 'Mama Nkechi',
+    giverLine: 'Them boys don turn the market to their office. Clear them, hold the ground, then bring the leader to me.',
+    giverX: -13.5,
+    giverZ: -52,
+    objective: 'Take back the market and catch the gang leader',
+    type: 'kill',
+    targetX: -13.5,
+    targetZ: -40,
+    targetRadius: 12,
+    targetLabel: 'MARKET THUGS',
+    targetGroup: 'market',
+    targetCount: 3,
+    rewardMoney: 900,
+    rewardAmmo: 60,
+    category: 'contract',
+    requiredRespect: 60,
+    respectReward: 70,
+    timeLimit: 180,
+    stages: [
+      {
+        id: 'clear',
+        objective: 'Clear the market thugs',
+        type: 'kill',
+        group: 'market',
+        count: 3,
+        targetX: -13.5,
+        targetZ: -40,
+        targetLabel: 'MARKET THUGS'
+      },
+      {
+        id: 'hold',
+        objective: 'Hold the market for 45 seconds',
+        type: 'survive',
+        seconds: 45,
+        targetX: -13.5,
+        targetZ: -52,
+        targetLabel: 'KURMI MARKET'
+      },
+      {
+        id: 'leader',
+        objective: 'Corner the gang leader',
+        type: 'goto',
+        targetX: -13.5,
+        targetZ: -28,
+        targetRadius: 5,
+        targetLabel: 'GANG LEADER'
+      }
+    ]
+  },
+  {
+    id: 'contract-night-dispatch',
+    title: 'Night Dispatch',
+    giverName: 'Nurse Amina',
+    giverLine: 'Clinic dey full and the night shift need supply. Pick am from General Hospital, drop the first batch at the school, then come back home before the road go quiet.',
+    giverX: 15.25,
+    giverZ: 20,
+    objective: 'Run the night delivery circuit before time runs out',
+    type: 'drive',
+    targetX: -12.05,
+    targetZ: 150,
+    targetRadius: 5,
+    targetLabel: "HAUWA'S HOME",
+    rewardMoney: 800,
+    rewardAmmo: 36,
+    category: 'contract',
+    requiredRespect: 120,
+    respectReward: 60,
+    timeLimit: 150,
+    failOnWreck: true,
+    stages: [
+      {
+        id: 'pickup',
+        objective: 'Collect supplies at General Hospital',
+        type: 'goto',
+        targetX: 15.25,
+        targetZ: 20,
+        targetRadius: 5,
+        targetLabel: 'GENERAL HOSPITAL'
+      },
+      {
+        id: 'load',
+        objective: 'Wait for the supplies to be loaded',
+        type: 'wait',
+        seconds: 4,
+        targetX: 15.25,
+        targetZ: 20,
+        targetLabel: 'GENERAL HOSPITAL'
+      },
+      {
+        id: 'school',
+        objective: 'Drop the first batch at Community School',
+        type: 'drive',
+        targetX: 13.5,
+        targetZ: -112,
+        targetRadius: 6,
+        targetLabel: 'COMMUNITY SCHOOL'
+      },
+      {
+        id: 'home',
+        objective: 'Return to Hauwa’s home',
+        type: 'drive',
+        targetX: -12.05,
+        targetZ: 150,
+        targetRadius: 5,
+        targetLabel: "HAUWA'S HOME"
+      }
+    ]
+  },
+  {
+    id: 'contract-street-king',
+    title: 'Street King',
+    giverName: 'Emeka Motors',
+    giverLine: 'You think you fit drive? Five checkpoints, one clear road, and no time for sightseeing. Beat the clock and the boulevard is yours.',
+    giverX: 13.5,
+    giverZ: 120,
+    objective: 'Clear all boulevard checkpoints before the clock dies',
+    type: 'drive',
+    targetX: 0,
+    targetZ: -260,
+    targetRadius: 9,
+    targetLabel: 'FINISH LINE',
+    rewardMoney: 1000,
+    rewardAmmo: 42,
+    category: 'contract',
+    requiredRespect: 200,
+    respectReward: 100,
+    timeLimit: 100,
+    failOnWreck: true,
+    stages: [
+      {
+        id: 'sprint',
+        objective: 'Hit every checkpoint in order',
+        type: 'checkpoint',
+        targetLabel: 'BOULEVARD SPRINT',
+        checkpoints: [
+          { x: 0, z: 120, radius: 10, label: 'START' },
+          { x: 0, z: 20, radius: 10, label: 'CHECKPOINT 1' },
+          { x: 0, z: -80, radius: 10, label: 'CHECKPOINT 2' },
+          { x: 0, z: -180, radius: 10, label: 'CHECKPOINT 3' },
+          { x: 0, z: -260, radius: 12, label: 'FINISH' }
+        ]
+      }
+    ]
   }
 ];
 
@@ -256,22 +534,49 @@ export interface MissionUpdateContext {
   driving: boolean;
   wanted: number;
   dt: number;
+  vehicleWrecked?: boolean;
+  busted?: boolean;
+}
+
+export interface MissionCompletionStats {
+  elapsed: number;
+  timeLimit: number | null;
+  rating: number;
 }
 
 export interface MissionUpdateResult {
   completed: MissionDef | null;
   failed: MissionDef | null;
+  reason?: string;
+  stageChanged?: boolean;
+  setWanted?: number;
+  stats?: MissionCompletionStats;
 }
 
 export class Missions {
   readonly defs = DEFS;
   private states = new Map<string, MissionState>();
   private activeId: string | null = null;
+  private respectValue = 0;
 
   constructor() {
     for (const def of DEFS) {
-      this.states.set(def.id, { status: 'available', kills: 0, survived: 0, startedAt: 0 });
+      this.states.set(def.id, {
+        status: 'available',
+        kills: 0,
+        survived: 0,
+        startedAt: 0,
+        stageIndex: 0,
+        elapsed: 0,
+        checkpointIndex: 0,
+        stageTime: 0,
+        stageHold: 0
+      });
     }
+  }
+
+  get respect(): number {
+    return this.respectValue;
   }
 
   get active(): MissionDef | null {
@@ -297,7 +602,11 @@ export class Missions {
         .map((def) => def.id),
       activeId: this.activeId,
       activeKills: activeState?.kills ?? 0,
-      activeSurvived: activeState?.survived ?? 0
+      activeSurvived: activeState?.survived ?? 0,
+      respect: this.respectValue,
+      activeStage: activeState?.stageIndex ?? 0,
+      activeElapsed: activeState?.elapsed ?? 0,
+      activeCheckpoint: activeState?.checkpointIndex ?? 0
     };
   }
 
@@ -309,8 +618,16 @@ export class Missions {
       state.kills = 0;
       state.survived = 0;
       state.startedAt = 0;
+      state.stageIndex = 0;
+      state.elapsed = 0;
+      state.checkpointIndex = 0;
+      state.stageTime = 0;
+      state.stageHold = 0;
     }
     this.activeId = null;
+    this.respectValue = Number.isFinite(value.respect)
+      ? Math.max(0, Math.floor(value.respect!))
+      : 0;
     if (Array.isArray(value.completedIds)) {
       for (const id of value.completedIds) {
         if (typeof id !== 'string' || !this.states.has(id)) continue;
@@ -321,7 +638,8 @@ export class Missions {
     if (typeof value.activeId !== 'string') return;
     const activeDef = this.defs.find((def) => def.id === value.activeId);
     if (!activeDef || this.states.get(activeDef.id)?.status === 'complete') return;
-    if (this.nextMission()?.id !== activeDef.id) return;
+    if (activeDef.category !== 'contract' && this.nextMission()?.id !== activeDef.id) return;
+    if (activeDef.category === 'contract' && !this.canStart(activeDef)) return;
 
     const state = this.states.get(activeDef.id)!;
     state.status = 'active';
@@ -331,21 +649,48 @@ export class Missions {
     state.survived = Number.isFinite(value.activeSurvived)
       ? Math.max(0, Math.min(activeDef.surviveSeconds ?? 0, value.activeSurvived!))
       : 0;
+    const maxStage = Math.max(0, (activeDef.stages?.length ?? 1) - 1);
+    state.stageIndex = Number.isFinite(value.activeStage)
+      ? Math.max(0, Math.min(maxStage, Math.floor(value.activeStage!)))
+      : 0;
+    state.elapsed = Number.isFinite(value.activeElapsed)
+      ? Math.max(0, Math.min(activeDef.timeLimit ?? Infinity, value.activeElapsed!))
+      : 0;
+    const checkpoints = activeDef.stages?.[state.stageIndex]?.checkpoints?.length ?? 0;
+    state.checkpointIndex = checkpoints > 0 && Number.isFinite(value.activeCheckpoint)
+      ? Math.max(0, Math.min(checkpoints - 1, Math.floor(value.activeCheckpoint!)))
+      : 0;
     state.startedAt = performance.now() / 1000;
     this.activeId = activeDef.id;
   }
 
+  /** Story chain only; contracts are opt-in from the Contracts panel. */
   nextMission(): MissionDef | null {
     for (const def of this.defs) {
+      if (def.category === 'contract') continue;
       const state = this.states.get(def.id);
       if (state?.status === 'complete') continue;
-      const index = this.defs.indexOf(def);
-      const previousComplete = index === 0 || this.states.get(this.defs[index - 1].id)?.status === 'complete';
+      const storyDefs = this.defs.filter((candidate) => candidate.category !== 'contract');
+      const index = storyDefs.indexOf(def);
+      const previousComplete =
+        index === 0 || this.states.get(storyDefs[index - 1].id)?.status === 'complete';
       if (!previousComplete) return null;
       if (state?.status === 'active') return null;
       return def;
     }
     return null;
+  }
+
+  canStart(def: MissionDef): boolean {
+    if (this.states.get(def.id)?.status === 'complete') return false;
+    if (this.activeId) return false;
+    if ((def.requiredRespect ?? 0) > this.respectValue) return false;
+    if (def.category === 'contract') return true;
+    return this.nextMission()?.id === def.id;
+  }
+
+  availableContracts(): MissionDef[] {
+    return this.defs.filter((def) => def.category === 'contract' && this.canStart(def));
   }
 
   giverPosition(def: MissionDef): THREE.Vector3 {
@@ -354,13 +699,16 @@ export class Missions {
 
   start(id: string): MissionDef | null {
     const def = this.defs.find((d) => d.id === id);
-    if (!def) return null;
-    const next = this.nextMission();
-    if (!next || next.id !== id) return null;
+    if (!def || !this.canStart(def)) return null;
     const state = this.states.get(id)!;
     state.status = 'active';
     state.kills = 0;
     state.survived = 0;
+    state.stageIndex = 0;
+    state.elapsed = 0;
+    state.checkpointIndex = 0;
+    state.stageTime = 0;
+    state.stageHold = 0;
     state.startedAt = performance.now() / 1000;
     this.activeId = id;
     return def;
@@ -370,8 +718,53 @@ export class Missions {
     const def = this.active;
     const state = this.activeState;
     if (!def || !state) return;
-    if (def.type !== 'kill' || def.targetGroup !== groupId) return;
-    state.kills += 1;
+    const stage = def.stages?.[state.stageIndex];
+    const group = stage?.group ?? def.targetGroup;
+    const count = stage?.count ?? def.targetCount;
+    if (stage && stage.type !== 'kill') return;
+    if (!stage && def.type !== 'kill') return;
+    if (group !== groupId) return;
+    state.kills = Math.min(count ?? 1, state.kills + 1);
+  }
+
+  /** Returns the stage that just became active, for one-shot setup in Game. */
+  private advanceStage(state: MissionState): boolean {
+    const def = this.active;
+    if (!def?.stages) return false;
+    if (state.stageIndex >= def.stages.length - 1) return false;
+    state.stageIndex += 1;
+    state.stageTime = 0;
+    state.stageHold = 0;
+    state.checkpointIndex = 0;
+    return true;
+  }
+
+  private completeActive(state: MissionState, result: MissionUpdateResult, def: MissionDef): void {
+    state.status = 'complete';
+    this.respectValue += def.respectReward ?? Math.max(20, Math.round(def.rewardMoney / 12));
+    this.activeId = null;
+    result.completed = def;
+    const timeLimit = def.timeLimit ?? null;
+    const ratio = timeLimit ? state.elapsed / timeLimit : 0;
+    result.stats = {
+      elapsed: state.elapsed,
+      timeLimit,
+      rating: !timeLimit || ratio <= 0.6 ? 3 : ratio <= 0.85 ? 2 : 1
+    };
+  }
+
+  private failActiveWith(state: MissionState, result: MissionUpdateResult, def: MissionDef, reason: string): void {
+    state.status = 'available';
+    state.kills = 0;
+    state.survived = 0;
+    state.stageIndex = 0;
+    state.elapsed = 0;
+    state.checkpointIndex = 0;
+    state.stageTime = 0;
+    state.stageHold = 0;
+    this.activeId = null;
+    result.failed = def;
+    result.reason = reason;
   }
 
   completeTransit(mode: MissionTransitMode, stopId: string): MissionDef | null {
@@ -387,8 +780,7 @@ export class Missions {
 
     const state = this.states.get(def.id);
     if (!state) return null;
-    state.status = 'complete';
-    this.activeId = null;
+    this.completeActive(state, { completed: null, failed: null }, def);
     return def;
   }
 
@@ -398,44 +790,113 @@ export class Missions {
     const result: MissionUpdateResult = { completed: null, failed: null };
     if (!def || !state) return result;
 
-    const dx = ctx.position.x - def.targetX;
-    const dz = ctx.position.z - def.targetZ;
-    const distance = Math.hypot(dx, dz);
+    const stages = def.stages;
+    if (!stages) return this.updateLegacy(def, state, ctx, result);
 
+    state.elapsed += ctx.dt;
+    if (def.timeLimit && state.elapsed >= def.timeLimit) {
+      this.failActiveWith(state, result, def, 'TIME UP');
+      return result;
+    }
+    if (def.failOnWreck && ctx.vehicleWrecked) {
+      this.failActiveWith(state, result, def, 'VEHICLE DESTROYED');
+      return result;
+    }
+    if (def.failOnBusted && ctx.busted) {
+      this.failActiveWith(state, result, def, 'BUSTED');
+      return result;
+    }
+
+    const stage = stages[state.stageIndex];
+    if (!stage) return result;
+    if (state.stageTime === 0 && stage.setWanted !== undefined) {
+      result.setWanted = stage.setWanted;
+    }
+    state.stageTime += ctx.dt;
+
+    const near = (x = 0, z = 0, radius = 5): boolean =>
+      Math.hypot(ctx.position.x - x, ctx.position.z - z) <= radius;
+    let advance = false;
+
+    switch (stage.type) {
+      case 'goto':
+        advance = near(stage.targetX, stage.targetZ, stage.targetRadius ?? 5);
+        break;
+      case 'drive':
+        advance = ctx.driving && near(stage.targetX, stage.targetZ, stage.targetRadius ?? 6);
+        break;
+      case 'wait':
+        advance = state.stageTime >= (stage.seconds ?? 3);
+        break;
+      case 'kill':
+        advance = state.kills >= (stage.count ?? 1);
+        break;
+      case 'survive':
+        advance = state.stageTime >= (stage.seconds ?? 20);
+        break;
+      case 'wanted': {
+        const level = stage.wantedLevel ?? 2;
+        state.stageHold = ctx.wanted >= level
+          ? state.stageHold + ctx.dt
+          : Math.max(0, state.stageHold - ctx.dt * 0.5);
+        advance = state.stageHold >= (stage.seconds ?? 5);
+        break;
+      }
+      case 'lose-wanted': {
+        const level = stage.wantedLevel ?? 1;
+        state.stageHold = ctx.wanted < level ? state.stageHold + ctx.dt : 0;
+        advance = state.stageHold >= (stage.seconds ?? 6);
+        break;
+      }
+      case 'checkpoint': {
+        const checkpoints = stage.checkpoints ?? [];
+        const checkpoint = checkpoints[state.checkpointIndex];
+        if (checkpoint && ctx.driving && near(checkpoint.x, checkpoint.z, checkpoint.radius)) {
+          state.checkpointIndex += 1;
+          if (state.checkpointIndex >= checkpoints.length) advance = true;
+        }
+        break;
+      }
+    }
+
+    if (!advance) return result;
+    if (state.stageIndex === stages.length - 1) {
+      this.completeActive(state, result, def);
+    } else if (this.advanceStage(state)) {
+      result.stageChanged = true;
+      const nextStage = stages[state.stageIndex];
+      if (nextStage.setWanted !== undefined) result.setWanted = nextStage.setWanted;
+    }
+    return result;
+  }
+
+  private updateLegacy(
+    def: MissionDef,
+    state: MissionState,
+    ctx: MissionUpdateContext,
+    result: MissionUpdateResult
+  ): MissionUpdateResult {
+    const distance = Math.hypot(
+      ctx.position.x - def.targetX,
+      ctx.position.z - def.targetZ
+    );
     if (def.type === 'goto' && distance <= def.targetRadius) {
-      state.status = 'complete';
-      this.activeId = null;
-      result.completed = def;
+      this.completeActive(state, result, def);
       return result;
     }
-
     if (def.type === 'drive' && distance <= def.targetRadius && ctx.driving) {
-      state.status = 'complete';
-      this.activeId = null;
-      result.completed = def;
+      this.completeActive(state, result, def);
       return result;
     }
-
     if (def.type === 'kill' && state.kills >= (def.targetCount ?? 1)) {
-      state.status = 'complete';
-      this.activeId = null;
-      result.completed = def;
+      this.completeActive(state, result, def);
       return result;
     }
-
     if (def.type === 'survive') {
-      if (ctx.wanted >= 2) {
-        state.survived += ctx.dt;
-      } else if (state.survived > 0) {
-        state.survived = Math.max(0, state.survived - ctx.dt * 0.5);
-      }
-      if (state.survived >= (def.surviveSeconds ?? 20)) {
-        state.status = 'complete';
-        this.activeId = null;
-        result.completed = def;
-      }
+      if (ctx.wanted >= 2) state.survived += ctx.dt;
+      else if (state.survived > 0) state.survived = Math.max(0, state.survived - ctx.dt * 0.5);
+      if (state.survived >= (def.surviveSeconds ?? 20)) this.completeActive(state, result, def);
     }
-
     return result;
   }
 
@@ -447,21 +908,81 @@ export class Missions {
       state.status = 'available';
       state.kills = 0;
       state.survived = 0;
+      state.stageIndex = 0;
+      state.elapsed = 0;
+      state.checkpointIndex = 0;
+      state.stageTime = 0;
+      state.stageHold = 0;
     }
     this.activeId = null;
     return def;
   }
 
+  activeObjective(): string {
+    const def = this.active;
+    const state = this.activeState;
+    return def?.stages?.[state?.stageIndex ?? 0]?.objective ?? def?.objective ?? '';
+  }
+
+  activeTargetLabel(): string {
+    const def = this.active;
+    const state = this.activeState;
+    const stage = def?.stages?.[state?.stageIndex ?? 0];
+    return stage?.targetLabel ?? def?.targetLabel ?? def?.title ?? '';
+  }
+
+  activeTimeLeft(): number | null {
+    const def = this.active;
+    const state = this.activeState;
+    if (!def?.timeLimit || !state) return null;
+    return Math.max(0, def.timeLimit - state.elapsed);
+  }
+
+  activeStats(): { elapsed: number; timeLimit: number | null } {
+    const def = this.active;
+    const state = this.activeState;
+    return {
+      elapsed: state?.elapsed ?? 0,
+      timeLimit: def?.timeLimit ?? null
+    };
+  }
+
   objectivePosition(): THREE.Vector3 | null {
     const def = this.active;
     if (!def) return null;
-    return new THREE.Vector3(def.targetX, 0, def.targetZ);
+    const state = this.activeState;
+    const stage = def.stages?.[state?.stageIndex ?? 0];
+    if (stage?.type === 'checkpoint') {
+      const checkpoint = stage.checkpoints?.[state?.checkpointIndex ?? 0];
+      if (checkpoint) return new THREE.Vector3(checkpoint.x, 0, checkpoint.z);
+    }
+    const x = stage?.targetX ?? def.targetX;
+    const z = stage?.targetZ ?? def.targetZ;
+    if (stage && stage.type !== 'goto' && stage.type !== 'drive' && stage.type !== 'wait') {
+      return null;
+    }
+    return new THREE.Vector3(x, 0, z);
   }
 
   progressText(): string {
     const def = this.active;
     const state = this.activeState;
     if (!def || !state) return '';
+    const stages = def.stages;
+    if (stages) {
+      const stage = stages[state.stageIndex];
+      const parts: string[] = [`STAGE ${state.stageIndex + 1}/${stages.length}`];
+      const timeLeft = this.activeTimeLeft();
+      if (timeLeft !== null) parts.push(`${Math.ceil(timeLeft)}s`);
+      if (stage?.type === 'kill') parts.push(`${state.kills}/${stage.count ?? 1}`);
+      if (stage?.type === 'checkpoint') {
+        parts.push(`${state.checkpointIndex}/${stage.checkpoints?.length ?? 0}`);
+      }
+      if (stage?.type === 'wanted' || stage?.type === 'survive') {
+        parts.push(`${Math.ceil(state.stageHold || state.stageTime)}s`);
+      }
+      return parts.join(' · ');
+    }
     if (def.type === 'kill') return `${state.kills}/${def.targetCount ?? 1}`;
     if (def.type === 'survive') return `${Math.max(0, Math.ceil((def.surviveSeconds ?? 20) - state.survived))}s`;
     if (def.type === 'transit') return def.transitMode === 'train' ? 'TRAIN TRIP' : 'DANFO TRIP';
@@ -469,12 +990,18 @@ export class Missions {
   }
 
   reset(): void {
+    this.respectValue = 0;
     for (const def of this.defs) {
       const state = this.states.get(def.id);
       if (!state) continue;
       if (state.status === 'active' || state.status === 'failed') state.status = 'available';
       state.kills = 0;
       state.survived = 0;
+      state.stageIndex = 0;
+      state.elapsed = 0;
+      state.checkpointIndex = 0;
+      state.stageTime = 0;
+      state.stageHold = 0;
     }
     this.activeId = null;
   }

@@ -293,6 +293,34 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(map.after).toBe(false);
   });
 
+  await test.step('hustle board lists GTA-style contracts', async () => {
+    const board = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      const toggle = document.getElementById('contracts-toggle') as HTMLButtonElement | null;
+      toggle?.click();
+      const result = {
+        toggle: !!toggle,
+        opened: dialog?.classList.contains('open') === true,
+        title: document.getElementById('dialog-title')?.textContent ?? '',
+        body: document.getElementById('dialog-body')?.textContent ?? '',
+        options: document.querySelectorAll('#dialog-actions .dialog-btn').length,
+        closed: false
+      };
+      document.getElementById('dialog-close')?.click();
+      result.closed = dialog?.classList.contains('open') !== true;
+      return result;
+    });
+    expect(board.toggle).toBe(true);
+    expect(board.opened).toBe(true);
+    expect(board.title).toBe('HUSTLE BOARD');
+    expect(board.body).toContain('GETAWAY DRIVER');
+    expect(board.body).toContain('TURF WAR');
+    expect(board.body).toContain('NIGHT DISPATCH');
+    expect(board.body).toContain('STREET KING');
+    expect(board.options).toBeGreaterThan(1);
+    expect(board.closed).toBe(true);
+  });
+
   const movement = await test.step('walk and run are distinct poses', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

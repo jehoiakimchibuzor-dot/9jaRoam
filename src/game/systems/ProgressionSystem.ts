@@ -53,6 +53,14 @@ export class ProgressionSystem {
     return this.missions.active;
   }
 
+  get respect(): number {
+    return this.missions.respect;
+  }
+
+  get contracts(): readonly MissionDef[] {
+    return this.missions.defs.filter((def) => def.category === 'contract');
+  }
+
   nextMission(): MissionDef | null {
     return this.missions.nextMission();
   }
@@ -63,6 +71,30 @@ export class ProgressionSystem {
 
   progressText(): string {
     return this.missions.progressText();
+  }
+
+  activeObjective(): string {
+    return this.missions.activeObjective();
+  }
+
+  activeTargetLabel(): string {
+    return this.missions.activeTargetLabel();
+  }
+
+  activeTimeLeft(): number | null {
+    return this.missions.activeTimeLeft();
+  }
+
+  activeStats(): { elapsed: number; timeLimit: number | null } {
+    return this.missions.activeStats();
+  }
+
+  availableContracts(): MissionDef[] {
+    return this.missions.availableContracts();
+  }
+
+  canStart(def: MissionDef): boolean {
+    return this.missions.canStart(def);
   }
 
   update(context: MissionUpdateContext): MissionUpdateResult {

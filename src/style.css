@@ -96,7 +96,8 @@ body {
 
 #fullscreen-toggle,
 #install-app,
-#photo-toggle {
+#photo-toggle,
+#contracts-toggle {
   position: absolute;
   top: calc(max(0px, env(safe-area-inset-top) - 10px) + 8px);
   left: calc(58px + env(safe-area-inset-left));
@@ -128,15 +129,21 @@ body {
   left: calc(134px + env(safe-area-inset-left));
 }
 
+#contracts-toggle {
+  left: calc(172px + env(safe-area-inset-left));
+}
+
 #fullscreen-toggle[hidden],
 #install-app[hidden],
-#photo-toggle[hidden] {
+#photo-toggle[hidden],
+#contracts-toggle[hidden] {
   display: none;
 }
 
 #fullscreen-toggle svg,
 #install-app svg,
-#photo-toggle svg {
+#photo-toggle svg,
+#contracts-toggle svg {
   display: block;
   width: 17px;
   height: 17px;
@@ -149,7 +156,8 @@ body {
 
 #fullscreen-toggle:active,
 #install-app:active,
-#photo-toggle:active {
+#photo-toggle:active,
+#contracts-toggle:active {
   transform: scale(0.9);
 }
 
@@ -1104,9 +1112,16 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
     height: 30px;
   }
 
+  #contracts-toggle {
+    left: calc(154px + env(safe-area-inset-left));
+    width: 30px;
+    height: 30px;
+  }
+
   #fullscreen-toggle svg,
   #install-app svg,
-  #photo-toggle svg {
+  #photo-toggle svg,
+  #contracts-toggle svg {
     width: 15px;
     height: 15px;
   }
@@ -3582,7 +3597,8 @@ body.creator-active #app {
 
 #fullscreen-toggle,
 #install-app,
-#photo-toggle {
+#photo-toggle,
+#contracts-toggle {
   border: 1px solid var(--hud-line);
   border-radius: 12px;
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.015)), var(--hud-glass);
@@ -4409,6 +4425,7 @@ body.creator-active #app {
 #hud #fullscreen-toggle,
 #hud #install-app,
 #hud #photo-toggle,
+#hud #contracts-toggle,
 #controls .tctrl,
 #controls .stick-ring,
 #controls .stick-knob,
@@ -4443,6 +4460,7 @@ body.creator-active #app {
 #hud #fullscreen-toggle,
 #hud #install-app,
 #hud #photo-toggle,
+#hud #contracts-toggle,
 #install-banner,
 .online-count {
   background: rgba(7, 11, 15, 0.94);
@@ -4614,6 +4632,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #fullscreen-toggle,
 :root[data-theme='light'] #hud #install-app,
 :root[data-theme='light'] #hud #photo-toggle,
+:root[data-theme='light'] #hud #contracts-toggle,
 :root[data-theme='light'] #controls-help,
 :root[data-theme='light'] .world-map-panel,
 :root[data-theme='light'] .dialog-card,
@@ -4784,6 +4803,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #fullscreen-toggle,
 :root[data-theme='light'] #hud #install-app,
 :root[data-theme='light'] #hud #photo-toggle,
+:root[data-theme='light'] #hud #contracts-toggle,
 :root[data-theme='light'] #controls-help,
 :root[data-theme='light'] .world-map-panel,
 :root[data-theme='light'] .dialog-card,

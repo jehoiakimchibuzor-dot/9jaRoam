@@ -49,7 +49,7 @@ import { ThugSpawn, Thugs } from './npcs/Thugs';
 import { Police, PoliceContext } from './npcs/Police';
 import { WEAPONS, WeaponInventory } from './combat/Weapons';
 import type { WeaponId } from './combat/Weapons';
-import type { MissionDef, MissionTransitMode } from './missions/Missions';
+import type { MissionCompletionStats, MissionDef, MissionTransitMode } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
@@ -722,6 +722,7 @@ export class Game {
     this.input = new Input(document.getElementById('controls') as HTMLElement, canvas);
     this.input.onPause = (paused) => this.setPaused(paused);
     this.bindPhotoMode();
+    this.bindContracts();
 
     this.hudSpeed = hud.speed;
     this.hudHint = hud.hint;
@@ -1438,13 +1439,35 @@ export class Game {
         this.resolveTrafficCar();
       }
 
+      const busted =
+        this.wanted >= 2 &&
+        (this.mode === 'foot' || Math.abs(this.carSpeed) < 2) &&
+        this.police.activeOfficers.some(
+          (officer) =>
+            officer.state !== 'dead' && officer.position.distanceTo(playerPosition) < 3.5
+        );
       const missionResult = this.progression.update({
         position: playerPosition,
         driving: this.mode === 'drive',
         wanted: this.wanted,
-        dt
+        dt,
+        vehicleWrecked: this.mode === 'drive' && !!this.activeVehicle?.wrecked,
+        busted
       });
-      if (missionResult.completed) this.completeMission(missionResult.completed);
+      if (missionResult.setWanted !== undefined) {
+        this.wanted = Math.max(this.wanted, missionResult.setWanted);
+        this.wantedDelay = Math.max(this.wantedDelay, 15);
+      }
+      if (missionResult.stageChanged) {
+        this.saveProgress();
+        this.showToast(`STAGE CLEAR \u00b7 ${this.progression.activeObjective().toUpperCase()}`);
+        this.audio.ui();
+      }
+      if (missionResult.failed) {
+        this.failMission(missionResult.failed, missionResult.reason ?? 'MISSION FAILED');
+      } else if (missionResult.completed) {
+        this.completeMission(missionResult.completed, missionResult.stats);
+      }
       this.updateWanted(dt);
 
       if (!this.dead && this.health.hp < this.health.maxHp && this.sinceDamage > 8) {
@@ -4329,13 +4352,21 @@ export class Game {
       this.wantedDelay = 15;
     }
     this.audio.ui();
-    this.showDialogue(def.title, `${def.giverLine}\n\nOBJECTIVE: ${def.objective}`, [
-      { label: 'ACCEPT', action: () => this.closeDialogue() }
-    ]);
+    const payout = this.progression.payoutFor(def, this.occupation);
+    const respect = def.respectReward ?? Math.max(20, Math.round(def.rewardMoney / 12));
+    const clock = def.timeLimit ? `\nTIME LIMIT: ${def.timeLimit}s` : '';
+    this.showDialogue(
+      def.title,
+      `${def.giverLine}\n\nOBJECTIVE: ${this.progression.activeObjective()}\nREWARD: ₦${payout.reward.toLocaleString('en-NG')} \u00b7 +${respect} RESPECT${clock}`,
+      [{ label: 'GET MOVING', action: () => this.closeDialogue() }]
+    );
   }
 
-  private completeMission(def: MissionDef): void {
+  private completeMission(def: MissionDef, stats?: MissionCompletionStats): void {
+    const timeLeft = stats?.timeLimit ? Math.max(0, stats.timeLimit - stats.elapsed) : 0;
+    const timeBonus = Math.round(timeLeft * (def.bonusPerSecond ?? 0));
     const payout = this.progression.payoutFor(def, this.occupation);
+    payout.reward += timeBonus;
     this.money += payout.reward;
     if (payout.rewardWeapon) {
       this.weapons.unlock(payout.rewardWeapon, undefined, 0);
@@ -4349,8 +4380,28 @@ export class Game {
     }
     this.saveProgress();
     this.audio.pickup();
-    this.showToast(`MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${payout.reward}`);
-    this.setHint(`Mission complete: ${def.title}`);
+    const rating = stats?.rating ?? 3;
+    const stars = '\u2605'.repeat(rating) + '\u2606'.repeat(3 - rating);
+    this.showToast(
+      `${stars} MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${payout.reward}`
+    );
+    this.setHint(`Mission complete: ${def.title} \u00b7 respect ${this.progression.respect}`);
+  }
+
+  private failMission(def: MissionDef, reason: string): void {
+    this.saveProgress();
+    this.audio.hurt();
+    this.showDialogue('MISSION FAILED', `${def.title}\n\n${reason}`, [
+      {
+        label: 'RETRY',
+        action: () => {
+          this.closeDialogue();
+          this.startMission(def);
+        }
+      },
+      { label: 'BACK TO THE STREETS', action: () => this.closeDialogue() }
+    ]);
+    this.setHint(`${def.title} failed \u00b7 ${reason}`);
   }
 
   private damagePlayer(amount: number): void {
@@ -5064,15 +5115,16 @@ export class Game {
     this.markerTime += dt;
     const active = this.progression.active;
     const next = this.progression.nextMission();
+    const target = this.progression.objectivePosition();
 
-    if (active && active.type !== 'survive') {
+    if (active && target) {
       this.objectiveMarker.visible = true;
       this.giverMarker.visible = false;
-      this.setBeaconLetter(this.objectiveMarker, labelInitial(active.targetLabel || active.title));
+      this.setBeaconLetter(this.objectiveMarker, labelInitial(this.progression.activeTargetLabel()));
       this.objectiveMarker.position.set(
-        active.targetX,
-        this.city.groundHeightAt(active.targetX, active.targetZ),
-        active.targetZ
+        target.x,
+        this.city.groundHeightAt(target.x, target.z),
+        target.z
       );
     } else if (!active && next) {
       this.giverMarker.visible = true;
@@ -5660,6 +5712,59 @@ export class Game {
     });
   }
 
+  /* ------------------------------------------------------------- contracts */
+
+  private bindContracts(): void {
+    document.getElementById('contracts-toggle')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.openContractsBoard();
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat || event.code !== 'KeyC' || this.photoMode || this.dialogueOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      this.openContractsBoard();
+      event.preventDefault();
+    });
+  }
+
+  private openContractsBoard(): void {
+    if (this.photoMode || this.dialogueOpen || this.dead) return;
+    const active = this.progression.active;
+    const respect = this.progression.respect;
+    const lines = [
+      `RESPECT ${respect} \u00b7 finish jobs to unlock the bigger ones.`,
+      active ? `ACTIVE JOB: ${active.title}` : 'Phone jobs. Pick one and get moving.'
+    ];
+    const options: DialogueOption[] = [];
+    for (const def of this.progression.contracts) {
+      const locked = (def.requiredRespect ?? 0) > respect;
+      const done = this.progression.snapshot().missions.completedIds.includes(def.id);
+      const reward = this.progression.payoutFor(def, this.occupation).reward;
+      const detail = `${locked ? 'LOCKED \u00b7 ' : ''}${done ? 'DONE \u00b7 ' : ''}₦${reward.toLocaleString('en-NG')} \u00b7 ${def.timeLimit ?? 0}s`;
+      if (locked || done || active) {
+        lines.push(`${def.title.toUpperCase()} \u2014 ${detail}`);
+        continue;
+      }
+      lines.push(`${def.title.toUpperCase()} \u2014 ${detail}`);
+      options.push({
+        label: `ACCEPT \u00b7 ${def.title.toUpperCase()}`,
+        action: () => {
+          this.closeDialogue();
+          this.startMission(def);
+        }
+      });
+    }
+    if (!options.length && !active) lines.push('No jobs open right now. Stack respect, then come back.');
+    options.push({ label: 'CLOSE', action: () => this.closeDialogue() });
+    this.showDialogue('HUSTLE BOARD', lines.join('\n\n'), options);
+  }
+
   /* ------------------------------------------------------------- photo mode */
 
   private bindPhotoMode(): void {
@@ -6044,16 +6149,19 @@ export class Game {
       if (active) {
         if (objectivePanel) objectivePanel.style.display = '';
         this.ui.objectiveTitle.textContent = active.title.toUpperCase();
-        let body = active.objective;
+        let body = this.progression.activeObjective();
         const progress = this.progression.progressText();
         if (progress) body += ` \u00b7 ${progress}`;
         if (this.inside) body += ' \u00b7 Leave the building';
-        else if (active.type !== 'survive') {
-          const distance = Math.hypot(
-            this.player.group.position.x - active.targetX,
-            this.player.group.position.z - active.targetZ
-          );
-          body += ` \u00b7 ${Math.round(distance)}m`;
+        else {
+          const marker = this.progression.objectivePosition();
+          if (marker) {
+            const distance = Math.hypot(
+              this.player.group.position.x - marker.x,
+              this.player.group.position.z - marker.z
+            );
+            body += ` \u00b7 ${Math.round(distance)}m`;
+          }
         }
         this.ui.objectiveBody.textContent = body;
       } else if (next) {
@@ -6203,7 +6311,7 @@ export class Game {
     const activeDef = this.progression.active;
     view.objective = this.progression.objectivePosition();
     view.objectiveLetter = activeDef
-      ? labelInitial(activeDef.targetLabel || activeDef.title)
+      ? labelInitial(this.progression.activeTargetLabel())
       : null;
     view.missionActive = activeDef !== null;
     const next = this.progression.nextMission();
