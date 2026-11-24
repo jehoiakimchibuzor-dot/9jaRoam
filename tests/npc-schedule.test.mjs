@@ -4,7 +4,8 @@ import {
   pedActivityFor,
   pedDwellChance,
   pedLinePool,
-  pedSpeedScale
+  pedSpeedScale,
+  wantedReaction
 } from '../src/game/systems/NpcSchedule.ts';
 
 test('pedestrian activities follow the in-game clock and district', () => {
@@ -45,4 +46,23 @@ test('dialogue pools match the scheduled activity', () => {
   assert.ok(pedLinePool('rest', 2).some((line) => line.includes('sleep')));
   assert.ok(pedLinePool('commute', 8).some((line) => line.includes('motor park')));
   assert.ok(pedLinePool('loiter', 13).some((line) => line.includes('No rush')));
+});
+
+test('wanted reactions scale with stars and stay bounded', () => {
+  const one = wantedReaction(1);
+  const three = wantedReaction(3);
+  const five = wantedReaction(5);
+
+  assert.ok(one.pedRadius < three.pedRadius && three.pedRadius < five.pedRadius);
+  assert.ok(one.pedFleeSeconds < three.pedFleeSeconds);
+  assert.ok(one.pedSpeed < three.pedSpeed && three.pedSpeed < five.pedSpeed);
+  assert.ok(one.trafficRadius < three.trafficRadius && three.trafficRadius < five.trafficRadius);
+  assert.ok(one.trafficFactor > three.trafficFactor && three.trafficFactor > five.trafficFactor);
+  assert.ok(one.trafficSeconds < three.trafficSeconds);
+
+  assert.deepEqual(wantedReaction(Number.NaN), wantedReaction(0));
+  assert.deepEqual(wantedReaction(99), wantedReaction(5));
+  assert.deepEqual(wantedReaction(-4), wantedReaction(0));
+  assert.ok(five.pedSpeed <= 4.4);
+  assert.ok(five.trafficFactor >= 0.18);
 });

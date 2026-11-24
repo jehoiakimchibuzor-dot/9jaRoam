@@ -691,6 +691,10 @@ test('boot → walk → run → air pose → fire → drive → save → restore
           police: g.mapSnapshot.police.length
         };
 
+        // The gate checks teleport the car repeatedly; clear dispatched officers
+        // so a random spawn near the final checkpoint cannot cause a fake bust.
+        g.police.reset();
+
         place(-180, 128, 'high-bridge', 9.28, -Math.PI / 2);
         tick();
         const wrongLevel = g.progression.activeCheckpoints()[0]?.cleared === true;
@@ -717,6 +721,86 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(pursuit.gates.police).toBeGreaterThan(0);
   expect(pursuit.wrongLevel).toBe(false);
   expect(pursuit.firstGate).toBe(true);
+
+  const wantedReaction = await test.step(
+    'wanted heat scatters crowds and slows traffic without reusing mission cues',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = {
+          wanted: g.wanted,
+          wantedDelay: g.wantedDelay,
+          escapeNotified: g.escapeNotified
+        };
+        const point = g.policeRespondPoint();
+        const ped = g.pedestrians.list[0];
+        ped.dead = false;
+        ped.flee = 0;
+        ped.hitTimer = 0;
+        ped.pause = 0;
+        ped.axis = 'z';
+        ped.fixed = point.x + 2.5;
+        ped.along = point.z + 1.5;
+        ped.min = -400;
+        ped.max = 400;
+        ped.group.position.set(point.x + 2.5, g.city.groundHeightAt(point.x + 2.5, point.z + 1.5), point.z + 1.5);
+
+        const car = g.traffic.list.find((v: any) => !v.rig.wrecked);
+        car.rig.group.position.set(point.x + 4, car.rig.group.position.y, point.z + 2);
+        car.axis = 'z';
+        car.fixed = point.x + 4;
+        car.along = point.z + 2;
+        car.min = -500;
+        car.max = 500;
+        car.hesitation = 0;
+        car.hesitationFactor = 1;
+        const cruiseBefore = car.cruise;
+
+        let panics = 0;
+        let stops = 0;
+        const panicFn = g.pedestrians.panic;
+        const stopFn = g.traffic.stopNear;
+        g.pedestrians.panic = (...args: any[]) => {
+          panics += 1;
+          return panicFn.apply(g.pedestrians, args);
+        };
+        g.traffic.stopNear = (...args: any[]) => {
+          stops += 1;
+          return stopFn.apply(g.traffic, args);
+        };
+
+        g.wanted = 0;
+        g.wantedDelay = 0;
+        g.addWanted(3);
+        const result = {
+          pedFlee: ped.flee,
+          pedSpeed: ped.speed,
+          pedLine: ped.line,
+          hesitation: car.hesitation,
+          factor: car.hesitationFactor,
+          cruiseBefore,
+          cruiseAfter: car.cruise,
+          panics,
+          stops
+        };
+
+        g.pedestrians.panic = panicFn;
+        g.traffic.stopNear = stopFn;
+        g.wanted = original.wanted;
+        g.wantedDelay = original.wantedDelay;
+        g.escapeNotified = original.escapeNotified;
+        return result;
+      })
+  );
+
+  expect(wantedReaction.pedFlee).toBeGreaterThan(4);
+  expect(wantedReaction.pedSpeed).toBeGreaterThan(3.5);
+  expect(wantedReaction.pedLine).toContain('scatter');
+  expect(wantedReaction.hesitation).toBeGreaterThan(3);
+  expect(wantedReaction.factor).toBeLessThan(0.5);
+  expect(wantedReaction.cruiseAfter).toBe(wantedReaction.cruiseBefore);
+  expect(wantedReaction.panics).toBe(0);
+  expect(wantedReaction.stops).toBe(0);
 
   const storyFinale = await test.step(
     'story finale unlocks after the old chain and deducts cash when it fails',
@@ -792,6 +876,11 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       p.hitTimer = 0;
       p.pause = 0;
       p.speed = p.baseSpeed;
+      p.axis = 'z';
+      p.fixed = player.x + 2.2;
+      p.along = player.z;
+      p.min = -400;
+      p.max = 400;
       p.group.position.set(player.x + 2.2, g.city.groundHeightAt(player.x + 2.2, player.z), player.z);
       p.visible = true;
       p.group.visible = true;

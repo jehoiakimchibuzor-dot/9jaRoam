@@ -74,6 +74,9 @@ interface TrafficVehicle {
   min: number;
   max: number;
   stop: number;
+  /** Wanted-driven slow-down timer, separate from signal/obstacle stops. */
+  hesitation: number;
+  hesitationFactor: number;
   visible: boolean;
   wreckedAt: number;
   frontier?: boolean;
@@ -410,6 +413,8 @@ export class Traffic {
         min: spec.min ?? (spec.axis === 'z' ? -axisLength : X_MIN),
         max: spec.max ?? axisLength,
         stop: 0,
+        hesitation: 0,
+        hesitationFactor: 1,
         visible: true,
         wreckedAt: -1,
         frontier: spec.frontier,
@@ -579,6 +584,12 @@ export class Traffic {
           hardCap = Math.sqrt(2 * 6.5 * Math.max(0, gap));
           target = Math.min(target, Math.max(0, gap * 1.2));
         }
+      }
+
+      if (v.hesitation > 0) {
+        v.hesitation = Math.max(0, v.hesitation - dt);
+        target = Math.min(target, v.cruise * v.hesitationFactor);
+        if (v.hesitation <= 0) v.hesitationFactor = 1;
       }
 
       if (v.stop > 0) {
@@ -784,6 +795,8 @@ export class Traffic {
       entry.wreckedAt = this.elapsed;
       entry.speed = 0;
       entry.stop = 0;
+      entry.hesitation = 0;
+      entry.hesitationFactor = 1;
       this.ensureWreckSmoke(entry);
     }
     this.onWreck?.(rig.group.position.clone(), rig.group.rotation.y);
@@ -876,6 +889,8 @@ export class Traffic {
       v.max = limit;
       v.speed = v.cruise;
       v.stop = 0;
+      v.hesitation = 0;
+      v.hesitationFactor = 1;
       v.roadLayer = 'ground';
       this.place(v);
       if (this.nightMode) setVehicleNightLighting(v.rig, true);
@@ -1386,6 +1401,8 @@ export class Traffic {
     if (!entry) return;
     entry.speed = 0;
     entry.stop = 0;
+    entry.hesitation = 0;
+    entry.hesitationFactor = 1;
   }
 
   takeVehicle(rig: VehicleRig): boolean {
@@ -1402,6 +1419,27 @@ export class Traffic {
         v.rig.group.position.z - point.z
       );
       if (distance < range) v.stop = 2.5;
+    }
+  }
+
+  /**
+   * Wanted-driven hesitation: cars slow but keep rolling, and cruise speed is
+   * never changed. This is separate from stopNear() so mission cue counts stay
+   * exact and elevated/desert lane assertions remain stable.
+   */
+  hesitateNear(point: THREE.Vector3, range: number, factor: number, seconds: number): void {
+    const slowed = clamp01(Number.isFinite(factor) ? factor : 1);
+    const duration = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+    if (duration <= 0 || slowed >= 1) return;
+    for (const v of this.list) {
+      if (v.rig.wrecked) continue;
+      const distance = Math.hypot(
+        v.rig.group.position.x - point.x,
+        v.rig.group.position.z - point.z
+      );
+      if (distance >= range) continue;
+      v.hesitation = Math.max(v.hesitation, duration);
+      v.hesitationFactor = Math.min(v.hesitationFactor, slowed);
     }
   }
 

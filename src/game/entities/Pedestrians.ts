@@ -557,6 +557,25 @@ export class Pedestrians {
     }
   }
 
+  /**
+   * Wanted-driven crowd reaction. It reuses the existing flee fields but stays
+   * separate from panic(), which mission cues count exactly.
+   */
+  reactToWanted(at: THREE.Vector3, radius: number, seconds: number, speed: number): number {
+    let reacted = 0;
+    for (const p of this.list) {
+      if (p.dead) continue;
+      const dx = p.group.position.x - at.x;
+      const dz = p.group.position.z - at.z;
+      if (Math.hypot(dx, dz) > radius) continue;
+      this.fleeFrom(p, at, seconds);
+      p.speed = Math.max(p.speed, speed);
+      p.line = 'Police dey come, make we scatter!';
+      reacted += 1;
+    }
+    return reacted;
+  }
+
   punchNear(
     at: THREE.Vector3,
     forward: THREE.Vector3,

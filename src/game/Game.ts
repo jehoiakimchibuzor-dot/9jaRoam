@@ -70,6 +70,7 @@ import {
   WEAPON_PRICES,
   missionRatingMultiplier
 } from './systems/ProgressionSystem';
+import { wantedReaction } from './systems/NpcSchedule';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
 import { RemotePlayers } from './entities/RemotePlayers';
@@ -4686,6 +4687,7 @@ export class Game {
     this.wantedDelay = Math.max(this.wantedDelay, delay);
     this.police.alert(this.policeRespondPoint());
     this.escapeNotified = false;
+    this.applyWantedReaction(this.wanted);
   }
 
   private addWanted(amount: number): void {
@@ -4694,6 +4696,25 @@ export class Game {
     this.wantedDelay = 8;
     this.police.alert(this.policeRespondPoint());
     this.escapeNotified = false;
+    this.applyWantedReaction(this.wanted);
+  }
+
+  /** Wanted stars scatter nearby crowds and make nearby traffic hesitate. */
+  private applyWantedReaction(wanted: number): void {
+    const point = this.policeRespondPoint();
+    const reaction = wantedReaction(wanted);
+    this.pedestrians.reactToWanted(
+      point,
+      reaction.pedRadius,
+      reaction.pedFleeSeconds,
+      reaction.pedSpeed
+    );
+    this.traffic.hesitateNear(
+      point,
+      reaction.trafficRadius,
+      reaction.trafficFactor,
+      reaction.trafficSeconds
+    );
   }
 
   /** One-shot world reactions attached to a mission stage, e.g. a crowd fleeing. */

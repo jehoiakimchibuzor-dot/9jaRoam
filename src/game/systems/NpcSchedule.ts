@@ -11,6 +11,9 @@ const MARKET_DISTRICTS = /market|motor|garage|station|terminal|stop/i;
 const NIGHT_DISTRICTS = /sabon gari|onyx|velvet|shrine|club/i;
 const QUIET_DISTRICTS = /gra|estate|hospital|home|school/i;
 
+const clamp = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(max, value));
+
 const normalizedHour = (hour: number): number => {
   if (!Number.isFinite(hour)) return 12;
   return ((hour % 24) + 24) % 24;
@@ -108,4 +111,33 @@ export function pedLinePool(activity: PedActivity, hour: number): readonly strin
     default:
       return COMMUTE_LINES;
   }
+}
+
+export interface WantedReaction {
+  pedRadius: number;
+  pedFleeSeconds: number;
+  pedSpeed: number;
+  trafficRadius: number;
+  trafficFactor: number;
+  trafficSeconds: number;
+}
+
+/**
+ * Wanted stars scale one crowd scatter and one traffic hesitation. These are
+ * new reaction paths, separate from mission cues, so cue call counts stay exact.
+ */
+export function wantedReaction(wanted: number): WantedReaction {
+  const stars = clamp(
+    Number.isFinite(wanted) ? Math.floor(wanted) : 0,
+    0,
+    5
+  );
+  return {
+    pedRadius: 12 + stars * 4,
+    pedFleeSeconds: 2.2 + stars * 0.8,
+    pedSpeed: clamp(2.6 + stars * 0.35, 2.6, 4.4),
+    trafficRadius: 14 + stars * 5,
+    trafficFactor: clamp(0.78 - stars * 0.12, 0.18, 0.78),
+    trafficSeconds: 2 + stars * 0.6
+  };
 }
