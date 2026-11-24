@@ -186,7 +186,13 @@ export interface City {
   /** The Kano river cutting the east side of the map. Null-safe bounds set. */
   river: { minX: number; maxX: number; minZ: number; maxZ: number; surfaceY: number };
   /** Water surface height at a point, or null when on dry land. */
-  waterAt(x: number, z: number, axis?: 'x' | 'z', referenceY?: number): number | null;
+  waterAt(
+    x: number,
+    z: number,
+    axis?: 'x' | 'z',
+    referenceY?: number,
+    layer?: RoadLayer
+  ): number | null;
   /** Animates water, boats and river traffic. */
   update(dt: number): void;
   /** Turns the city's window lights and rooftop beacons on at night. */
@@ -195,27 +201,62 @@ export interface City {
   groundHeightAt(x: number, z: number, axis?: 'x' | 'z', referenceY?: number): number;
   /** Height of an elevated road at a point, optionally for its travel axis. */
   deckHeightAt(x: number, z: number, axis?: 'x' | 'z', referenceY?: number): number;
+  /** Layer-aware surface for vehicles; use this instead of snapping to any deck. */
+  roadSurfaceAt(
+    x: number,
+    z: number,
+    axis: 'x' | 'z',
+    layer: RoadLayer
+  ): RoadSurfaceSample;
   districtAt(x: number, z: number): string;
 }
 
 export function constrainVehicleToBridge(
   position: THREE.Vector3,
   halfWidthX: number,
-  halfWidthZ: number
+  halfWidthZ: number,
+  layer: RoadLayer = 'ground'
 ): void {
-  const highBridgeRailZ = CROSS_HALF + 3;
-  for (const crossing of HIGH_BRIDGE_CROSSINGS) {
-    const deckY = highBridgeDeckY(position.x, crossing);
+  // Guardrails follow the committed layer, not the current height. A car under
+  // a flyover may be physically close to the deck but must never inherit its
+  // rails; a car on the deck must keep them even while crossing another road.
+  if (layer === 'high-bridge') {
+    const highBridgeRailZ = CROSS_HALF + 3;
+    for (const crossing of HIGH_BRIDGE_CROSSINGS) {
+      if (
+        highBridgeDeckY(position.x, crossing) <= 0 ||
+        Math.abs(position.z - crossing) > highBridgeRailZ + halfWidthZ
+      ) continue;
+      const maxOffset = highBridgeRailZ - 0.1 - halfWidthZ;
+      position.z = crossing + Math.sign(position.z - crossing || 1) *
+        Math.min(Math.abs(position.z - crossing), maxOffset);
+      return;
+    }
+  }
+
+  if (layer === 'causeway') {
+    const mainCausewayY = causewayDeckY(CAUSEWAY_X, position.z);
     if (
-      deckY <= 0 ||
-      Math.abs(position.y - deckY) > 1.25 ||
-      Math.abs(position.z - crossing) > highBridgeRailZ + halfWidthZ
-    ) continue;
-    const maxOffset = highBridgeRailZ - 0.1 - halfWidthZ;
-    position.z = crossing + Math.sign(position.z - crossing || 1) *
-      Math.min(Math.abs(position.z - crossing), maxOffset);
+      mainCausewayY > 0 &&
+      Math.abs(position.x - CAUSEWAY_X) <= CAUSEWAY_HALF_W + halfWidthX
+    ) {
+      const maxOffset = CAUSEWAY_HALF_W - 0.5 - halfWidthX;
+      position.x = CAUSEWAY_X + Math.sign(position.x - CAUSEWAY_X || 1) *
+        Math.min(Math.abs(position.x - CAUSEWAY_X), maxOffset);
+    }
+    for (const approachZ of CAUSEWAY_APPROACH_ZS) {
+      if (
+        causewayDeckY(position.x, approachZ) <= 0 ||
+        Math.abs(position.z - approachZ) > CAUSEWAY_HALF_W + halfWidthZ
+      ) continue;
+      const maxOffset = CAUSEWAY_HALF_W - 0.5 - halfWidthZ;
+      position.z = approachZ + Math.sign(position.z - approachZ || 1) *
+        Math.min(Math.abs(position.z - approachZ), maxOffset);
+    }
     return;
   }
+
+  if (layer !== 'ground') return;
 
   if (
     position.x >= WEST_DISTRICT_MAX_X &&
@@ -244,29 +285,6 @@ export function constrainVehicleToBridge(
       position.z = crossing + Math.sign(position.z - crossing || 1) *
         Math.min(Math.abs(position.z - crossing), maxOffset);
     }
-  }
-
-  const mainCausewayY = causewayDeckY(CAUSEWAY_X, position.z);
-  if (
-    mainCausewayY > 0 &&
-    Math.abs(position.y - mainCausewayY) <= 1.25 &&
-    Math.abs(position.x - CAUSEWAY_X) <= CAUSEWAY_HALF_W + halfWidthX
-  ) {
-    const maxOffset = CAUSEWAY_HALF_W - 0.5 - halfWidthX;
-    position.x = CAUSEWAY_X + Math.sign(position.x - CAUSEWAY_X || 1) *
-      Math.min(Math.abs(position.x - CAUSEWAY_X), maxOffset);
-  }
-
-  for (const approachZ of CAUSEWAY_APPROACH_ZS) {
-    const approachY = causewayDeckY(position.x, approachZ);
-    if (
-      approachY <= 0 ||
-      Math.abs(position.y - approachY) > 1.25 ||
-      Math.abs(position.z - approachZ) > CAUSEWAY_HALF_W + halfWidthZ
-    ) continue;
-    const maxOffset = CAUSEWAY_HALF_W - 0.5 - halfWidthZ;
-    position.z = approachZ + Math.sign(position.z - approachZ || 1) *
-      Math.min(Math.abs(position.z - approachZ), maxOffset);
   }
 }
 
@@ -483,6 +501,9 @@ const MOUNTAIN_PASS_POINTS: Array<[number, number]> = [
 
 /** Lake Chad crossing: flat 7.5 m deck with 40 m ramps at each shore. */
 const LAKE_DECK_Y = 7.5;
+export const LAKE_FLYOVER_X = 1000;
+export const LAKE_FLYOVER_START_Z = 620;
+export const LAKE_FLYOVER_END_Z = 1380;
 function lakeBridgeHeightAt(_x: number, z: number): number {
   const north = LAKE_CZ + LAKE_RZ + 40;
   const south = LAKE_CZ - LAKE_RZ - 40;
@@ -520,8 +541,12 @@ const SCENIC_ROADS: ScenicRoad[] = [
 ];
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
-function scenicRoadHeightAt(x: number, z: number): number | null {
-  for (const road of SCENIC_ROADS) {
+function scenicRoadHeightAt(
+  x: number,
+  z: number,
+  roads: readonly ScenicRoad[] = SCENIC_ROADS
+): number | null {
+  for (const road of roads) {
     if (
       x < road.minX - road.halfWidth || x > road.maxX + road.halfWidth ||
       z < road.minZ - road.halfWidth || z > road.maxZ + road.halfWidth
@@ -715,6 +740,130 @@ function bridgeDeckYAt(
 
   return Math.max(selectedCausewayY, highBridgeY);
 }
+
+// --- Explicit road layers -------------------------------------------------
+// Deck height alone cannot say whether a car is *on* a flyover or passing
+// underneath it. These helpers give every elevated ribbon an entry zone and a
+// persistent layer id, so vehicles only change level at a visible ramp foot.
+export type RoadLayer = 'ground' | 'causeway' | 'high-bridge' | 'lake-flyover';
+
+export interface RoadSurfaceSample {
+  height: number;
+  layer: RoadLayer;
+  onDeck: boolean;
+}
+
+function inBand(value: number, min: number, max: number): boolean {
+  return value >= min && value <= max;
+}
+
+/** Height of the Lake Chad flyover ribbon, or null off its bridge deck. */
+export function lakeFlyoverHeightAt(x: number, z: number): number | null {
+  if (Math.abs(x - LAKE_FLYOVER_X) > SCENIC_ROADS[2].halfWidth) return null;
+  if (!inBand(z, LAKE_FLYOVER_START_Z, LAKE_FLYOVER_END_Z)) return null;
+  return lakeBridgeHeightAt(x, z) + 0.08;
+}
+
+function causewayRampFootAt(x: number, z: number): boolean {
+  return CAUSEWAY_APPROACH_ZS.some((approachZ) =>
+    Math.abs(z - approachZ) <= CAUSEWAY_HALF_W * 0.55 &&
+    (
+      inBand(x, WEST_DISTRICT_MAX_X - 1, WEST_DISTRICT_MAX_X + 5) ||
+      inBand(x, WEST_SHORE_X - 5, WEST_SHORE_X + 1)
+    )
+  );
+}
+
+function highBridgeRampFootAt(x: number, z: number): boolean {
+  return HIGH_BRIDGE_CROSSINGS.some((crossing) =>
+    Math.abs(z - crossing) <= CROSS_HALF * 0.55 &&
+    (
+      inBand(x, HIGH_BRIDGE_WEST_END_X - 1, HIGH_BRIDGE_WEST_END_X + 5) ||
+      inBand(x, HIGH_BRIDGE_EAST_END_X - 5, HIGH_BRIDGE_EAST_END_X + 1)
+    )
+  );
+}
+
+function lakeRampFootAt(x: number, z: number): boolean {
+  return Math.abs(x - LAKE_FLYOVER_X) <= 5 &&
+    (
+      inBand(z, LAKE_FLYOVER_START_Z - 1, LAKE_FLYOVER_START_Z + 5) ||
+      inBand(z, LAKE_FLYOVER_END_Z - 5, LAKE_FLYOVER_END_Z + 1)
+    );
+}
+
+/** Best guess for a restored vehicle that has no saved road-layer state. */
+export function inferRoadLayer(x: number, z: number, referenceY: number): RoadLayer {
+  if (!Number.isFinite(referenceY) || referenceY < 1.5) return 'ground';
+  const candidates: Array<{ layer: RoadLayer; height: number }> = [];
+  if (causewayDeckY(x, z) > 0 && onCauseway(x, z)) {
+    candidates.push({ layer: 'causeway', height: causewayDeckY(x, z) });
+  }
+  if (highBridgeDeckY(x, z) > 0) {
+    candidates.push({ layer: 'high-bridge', height: highBridgeDeckY(x, z) });
+  }
+  const lakeY = lakeFlyoverHeightAt(x, z);
+  if (lakeY !== null) candidates.push({ layer: 'lake-flyover', height: lakeY });
+  if (!candidates.length) return 'ground';
+  candidates.sort(
+    (a, b) => Math.abs(a.height - referenceY) - Math.abs(b.height - referenceY)
+  );
+  const best = candidates[0];
+  return Math.abs(best.height - referenceY) <= 1.5 ? best.layer : 'ground';
+}
+
+/**
+ * Resolve the surface under a vehicle while preserving its elevated layer.
+ * An elevated deck is only selectable when the vehicle is already on that
+ * layer, or when it enters through the ramp foot aligned with the deck axis.
+ * Vehicle height is deliberately ignored here: proximity to a deck is exactly
+ * what used to teleport cars from under a flyover onto it.
+ */
+export function resolveRoadSurface(
+  x: number,
+  z: number,
+  axis: 'x' | 'z',
+  previousLayer: RoadLayer,
+  baseHeight: number
+): RoadSurfaceSample {
+  const ground: RoadSurfaceSample = { height: baseHeight, layer: 'ground', onDeck: false };
+  const layer = previousLayer ?? 'ground';
+
+  const causewayY = causewayDeckY(x, z);
+  if (causewayY > 0 && onCauseway(x, z)) {
+    const stays = layer === 'causeway';
+    const enters = layer === 'ground' && axis === 'x' && causewayRampFootAt(x, z);
+    if (stays || enters) {
+      return { height: causewayY, layer: 'causeway', onDeck: causewayY > 1.5 };
+    }
+  }
+
+  const highBridgeY = highBridgeDeckY(x, z);
+  const highBridgeFoot = highBridgeRampFootAt(x, z);
+  // The west ramp starts at height 0, so the usual `height > 0` guard would
+  // refuse to commit the layer exactly where a driver turns onto the bridge.
+  // The east end has no such exemption: crossing it releases the car to road.
+  const atWestFoot = highBridgeFoot && x <= HIGH_BRIDGE_WEST_END_X;
+  if (highBridgeY > 0 || atWestFoot) {
+    const stays = layer === 'high-bridge';
+    const enters = layer === 'ground' && axis === 'x' && highBridgeFoot;
+    if (stays || enters) {
+      return { height: highBridgeY, layer: 'high-bridge', onDeck: highBridgeY > 1.5 };
+    }
+  }
+
+  const lakeY = lakeFlyoverHeightAt(x, z);
+  if (lakeY !== null) {
+    const stays = layer === 'lake-flyover';
+    const enters = layer === 'ground' && axis === 'z' && lakeRampFootAt(x, z);
+    if (stays || enters) {
+      return { height: lakeY, layer: 'lake-flyover', onDeck: lakeY > 1.5 };
+    }
+  }
+
+  return ground;
+}
+
 /** Width of the avenue/ring road nearest to an x coordinate. */
 export function roadHalfFor(x: number): number {
   const ax = Math.abs(x);
@@ -5677,6 +5826,78 @@ export function createCity(): City {
     { name: 'Katsina State', x: -330, z: -1000, radius: 340 }
   ];
 
+  /**
+   * Ground surface used by both normal queries and the vehicle layer resolver.
+   * `excludeElevated` strips pedestrian bridges and all drivable decks so a
+   * car under a flyover gets the road below, never the deck above it.
+   */
+  const computeGroundHeight = (
+    x: number,
+    z: number,
+    axis?: 'x' | 'z',
+    referenceY?: number,
+    excludeElevated = false
+  ): number => {
+    for (const station of railStations) {
+      if (
+        Math.abs(x - station.accessX) <= SUBWAY_STAIR_HALF_WIDTH &&
+        z >= station.z + SUBWAY_STAIR_BOTTOM_Z_OFFSET &&
+        z <= station.accessZ
+      ) {
+        const progress = (station.accessZ - z) / (station.accessZ - station.z - SUBWAY_STAIR_BOTTOM_Z_OFFSET);
+        return progress * SUBWAY_PLATFORM_HEIGHT;
+      }
+      if (
+        referenceY !== undefined &&
+        referenceY < -3.5 &&
+        x >= station.x - 10 &&
+        x <= station.accessX + SUBWAY_STAIR_HALF_WIDTH &&
+        Math.abs(z - station.z) <= 13
+      ) return SUBWAY_PLATFORM_HEIGHT;
+    }
+    if (!excludeElevated) {
+      const travelAxis = axis ?? 'z';
+      const bridge = footbridgeHeightAt(x, z);
+      if (
+        bridge > 0 &&
+        referenceY !== undefined &&
+        Math.abs(bridge - referenceY) <= 0.75
+      ) return bridge;
+      const deck = bridgeDeckYAt(x, z, travelAxis, referenceY);
+      if (deck > 0) return deck;
+    }
+    const scenic = excludeElevated
+      ? scenicRoadHeightAt(x, z, [SCENIC_ROADS[0]])
+      : scenicRoadHeightAt(x, z);
+    if (scenic !== null) return scenic;
+    if (
+      inPlateau(x, z) ||
+      (x >= SAVANNA_MIN_X && x <= SAVANNA_MAX_X && z >= SAVANNA_MIN_Z && z <= SAVANNA_MAX_Z) ||
+      (x >= DUNES_MIN_X && x <= DUNES_MAX_X && z >= DUNES_MIN_Z && z <= DUNES_MAX_Z)
+    ) return terrainHeightAt(x, z);
+    if (inLakeChad(x, z)) return LAKE_BOTTOM_Y;
+    if (onCrossBayBridge(x, z)) return 0.08;
+    if (isRoadAt(x, z)) return 0;
+    if (
+      x >= DESERT_HIGHWAY_START_X &&
+      x <= DESERT_HIGHWAY_END_X + 60 &&
+      Math.abs(z) <= half + GROUND_EXTRA
+    ) return 0;
+    if (onJettyDeck(x, z)) return 0.16;
+    if (x < WEST_SHORE_X) {
+      return x >= WEST_DISTRICT_MIN_X && x <= WEST_DISTRICT_MAX_X
+        ? SIDEWALK_TOP
+        : OCEAN_SURFACE_Y;
+    }
+    const d = Math.max(Math.abs(x), Math.abs(z));
+    if (
+      d > WORLD_HALF_X + 140 &&
+      d < OCEAN_EDGE &&
+      !inAirportGrounds(x, z)
+    ) return OCEAN_SURFACE_Y;
+    return SIDEWALK_TOP;
+  };
+
   const city: City = {
     group,
     colliders,
@@ -5715,12 +5936,24 @@ export function createCity(): City {
       maxZ: half,
       surfaceY: RIVER_SURFACE_Y
     },
-    waterAt: (x: number, z: number, axis?: 'x' | 'z', referenceY?: number) => {
+    waterAt: (
+      x: number,
+      z: number,
+      axis?: 'x' | 'z',
+      referenceY?: number,
+      layer?: RoadLayer
+    ) => {
       // The inland sea, and dry land of the new states, take priority over ocean.
-      // The elevated flyover stays dry even where it crosses the water.
+      // Only a car committed to the flyover layer stays dry above the water.
       if (inLakeChad(x, z)) {
-        const scenic = scenicRoadHeightAt(x, z);
-        return scenic !== null && scenic > LAKE_SURFACE_Y + 0.5 ? null : LAKE_SURFACE_Y;
+        const flyover = lakeFlyoverHeightAt(x, z);
+        const onFlyover =
+          flyover !== null &&
+          (
+            layer === 'lake-flyover' ||
+            (referenceY !== undefined && Math.abs(flyover - referenceY) <= 1.25)
+          );
+        return onFlyover ? null : LAKE_SURFACE_Y;
       }
       if (
         inPlateau(x, z) ||
@@ -5741,9 +5974,13 @@ export function createCity(): City {
         return RIVER_SURFACE_Y;
       }
       // Elevated bridge decks stay dry while the water remains below them.
+      // A ground-layer vehicle under the same deck is still over water.
+      const deckAtVehicle = layer === undefined || layer !== 'ground'
+        ? bridgeDeckYAt(x, z, axis ?? 'z', referenceY)
+        : 0;
       if (
         x < WEST_SHORE_X &&
-        bridgeDeckYAt(x, z, axis ?? 'z', referenceY) === 0 &&
+        deckAtVehicle === 0 &&
         !isRoadAt(x, z, false) &&
         !onCrossBayBridge(x, z) &&
         !(x >= WEST_DISTRICT_MIN_X && x <= WEST_DISTRICT_MAX_X)
@@ -5790,67 +6027,15 @@ export function createCity(): City {
       nightLights.visible = enabled;
     },
     isRoad: isRoadAt,
-    groundHeightAt: (x: number, z: number, axis?: 'x' | 'z', referenceY?: number) => {
-      for (const station of railStations) {
-        if (
-          Math.abs(x - station.accessX) <= SUBWAY_STAIR_HALF_WIDTH &&
-          z >= station.z + SUBWAY_STAIR_BOTTOM_Z_OFFSET &&
-          z <= station.accessZ
-        ) {
-          const progress = (station.accessZ - z) / (station.accessZ - station.z - SUBWAY_STAIR_BOTTOM_Z_OFFSET);
-          return progress * SUBWAY_PLATFORM_HEIGHT;
-        }
-        if (
-          referenceY !== undefined &&
-          referenceY < -3.5 &&
-          x >= station.x - 10 &&
-          x <= station.accessX + SUBWAY_STAIR_HALF_WIDTH &&
-          Math.abs(z - station.z) <= 13
-        ) return SUBWAY_PLATFORM_HEIGHT;
-      }
-      const travelAxis = axis ?? 'z';
-      const bridge = footbridgeHeightAt(x, z);
-      if (
-        bridge > 0 &&
-        referenceY !== undefined &&
-        Math.abs(bridge - referenceY) <= 0.75
-      ) return bridge;
-      const deck = bridgeDeckYAt(x, z, travelAxis, referenceY);
-      if (deck > 0) return deck;
-      // Mountain pass and Lake Chad flyover ribbons.
-      const scenic = scenicRoadHeightAt(x, z);
-      if (scenic !== null) return scenic;
-      // Expansion states are dry land with their own heightfield. Return even
-      // a zero height here so flat region edges don't fall through to ocean.
-      if (
-        inPlateau(x, z) ||
-        (x >= SAVANNA_MIN_X && x <= SAVANNA_MAX_X && z >= SAVANNA_MIN_Z && z <= SAVANNA_MAX_Z) ||
-        (x >= DUNES_MIN_X && x <= DUNES_MAX_X && z >= DUNES_MIN_Z && z <= DUNES_MAX_Z)
-      ) return terrainHeightAt(x, z);
-      if (inLakeChad(x, z)) return LAKE_BOTTOM_Y;
-      if (onCrossBayBridge(x, z)) return 0.08;
-      if (isRoadAt(x, z)) return 0;
-      if (
-        x >= DESERT_HIGHWAY_START_X &&
-        x <= DESERT_HIGHWAY_END_X + 60 &&
-        Math.abs(z) <= half + GROUND_EXTRA
-      ) return 0;
-      if (onJettyDeck(x, z)) return 0.16;
-      if (x < WEST_SHORE_X) {
-        return x >= WEST_DISTRICT_MIN_X && x <= WEST_DISTRICT_MAX_X
-          ? SIDEWALK_TOP
-          : OCEAN_SURFACE_Y;
-      }
-      // Ocean: water surface for swimming beyond the ground edge. The airport
-      // apron is dry land even though it sits past the nominal world edge.
-      const d = Math.max(Math.abs(x), Math.abs(z));
-      if (
-        d > WORLD_HALF_X + 140 &&
-        d < OCEAN_EDGE &&
-        !inAirportGrounds(x, z)
-      ) return OCEAN_SURFACE_Y;
-      return SIDEWALK_TOP;
-    },
+    groundHeightAt: (x: number, z: number, axis?: 'x' | 'z', referenceY?: number) =>
+      computeGroundHeight(x, z, axis, referenceY),
+    roadSurfaceAt: (x, z, axis, layer) => resolveRoadSurface(
+      x,
+      z,
+      axis,
+      layer,
+      computeGroundHeight(x, z, axis, undefined, true)
+    ),
     deckHeightAt: bridgeDeckYAt,
     districtAt: (x: number, z: number) => {
       let best = districts[0];

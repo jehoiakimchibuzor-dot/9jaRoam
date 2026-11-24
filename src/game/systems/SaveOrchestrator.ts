@@ -3,6 +3,7 @@ import type { WeaponInventorySnapshot } from '../combat/Weapons.ts';
 import { isPlayerAppearance, type PlayerAppearance } from '../entities/PlayerAppearance.ts';
 import type { VehicleRig } from '../entities/Vehicle.ts';
 import type { MissionProgressSnapshot } from '../missions/Missions.ts';
+import type { RoadLayer } from '../world/City.ts';
 import { decideCloudLoad, decideCloudWrite, isValidSavedAt, nextCloudSavedAt } from './CloudSaveConflict.ts';
 import { readCloudSave, writeCloudSave } from './CloudProgressService.ts';
 import { bankBalanceKey, migrateLegacySaveKeys, progressSaveKey, type SaveKeyStorage } from './SaveKeys.ts';
@@ -23,6 +24,8 @@ export interface SavedVehicleState {
   kind?: VehicleRig['kind'];
   label?: string;
   speed?: number;
+  /** Committed road level, so a restored car cannot snap through a flyover. */
+  roadLayer?: RoadLayer;
   fuel?: number;
   maxFuel?: number;
   health?: number;
@@ -97,6 +100,15 @@ export function vehicleSignature(vehicle: VehicleRig): string {
   return vehicle.kind ?? vehicle.access?.label ?? 'vehicle';
 }
 
+function parseRoadLayer(value: unknown): RoadLayer | undefined {
+  return value === 'ground' ||
+    value === 'causeway' ||
+    value === 'high-bridge' ||
+    value === 'lake-flyover'
+    ? value
+    : undefined;
+}
+
 export function vehicleStateFromRig(vehicle: VehicleRig, carSpeed: number): SavedVehicleState {
   const id = vehicle.group.userData.saveId;
   return {
@@ -107,6 +119,7 @@ export function vehicleStateFromRig(vehicle: VehicleRig, carSpeed: number): Save
     kind: vehicle.kind,
     label: vehicle.access?.label,
     speed: roundSaved(carSpeed),
+    roadLayer: parseRoadLayer(vehicle.group.userData.roadLayer),
     fuel: roundSaved(vehicle.fuel ?? vehicle.maxFuel ?? 100),
     maxFuel: roundSaved(vehicle.maxFuel ?? 100),
     health: vehicle.health === undefined ? undefined : roundSaved(vehicle.health),
@@ -138,6 +151,7 @@ export function parseSavedVehicleState(value: unknown): SavedVehicleState | null
     kind,
     label: typeof raw.label === 'string' ? raw.label : undefined,
     speed: optionalNumber(raw.speed),
+    roadLayer: parseRoadLayer(raw.roadLayer),
     fuel: optionalNumber(raw.fuel),
     maxFuel: optionalNumber(raw.maxFuel),
     health: optionalNumber(raw.health),

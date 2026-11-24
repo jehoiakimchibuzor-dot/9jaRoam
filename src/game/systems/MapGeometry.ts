@@ -13,6 +13,13 @@ export interface MapPalette {
   lake: string;
   building: string;
   road: string;
+  /** Elevated decks and their approach ramps read separately from street grid. */
+  elevatedRoad: string;
+  rampRoad: string;
+  raceRoute: string;
+  raceGate: string;
+  raceGateActive: string;
+  raceGateCleared: string;
   scenic: string;
   labelBg: string;
   labelFg: string;
@@ -26,6 +33,8 @@ export interface MapPalette {
   miniBuilding: string;
   miniRoadMajor: string;
   miniRoad: string;
+  miniElevatedRoad: string;
+  miniRampRoad: string;
   miniBridge: string;
   miniScenic: string;
   miniCentre: string;
@@ -46,6 +55,12 @@ export const DARK_MAP_PALETTE: MapPalette = {
   lake: '#2c6f85',
   building: '#39443f',
   road: '#555d62',
+  elevatedRoad: '#d2a44a',
+  rampRoad: 'rgba(255, 210, 74, 0.62)',
+  raceRoute: 'rgba(255, 210, 74, 0.72)',
+  raceGate: '#12191c',
+  raceGateActive: '#ffd24a',
+  raceGateCleared: '#55e18c',
   scenic: '#6c757a',
   labelBg: 'rgba(17, 26, 29, 0.76)',
   labelFg: 'rgba(235, 231, 211, 0.82)',
@@ -59,6 +74,8 @@ export const DARK_MAP_PALETTE: MapPalette = {
   miniBuilding: '#243230',
   miniRoadMajor: '#5b6168',
   miniRoad: '#4d535a',
+  miniElevatedRoad: '#ffd24a',
+  miniRampRoad: 'rgba(255, 210, 74, 0.72)',
   miniBridge: '#4d8da8',
   miniScenic: '#606a70',
   miniCentre: '#c9b35c',
@@ -79,6 +96,12 @@ export const LIGHT_MAP_PALETTE: MapPalette = {
   lake: '#82bdcf',
   building: '#8a8d7e',
   road: '#b6ae98',
+  elevatedRoad: '#9a6a12',
+  rampRoad: 'rgba(138, 90, 10, 0.65)',
+  raceRoute: 'rgba(138, 90, 10, 0.78)',
+  raceGate: '#fffdf8',
+  raceGateActive: '#8a5a0a',
+  raceGateCleared: '#167a45',
   scenic: '#8e9688',
   labelBg: 'rgba(255, 253, 248, 0.96)',
   labelFg: '#101713',
@@ -92,6 +115,8 @@ export const LIGHT_MAP_PALETTE: MapPalette = {
   miniBuilding: '#8a8d7e',
   miniRoadMajor: '#b6ae98',
   miniRoad: '#cbc3ae',
+  miniElevatedRoad: '#8a5a0a',
+  miniRampRoad: 'rgba(138, 90, 10, 0.72)',
   miniBridge: '#5f9db0',
   miniScenic: '#8e9688',
   miniCentre: '#8a5a0a',

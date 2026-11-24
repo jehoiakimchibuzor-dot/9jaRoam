@@ -439,6 +439,116 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(drive.mode).toBe('drive');
   expect(drive.active).toBe(true);
 
+  const race = await test.step('flyover race stages at the gate, runs the lights and exits the deck', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const raceDef = g.progression.contracts.find((def: any) => def.id === 'contract-flyover-run');
+      const car = g.activeVehicle as any;
+      const place = (x: number, y: number, layer: string, yaw = Math.PI / 2) => {
+        car.group.position.set(x, y, 132.5);
+        car.group.userData.roadLayer = layer;
+        g.playerRoadLayer = layer;
+        g.carYaw = yaw;
+        g.carSpeed = 0;
+      };
+      const tick = () => g.update(1 / 60);
+
+      // The resolver must ignore deck proximity and follow committed layers.
+      const layers = {
+        underBoth: g.city.roadSurfaceAt(-344, 132.5, 'x', 'ground').layer,
+        highFoot: g.city.roadSurfaceAt(-480, 132.5, 'x', 'ground').layer,
+        highMid: g.city.roadSurfaceAt(-326, 132.5, 'x', 'high-bridge'),
+        highExit: g.city.roadSurfaceAt(-136, 132.5, 'x', 'high-bridge').layer,
+        causewayFoot: g.city.roadSurfaceAt(-413, -488, 'x', 'ground').layer,
+        causewayDeck: g.city.roadSurfaceAt(-344, -488, 'x', 'causeway'),
+        lakeDeck: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover'),
+        lakeGround: g.city.roadSurfaceAt(1000, 1000, 'z', 'ground').layer
+      };
+
+      g.startMission(raceDef);
+      // Stay outside gate 1's radius so the lights are armed by the next
+      // crossing, not by simply being placed on the grid.
+      place(-492, 0, 'ground');
+      tick();
+      const staged = {
+        hudVisible: document.getElementById('race-hud')!.hidden === false,
+        countdown: document.getElementById('race-countdown')!.textContent,
+        gate: document.getElementById('race-gate')!.textContent,
+        status: g.progression.activeRaceStatus(),
+        mapGates: g.mapSnapshot.raceCheckpoints.length
+      };
+
+      place(-480, 0, 'ground', -Math.PI / 2);
+      tick();
+      const wrongWayStatus = g.progression.activeRaceStatus();
+
+      place(-480, 0, 'ground');
+      tick();
+      const started = {
+        status: g.progression.activeRaceStatus(),
+        countdown: document.getElementById('race-countdown')!.textContent,
+        layer: car.group.userData.roadLayer
+      };
+
+      for (let i = 0; i < 190; i += 1) tick();
+      const lit = {
+        status: g.progression.activeRaceStatus(),
+        elapsed: g.progression.activeStats().elapsed
+      };
+
+      place(-413, 9.28, 'high-bridge');
+      tick();
+      const onDeckY = car.group.position.y;
+      place(-326, 9.28, 'high-bridge');
+      tick();
+      const midDeckY = car.group.position.y;
+      place(-180, 3.9, 'high-bridge');
+      tick();
+      place(-136, 0, 'high-bridge');
+      tick();
+      const finished = {
+        active: g.progression.active?.id ?? null,
+        best: g.progression.bestTimeFor(raceDef.id),
+        hudHidden: document.getElementById('race-hud')!.hidden,
+        layer: car.group.userData.roadLayer,
+        y: car.group.position.y
+      };
+
+      return { layers, staged, wrongWayStatus, started, lit, onDeckY, midDeckY, finished };
+    }));
+
+  expect(race.layers.underBoth).toBe('ground');
+  expect(race.layers.highFoot).toBe('high-bridge');
+  expect(race.layers.highMid.layer).toBe('high-bridge');
+  expect(race.layers.highMid.height).toBeGreaterThan(9);
+  expect(race.layers.highExit).toBe('ground');
+  expect(race.layers.causewayFoot).toBe('causeway');
+  expect(race.layers.causewayDeck.layer).toBe('causeway');
+  expect(race.layers.causewayDeck.height).toBeGreaterThan(4);
+  expect(race.layers.lakeDeck.layer).toBe('lake-flyover');
+  expect(race.layers.lakeDeck.height).toBeGreaterThan(7);
+  expect(race.layers.lakeGround).toBe('ground');
+
+  expect(race.staged.hudVisible).toBe(true);
+  expect(race.staged.countdown).toBe('START');
+  expect(race.staged.gate).toBe('GATE 1/5');
+  expect(race.staged.status).toBe('staging');
+  expect(race.staged.mapGates).toBe(5);
+  expect(race.wrongWayStatus).toBe('staging');
+  expect(race.started.status).toBe('countdown');
+  expect(race.started.layer).toBe('high-bridge');
+  expect(race.lit.status).toBe('running');
+  // 190 frames cover the 3-second countdown plus a few frames of racing.
+  expect(race.lit.elapsed).toBeGreaterThan(0);
+  expect(race.lit.elapsed).toBeLessThan(0.3);
+  expect(race.onDeckY).toBeGreaterThan(9);
+  expect(race.midDeckY).toBeGreaterThan(9);
+  expect(race.finished.active).toBe(null);
+  expect(race.finished.best).toBeGreaterThan(0);
+  expect(race.finished.hudHidden).toBe(true);
+  expect(race.finished.layer).toBe('ground');
+  expect(race.finished.y).toBeCloseTo(0, 1);
+
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
@@ -544,10 +654,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       root.dataset.theme = 'light';
       const label = document.querySelector('#controls .tctrl-label') as HTMLElement | null;
       const help = document.querySelector('#controls-help .help-desc') as HTMLElement | null;
+      const timer = document.querySelector('#race-timer') as HTMLElement | null;
       const result = {
         labelColor: label ? getComputedStyle(label).color : '',
         labelShadow: label ? getComputedStyle(label).textShadow : '',
-        helpColor: help ? getComputedStyle(help).color : ''
+        helpColor: help ? getComputedStyle(help).color : '',
+        raceColor: timer ? getComputedStyle(timer).color : '',
+        raceShadow: timer ? getComputedStyle(timer).textShadow : ''
       };
       if (previous === undefined) delete root.dataset.theme;
       else root.dataset.theme = previous;
@@ -558,6 +671,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(contrast.labelColor).toMatch(/rgb\(16, 23, 19\)/);
     expect(contrast.labelShadow).toBe('none');
     expect(contrast.helpColor).toMatch(/rgb\(16, 23, 19\)/);
+    expect(contrast.raceColor).toMatch(/rgb\(16, 23, 19\)/);
+    expect(contrast.raceShadow).toBe('none');
   });
 
   expect(errors, errors.join('\n')).toEqual([]);

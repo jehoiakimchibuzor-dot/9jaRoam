@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  CAUSEWAY_APPROACH_ZS,
   CAUSEWAY_HALF_W,
   CAUSEWAY_X,
   CROSS_HALF,
@@ -69,6 +70,131 @@ export interface MapVehicleMark {
   active: boolean;
 }
 
+export interface MapRaceCheckpoint {
+  x: number;
+  z: number;
+  index: number;
+  label: string;
+  active: boolean;
+  cleared: boolean;
+}
+
+type MapPoint = (x: number, z: number) => [number, number];
+
+export interface RaceMapPalette {
+  route: string;
+  gate: string;
+  active: string;
+  cleared: string;
+}
+
+/** Draws the ordered race spine and numbered gates on either map canvas. */
+export function drawRaceRoute(
+  ctx: CanvasRenderingContext2D,
+  checkpoints: readonly MapRaceCheckpoint[],
+  map: MapPoint,
+  radius: number,
+  fontSize: number,
+  pulse: number,
+  colors: RaceMapPalette
+): void {
+  if (!checkpoints.length) return;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = colors.route;
+  ctx.lineWidth = Math.max(1.5, radius * 0.4);
+  ctx.beginPath();
+  checkpoints.forEach((checkpoint, index) => {
+    const [x, y] = map(checkpoint.x, checkpoint.z);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  for (const checkpoint of checkpoints) {
+    const [x, y] = map(checkpoint.x, checkpoint.z);
+    const ring = radius + (checkpoint.active ? Math.sin(pulse * 4) * 1.2 : 0);
+    ctx.fillStyle = checkpoint.cleared
+      ? colors.cleared
+      : checkpoint.active
+        ? colors.active
+        : colors.gate;
+    ctx.beginPath();
+    ctx.arc(x, y, ring, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = colors.gate;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = checkpoint.cleared || checkpoint.active ? colors.gate : colors.active;
+    ctx.font = `700 ${fontSize}px Segoe UI, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(checkpoint.index + 1), x, y + 0.5);
+  }
+  ctx.restore();
+}
+
+/** Separates drivable decks and their ramps from the flat street grid. */
+export function drawElevatedRoads(
+  ctx: CanvasRenderingContext2D,
+  map: MapPoint,
+  bounds: { minZ: number; maxZ: number },
+  scale: number,
+  deckColor: string,
+  rampColor: string,
+  deckWidth: number
+): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = deckColor;
+  ctx.lineWidth = deckWidth;
+  // Use the road grid's z bounds, not the full world bounds: the lake and
+  // plateau extend far beyond the drivable city grid.
+  const [causewayTopX, causewayTopY] = map(CAUSEWAY_X, bounds.maxZ);
+  const [causewayBottomX, causewayBottomY] = map(CAUSEWAY_X, bounds.minZ);
+  ctx.beginPath();
+  ctx.moveTo(causewayTopX, causewayTopY);
+  ctx.lineTo(causewayBottomX, causewayBottomY);
+  for (const crossing of HIGH_BRIDGE_CROSSINGS) {
+    const [westX, y] = map(HIGH_BRIDGE_WEST_END_X, crossing);
+    const [eastX] = map(HIGH_BRIDGE_EAST_END_X, crossing);
+    ctx.moveTo(westX, y);
+    ctx.lineTo(eastX, y);
+  }
+  ctx.stroke();
+
+  ctx.setLineDash([Math.max(3, scale * 2), Math.max(2, scale * 1.2)]);
+  ctx.strokeStyle = rampColor;
+  ctx.lineWidth = Math.max(1, deckWidth * 0.5);
+  ctx.beginPath();
+  for (const crossing of HIGH_BRIDGE_CROSSINGS) {
+    let [x, y] = map(HIGH_BRIDGE_WEST_END_X, crossing);
+    let [endX, endY] = map(WEST_DISTRICT_MAX_X, crossing);
+    ctx.moveTo(x, y);
+    ctx.lineTo(endX, endY);
+    [x, y] = map(WEST_SHORE_X, crossing);
+    [endX, endY] = map(HIGH_BRIDGE_EAST_END_X, crossing);
+    ctx.moveTo(x, y);
+    ctx.lineTo(endX, endY);
+  }
+  // The causeway joins the western grid at its two cross streets. Without
+  // these dashes the deck looks like a floating wall with no way on or off.
+  for (const approachZ of CAUSEWAY_APPROACH_ZS) {
+    let [x, y] = map(WEST_DISTRICT_MAX_X, approachZ);
+    let [endX, endY] = map(CAUSEWAY_X - CAUSEWAY_HALF_W, approachZ);
+    ctx.moveTo(x, y);
+    ctx.lineTo(endX, endY);
+    [x, y] = map(CAUSEWAY_X + CAUSEWAY_HALF_W, approachZ);
+    [endX, endY] = map(WEST_SHORE_X, approachZ);
+    ctx.moveTo(x, y);
+    ctx.lineTo(endX, endY);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * Everything the map needs from the running game. Game fills one reusable
  * snapshot per redraw so map code never reaches into gameplay systems.
@@ -88,6 +214,7 @@ export interface MapWorldView {
   objective: THREE.Vector3 | null;
   objectiveLetter: string | null;
   missionActive: boolean;
+  raceCheckpoints: readonly MapRaceCheckpoint[];
   nextGiver: { x: number; z: number } | null;
   nextGiverLetter: string | null;
   markerTime: number;
@@ -538,16 +665,17 @@ export class MapRenderer {
     ctx.stroke();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(255, 210, 74, 0.45)';
-    ctx.lineWidth = Math.max(1, scale * 0.5);
-    for (const crossing of HIGH_BRIDGE_CROSSINGS) {
-      const [x1, y] = point(HIGH_BRIDGE_WEST_END_X, crossing);
-      const [x2] = point(HIGH_BRIDGE_EAST_END_X, crossing);
-      ctx.beginPath();
-      ctx.moveTo(x1, y);
-      ctx.lineTo(x2, y);
-      ctx.stroke();
-    }
+    // Elevated decks get their own ink so the layer change is legible at a
+    // glance: solid = deck, dashed = the ramp that actually joins the grid.
+    drawElevatedRoads(
+      ctx,
+      point,
+      city,
+      scale,
+      palette.elevatedRoad,
+      palette.rampRoad,
+      Math.max(2, 18 * scale)
+    );
 
     // Mountain pass and Lake Chad flyover are real road centrelines, so they
     // belong on the map instead of disappearing behind the terrain rectangle.
@@ -614,6 +742,13 @@ export class MapRenderer {
       const [x, y] = point(pin.x, pin.z);
       drawBillboardMapIcon(ctx, x, y, pin, 16, this.worldMapZoom >= 1.4);
     }
+
+    drawRaceRoute(ctx, world.raceCheckpoints, point, 11, 8, world.markerTime, {
+      route: palette.raceRoute,
+      gate: palette.raceGate,
+      active: palette.raceGateActive,
+      cleared: palette.raceGateCleared
+    });
 
     const [playerX, playerY] = point(world.focus.x, world.focus.z);
     if (this.pinnedWaypoint) {
@@ -813,6 +948,15 @@ export class MapRenderer {
       poly(city.worldMinX, city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
     }
     poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, city.worldMinZ, city.worldMaxZ, palette.miniBridge);
+    drawElevatedRoads(
+      ctx,
+      map,
+      city,
+      scale,
+      palette.miniElevatedRoad,
+      palette.miniRampRoad,
+      Math.max(2, 12 * scale)
+    );
 
     // Scenic highways: the mountain pass and the Lake Chad flyover.
     ctx.lineJoin = 'round';
@@ -893,6 +1037,20 @@ export class MapRenderer {
       const [vx, vy] = map(vehicle.position.x, vehicle.position.z);
       ctx.fillStyle = vehicle.active ? '#ffd24a' : '#d08a25';
       ctx.fillRect(vx - 2, vy - 2, 4, 4);
+    }
+
+    if (world.raceCheckpoints.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(2, 2, size - 4, size - 4);
+      ctx.clip();
+      drawRaceRoute(ctx, world.raceCheckpoints, map, 7, 7, world.markerTime, {
+        route: palette.raceRoute,
+        gate: palette.raceGate,
+        active: palette.raceGateActive,
+        cleared: palette.raceGateCleared
+      });
+      ctx.restore();
     }
 
     const objective = world.objective;

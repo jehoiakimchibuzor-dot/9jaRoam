@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export type MissionTransitMode = 'danfo' | 'train';
 export type MissionType = 'goto' | 'kill' | 'drive' | 'survive' | 'transit';
 export type MissionCategory = 'story' | 'contract';
+export type RaceStatus = 'staging' | 'countdown' | 'running';
 export type MissionStageType =
   | 'goto'
   | 'drive'
@@ -18,6 +19,15 @@ export interface MissionCheckpoint {
   z: number;
   radius: number;
   label: string;
+  /** Optional travel direction; a car approaching backwards will not count. */
+  dirX?: number;
+  dirZ?: number;
+}
+
+export interface MissionCheckpointView extends MissionCheckpoint {
+  index: number;
+  active: boolean;
+  cleared: boolean;
 }
 
 export interface MissionStage {
@@ -67,6 +77,11 @@ export interface MissionDef {
   failOnWreck?: boolean;
   failOnBusted?: boolean;
   bonusPerSecond?: number;
+  /** Race jobs keep a per-profile best time and rate against targetTime. */
+  isRace?: boolean;
+  targetTime?: number;
+  /** Seconds of stage lights before the clock and checkpoints go live. */
+  countdownSeconds?: number;
 }
 
 export type MissionStatus = 'available' | 'active' | 'complete' | 'failed';
@@ -81,6 +96,7 @@ interface MissionState {
   checkpointIndex: number;
   stageTime: number;
   stageHold: number;
+  countdown: number;
 }
 
 export interface MissionProgressSnapshot {
@@ -92,6 +108,20 @@ export interface MissionProgressSnapshot {
   activeStage: number;
   activeElapsed: number;
   activeCheckpoint: number;
+  activeCountdown?: number;
+  bestTimes?: Record<string, number>;
+}
+
+/** A directional gate only counts when the car is travelling through it. */
+function checkpointHeadingOk(
+  checkpoint: MissionCheckpoint,
+  ctx: MissionUpdateContext
+): boolean {
+  const hasDirection = checkpoint.dirX !== undefined || checkpoint.dirZ !== undefined;
+  if (!hasDirection) return true;
+  if (ctx.headingX === undefined || ctx.headingZ === undefined) return true;
+  const dot = (checkpoint.dirX ?? 0) * ctx.headingX + (checkpoint.dirZ ?? 0) * ctx.headingZ;
+  return dot >= 0.25;
 }
 
 const DEFS: MissionDef[] = [
@@ -526,6 +556,46 @@ const DEFS: MissionDef[] = [
         ]
       }
     ]
+  },
+  {
+    id: 'contract-flyover-run',
+    title: 'Flyover Run',
+    giverName: 'Emeka Motors',
+    giverLine: 'The high bridge is open. Start at the west ramp, hold the deck, and bring the car down clean at the other end. No shortcuts.',
+    giverX: -480,
+    giverZ: 132.5,
+    objective: 'Race the western high bridge from ramp to ramp',
+    type: 'drive',
+    targetX: -136,
+    targetZ: 132.5,
+    targetRadius: 11,
+    targetLabel: 'FLYOVER FINISH',
+    rewardMoney: 1500,
+    rewardAmmo: 50,
+    category: 'contract',
+    requiredRespect: 0,
+    respectReward: 110,
+    timeLimit: 90,
+    targetTime: 42,
+    countdownSeconds: 3,
+    bonusPerSecond: 8,
+    failOnWreck: true,
+    isRace: true,
+    stages: [
+      {
+        id: 'flyover',
+        objective: 'Climb the west ramp and cross the high bridge',
+        type: 'checkpoint',
+        targetLabel: 'FLYOVER RUN',
+        checkpoints: [
+          { x: -480, z: 132.5, radius: 9, label: 'START', dirX: 1, dirZ: 0 },
+          { x: -413, z: 132.5, radius: 10, label: 'RAMP TOP', dirX: 1, dirZ: 0 },
+          { x: -326, z: 132.5, radius: 11, label: 'BRIDGE MID', dirX: 1, dirZ: 0 },
+          { x: -180, z: 132.5, radius: 10, label: 'EXIT RAMP', dirX: 1, dirZ: 0 },
+          { x: -136, z: 132.5, radius: 11, label: 'FINISH', dirX: 1, dirZ: 0 }
+        ]
+      }
+    ]
   }
 ];
 
@@ -536,12 +606,17 @@ export interface MissionUpdateContext {
   dt: number;
   vehicleWrecked?: boolean;
   busted?: boolean;
+  /** Vehicle forward vector, used to reject backwards race checkpoints. */
+  headingX?: number;
+  headingZ?: number;
 }
 
 export interface MissionCompletionStats {
   elapsed: number;
   timeLimit: number | null;
   rating: number;
+  bestTime?: number;
+  newBest?: boolean;
 }
 
 export interface MissionUpdateResult {
@@ -550,6 +625,9 @@ export interface MissionUpdateResult {
   reason?: string;
   stageChanged?: boolean;
   setWanted?: number;
+  wrongWay?: boolean;
+  raceStarted?: boolean;
+  countdownFinished?: boolean;
   stats?: MissionCompletionStats;
 }
 
@@ -558,6 +636,7 @@ export class Missions {
   private states = new Map<string, MissionState>();
   private activeId: string | null = null;
   private respectValue = 0;
+  private readonly bestTimes = new Map<string, number>();
 
   constructor() {
     for (const def of DEFS) {
@@ -570,7 +649,8 @@ export class Missions {
         elapsed: 0,
         checkpointIndex: 0,
         stageTime: 0,
-        stageHold: 0
+        stageHold: 0,
+        countdown: 0
       });
     }
   }
@@ -606,7 +686,9 @@ export class Missions {
       respect: this.respectValue,
       activeStage: activeState?.stageIndex ?? 0,
       activeElapsed: activeState?.elapsed ?? 0,
-      activeCheckpoint: activeState?.checkpointIndex ?? 0
+      activeCheckpoint: activeState?.checkpointIndex ?? 0,
+      activeCountdown: activeState?.countdown ?? 0,
+      bestTimes: Object.fromEntries(this.bestTimes)
     };
   }
 
@@ -623,11 +705,19 @@ export class Missions {
       state.checkpointIndex = 0;
       state.stageTime = 0;
       state.stageHold = 0;
+      state.countdown = 0;
     }
     this.activeId = null;
     this.respectValue = Number.isFinite(value.respect)
       ? Math.max(0, Math.floor(value.respect!))
       : 0;
+    this.bestTimes.clear();
+    if (value.bestTimes && typeof value.bestTimes === 'object') {
+      for (const [id, time] of Object.entries(value.bestTimes)) {
+        if (!this.states.has(id) || !Number.isFinite(time) || (time as number) <= 0) continue;
+        this.bestTimes.set(id, time as number);
+      }
+    }
     if (Array.isArray(value.completedIds)) {
       for (const id of value.completedIds) {
         if (typeof id !== 'string' || !this.states.has(id)) continue;
@@ -659,6 +749,9 @@ export class Missions {
     const checkpoints = activeDef.stages?.[state.stageIndex]?.checkpoints?.length ?? 0;
     state.checkpointIndex = checkpoints > 0 && Number.isFinite(value.activeCheckpoint)
       ? Math.max(0, Math.min(checkpoints - 1, Math.floor(value.activeCheckpoint!)))
+      : 0;
+    state.countdown = Number.isFinite(value.activeCountdown)
+      ? Math.max(0, Math.min(activeDef.countdownSeconds ?? 0, value.activeCountdown!))
       : 0;
     state.startedAt = performance.now() / 1000;
     this.activeId = activeDef.id;
@@ -693,6 +786,10 @@ export class Missions {
     return this.defs.filter((def) => def.category === 'contract' && this.canStart(def));
   }
 
+  bestTimeFor(id: string): number | null {
+    return this.bestTimes.get(id) ?? null;
+  }
+
   giverPosition(def: MissionDef): THREE.Vector3 {
     return new THREE.Vector3(def.giverX, 0, def.giverZ);
   }
@@ -709,6 +806,7 @@ export class Missions {
     state.checkpointIndex = 0;
     state.stageTime = 0;
     state.stageHold = 0;
+    state.countdown = def.countdownSeconds ?? 0;
     state.startedAt = performance.now() / 1000;
     this.activeId = id;
     return def;
@@ -745,11 +843,33 @@ export class Missions {
     this.activeId = null;
     result.completed = def;
     const timeLimit = def.timeLimit ?? null;
+    let bestTime: number | undefined;
+    let newBest = false;
+    if (def.isRace) {
+      const previous = this.bestTimes.get(def.id);
+      newBest = previous === undefined || state.elapsed < previous;
+      if (newBest) this.bestTimes.set(def.id, state.elapsed);
+      bestTime = this.bestTimes.get(def.id);
+    }
     const ratio = timeLimit ? state.elapsed / timeLimit : 0;
+    const target = def.targetTime;
+    const rating = target
+      ? state.elapsed <= target
+        ? 3
+        : state.elapsed <= target * 1.25
+          ? 2
+          : 1
+      : !timeLimit || ratio <= 0.6
+        ? 3
+        : ratio <= 0.85
+          ? 2
+          : 1;
     result.stats = {
       elapsed: state.elapsed,
       timeLimit,
-      rating: !timeLimit || ratio <= 0.6 ? 3 : ratio <= 0.85 ? 2 : 1
+      rating,
+      bestTime,
+      newBest
     };
   }
 
@@ -762,6 +882,7 @@ export class Missions {
     state.checkpointIndex = 0;
     state.stageTime = 0;
     state.stageHold = 0;
+    state.countdown = 0;
     this.activeId = null;
     result.failed = def;
     result.reason = reason;
@@ -791,6 +912,36 @@ export class Missions {
     if (!def || !state) return result;
 
     const stages = def.stages;
+    const stage = stages?.[state.stageIndex];
+    const raceCheckpoints =
+      def.isRace && stage?.type === 'checkpoint' ? stage.checkpoints ?? [] : [];
+    const near = (x = 0, z = 0, radius = 5): boolean =>
+      Math.hypot(ctx.position.x - x, ctx.position.z - z) <= radius;
+
+    // Races begin at the grid: the first gate arms the lights, so a player who
+    // accepts the job from the other side of the city is not already late.
+    if (def.isRace && raceCheckpoints.length > 0 && state.checkpointIndex === 0) {
+      const start = raceCheckpoints[0];
+      if (ctx.driving && near(start.x, start.z, start.radius)) {
+        if (!checkpointHeadingOk(start, ctx)) {
+          result.wrongWay = true;
+        } else {
+          state.checkpointIndex = 1;
+          state.countdown = def.countdownSeconds ?? 0;
+          result.raceStarted = true;
+          if (state.countdown === 0) result.countdownFinished = true;
+        }
+      }
+      return result;
+    }
+
+    // Race lights: the clock, checkpoints and fail conditions all wait for GO.
+    if (state.countdown > 0) {
+      state.countdown = Math.max(0, state.countdown - ctx.dt);
+      if (state.countdown === 0) result.countdownFinished = true;
+      return result;
+    }
+
     if (!stages) return this.updateLegacy(def, state, ctx, result);
 
     state.elapsed += ctx.dt;
@@ -807,15 +958,12 @@ export class Missions {
       return result;
     }
 
-    const stage = stages[state.stageIndex];
     if (!stage) return result;
     if (state.stageTime === 0 && stage.setWanted !== undefined) {
       result.setWanted = stage.setWanted;
     }
     state.stageTime += ctx.dt;
 
-    const near = (x = 0, z = 0, radius = 5): boolean =>
-      Math.hypot(ctx.position.x - x, ctx.position.z - z) <= radius;
     let advance = false;
 
     switch (stage.type) {
@@ -852,6 +1000,10 @@ export class Missions {
         const checkpoints = stage.checkpoints ?? [];
         const checkpoint = checkpoints[state.checkpointIndex];
         if (checkpoint && ctx.driving && near(checkpoint.x, checkpoint.z, checkpoint.radius)) {
+          if (!checkpointHeadingOk(checkpoint, ctx)) {
+            result.wrongWay = true;
+            break;
+          }
           state.checkpointIndex += 1;
           if (state.checkpointIndex >= checkpoints.length) advance = true;
         }
@@ -913,6 +1065,7 @@ export class Missions {
       state.checkpointIndex = 0;
       state.stageTime = 0;
       state.stageHold = 0;
+      state.countdown = 0;
     }
     this.activeId = null;
     return def;
@@ -936,6 +1089,23 @@ export class Missions {
     const state = this.activeState;
     if (!def?.timeLimit || !state) return null;
     return Math.max(0, def.timeLimit - state.elapsed);
+  }
+
+  activeCountdown(): number | null {
+    const def = this.active;
+    const state = this.activeState;
+    if (!def?.countdownSeconds || !state) return null;
+    return state.countdown;
+  }
+
+  activeRaceStatus(): RaceStatus | null {
+    const def = this.active;
+    const state = this.activeState;
+    if (!def?.isRace || !state) return null;
+    const stage = def.stages?.[state.stageIndex];
+    if (stage?.type !== 'checkpoint' || !(stage.checkpoints?.length ?? 0)) return null;
+    if (state.checkpointIndex === 0) return 'staging';
+    return state.countdown > 0 ? 'countdown' : 'running';
   }
 
   activeStats(): { elapsed: number; timeLimit: number | null } {
@@ -962,6 +1132,20 @@ export class Missions {
       return null;
     }
     return new THREE.Vector3(x, 0, z);
+  }
+
+  activeCheckpoints(): MissionCheckpointView[] {
+    const def = this.active;
+    const state = this.activeState;
+    const stage = def?.stages?.[state?.stageIndex ?? 0];
+    if (stage?.type !== 'checkpoint') return [];
+    const activeIndex = state?.checkpointIndex ?? 0;
+    return (stage.checkpoints ?? []).map((checkpoint, index) => ({
+      ...checkpoint,
+      index,
+      active: index === activeIndex,
+      cleared: index < activeIndex
+    }));
   }
 
   progressText(): string {
@@ -991,6 +1175,7 @@ export class Missions {
 
   reset(): void {
     this.respectValue = 0;
+    this.bestTimes.clear();
     for (const def of this.defs) {
       const state = this.states.get(def.id);
       if (!state) continue;
@@ -1002,6 +1187,7 @@ export class Missions {
       state.checkpointIndex = 0;
       state.stageTime = 0;
       state.stageHold = 0;
+      state.countdown = 0;
     }
     this.activeId = null;
   }

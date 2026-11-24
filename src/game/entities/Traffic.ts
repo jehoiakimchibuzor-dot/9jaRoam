@@ -21,9 +21,14 @@ import {
   DESERT_HIGHWAY_END_X,
   DESERT_HIGHWAY_START_X,
   DESERT_HIGHWAY_Z,
+  HIGH_BRIDGE_EAST_END_X,
+  HIGH_BRIDGE_WEST_END_X,
+  LAKE_FLYOVER_X,
+  LAKE_FLYOVER_START_Z,
   SIDE_HALF,
   SIDE_ROAD_X,
   SIDE_ROADS,
+  type RoadLayer,
   WEST_DISTRICT_MIN_X,
   WORLD_HALF_X
 } from '../world/City';
@@ -79,6 +84,7 @@ interface TrafficVehicle {
   turnFromFixed: number;
   turnToFixed: number;
   turnSign: number;
+  roadLayer: RoadLayer;
 }
 
 interface SpawnSpec {
@@ -92,6 +98,8 @@ interface SpawnSpec {
   min?: number;
   max?: number;
   frontier?: boolean;
+  /** Spawns already committed to an elevated road layer. */
+  layer?: RoadLayer;
 }
 
 // --- Road geometry -------------------------------------------------------
@@ -246,6 +254,15 @@ const SPAWNS: SpawnSpec[] = [
   { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[3] + CROSS_LANE, dir: 1, along: -20, cruise: 9 },
   { kind: 'sedan', color: SEDAN_COLORS[0], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: 180, cruise: 12.2 },
 
+  // Grade-separated lanes. These start on a ramp foot and keep an explicit
+  // elevated layer; ordinary cross-street traffic below never climbs with them.
+  { kind: 'sport', color: SPORT_COLORS[4], axis: 'x', fixed: CROSS_ZS[4] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 17.5, layer: 'high-bridge' },
+  { kind: 'sedan', color: SEDAN_COLORS[6], axis: 'x', fixed: CROSS_ZS[4] - CROSS_LANE, dir: -1, along: HIGH_BRIDGE_EAST_END_X - 3, cruise: 14.5, layer: 'high-bridge' },
+  { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 16.5, layer: 'high-bridge' },
+  { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 9.5, layer: 'causeway' },
+  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 13.2, layer: 'causeway' },
+  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 20.5, min: LAKE_FLYOVER_START_Z + 2, max: 1378, layer: 'lake-flyover' },
+
   // West-bay causeway: traffic climbs the approaches and runs the length of
   // the bridge over open water.
   { kind: 'danfo', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: -260, cruise: 9.6 },
@@ -363,13 +380,17 @@ export class Traffic {
 
       const axisLength = spec.axis === 'z' ? Z_LIMIT : X_LIMIT;
       const yaw = yawForHeading(spec.axis, spec.dir);
+      const spawnLayer = spec.layer ?? 'ground';
       if (spec.axis === 'z') {
-        rig.group.position.set(spec.fixed, this.city.deckHeightAt(spec.fixed, spec.along, 'z'), spec.along);
+        const surface = this.city.roadSurfaceAt(spec.fixed, spec.along, 'z', spawnLayer);
+        rig.group.position.set(spec.fixed, surface.height, spec.along);
         rig.group.rotation.y = yaw;
       } else {
-        rig.group.position.set(spec.along, this.city.deckHeightAt(spec.along, spec.fixed, 'x'), spec.fixed);
+        const surface = this.city.roadSurfaceAt(spec.along, spec.fixed, 'x', spawnLayer);
+        rig.group.position.set(spec.along, surface.height, spec.fixed);
         rig.group.rotation.y = yaw;
       }
+      rig.group.userData.roadLayer = spawnLayer;
       scene.add(rig.group);
 
       this.list.push({
@@ -394,7 +415,8 @@ export class Traffic {
         turnBaseYaw: yaw,
         turnFromFixed: spec.fixed,
         turnToFixed: spec.fixed,
-        turnSign: 1
+        turnSign: 1,
+        roadLayer: spawnLayer
       });
       this.nextId += 1;
     }
@@ -601,18 +623,25 @@ export class Traffic {
       }
 
       if (v.axis === 'z') {
-        v.rig.group.position.set(
+        const surface = this.city.roadSurfaceAt(
           v.fixed,
-          this.city.deckHeightAt(v.fixed, v.along, 'z', v.rig.group.position.y),
-          v.along
-        );
-      } else {
-        v.rig.group.position.set(
           v.along,
-          this.city.deckHeightAt(v.along, v.fixed, 'x', v.rig.group.position.y),
-          v.fixed
+          'z',
+          v.roadLayer
         );
+        v.rig.group.position.set(v.fixed, surface.height, v.along);
+        v.roadLayer = surface.layer;
+      } else {
+        const surface = this.city.roadSurfaceAt(
+          v.along,
+          v.fixed,
+          'x',
+          v.roadLayer
+        );
+        v.rig.group.position.set(v.along, surface.height, v.fixed);
+        v.roadLayer = surface.layer;
       }
+      v.rig.group.userData.roadLayer = v.roadLayer;
       v.rig.group.rotation.y = v.yaw;
 
       const distance = playerPos
@@ -807,12 +836,17 @@ export class Traffic {
     v.turnToFixed = v.fixed;
     v.center = laneCenterFor(v.axis, v.fixed, Boolean(v.frontier));
     if (v.axis === 'z') {
-      v.rig.group.position.set(v.fixed, this.city.deckHeightAt(v.fixed, v.along, 'z'), v.along);
+      const surface = this.city.roadSurfaceAt(v.fixed, v.along, 'z', v.roadLayer);
+      v.rig.group.position.set(v.fixed, surface.height, v.along);
+      v.roadLayer = surface.layer;
       v.rig.group.rotation.y = v.yaw;
     } else {
-      v.rig.group.position.set(v.along, this.city.deckHeightAt(v.along, v.fixed, 'x'), v.fixed);
+      const surface = this.city.roadSurfaceAt(v.along, v.fixed, 'x', v.roadLayer);
+      v.rig.group.position.set(v.along, surface.height, v.fixed);
+      v.roadLayer = surface.layer;
       v.rig.group.rotation.y = v.yaw;
     }
+    v.rig.group.userData.roadLayer = v.roadLayer;
   }
 
   /** Keeps traffic within a couple of blocks of the player so roads stay busy. */
@@ -838,6 +872,7 @@ export class Traffic {
       v.max = limit;
       v.speed = v.cruise;
       v.stop = 0;
+      v.roadLayer = 'ground';
       this.place(v);
       if (this.nightMode) setVehicleNightLighting(v.rig, true);
       return;

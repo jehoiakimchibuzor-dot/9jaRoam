@@ -3910,6 +3910,59 @@ body.creator-active #app {
   font-size: 9px;
 }
 
+/* --- Race timing card ----------------------------------------------------- */
+#race-hud {
+  position: absolute;
+  top: calc(86px + env(safe-area-inset-top));
+  left: calc(50% + 12px);
+  width: min(30vw, 250px);
+  padding: 7px 12px 9px;
+  overflow: hidden;
+  border: 1px solid var(--hud-line-strong);
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, rgba(255, 226, 150, 0.12), rgba(255, 210, 74, 0.02)),
+    rgba(8, 13, 17, 0.92);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  text-align: center;
+}
+
+#race-hud[hidden],
+#race-countdown[hidden] {
+  display: none;
+}
+
+.race-hud-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--hud-gold);
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+#race-timer {
+  margin-top: 3px;
+  color: var(--hud-text);
+  font-size: 19px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+#race-countdown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 13, 17, 0.88);
+  color: var(--hud-gold-bright);
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
 #signal {
   top: calc(92px + env(safe-area-inset-top));
   gap: 6px;
@@ -4419,6 +4472,8 @@ body.creator-active #app {
 #hud #minimap,
 #hud #minimap-mode,
 #hud #objective,
+#hud #race-hud,
+#hud #race-countdown,
 #hud #signal,
 #hud #toast,
 #hud #hint,
@@ -4624,6 +4679,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #location,
 :root[data-theme='light'] #hud #speed,
 :root[data-theme='light'] #hud #objective,
+:root[data-theme='light'] #hud #race-hud,
 :root[data-theme='light'] #hud #status,
 :root[data-theme='light'] #hud #minimap-mode,
 :root[data-theme='light'] #hud #signal,
@@ -4794,6 +4850,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #clock,
 :root[data-theme='light'] #hud #speed,
 :root[data-theme='light'] #hud #objective,
+:root[data-theme='light'] #hud #race-hud,
 :root[data-theme='light'] #hud #status,
 :root[data-theme='light'] #hud #minimap-mode,
 :root[data-theme='light'] #hud #signal,

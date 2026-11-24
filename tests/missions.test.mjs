@@ -103,3 +103,67 @@ test('stage-aware kill objective uses the current stage group', () => {
   assert.ok(step(missions, -13.5, -40).stageChanged);
   assert.equal(missions.activeObjective(), 'Hold the market for 45 seconds');
 });
+
+test('flyover race stages at the gate, freezes the clock for lights and keeps a best time', () => {
+  const missions = new Missions();
+  const race = defById(missions, 'contract-flyover-run');
+  assert.ok(missions.start(race.id));
+  assert.equal(missions.activeRaceStatus(), 'staging');
+  assert.equal(missions.activeStats().elapsed, 0);
+
+  // Neither standing at the grid nor crossing it backwards arms the lights.
+  let result = step(missions, -480, 132.5, { headingX: 1, headingZ: 0 });
+  assert.equal(result.raceStarted, undefined);
+  assert.equal(missions.activeRaceStatus(), 'staging');
+  result = step(missions, -480, 132.5, {
+    driving: true,
+    headingX: -1,
+    headingZ: 0
+  });
+  assert.equal(result.wrongWay, true);
+  assert.equal(missions.activeRaceStatus(), 'staging');
+
+  result = step(missions, -480, 132.5, {
+    driving: true,
+    headingX: 1,
+    headingZ: 0
+  });
+  assert.equal(result.raceStarted, true);
+  assert.equal(missions.activeRaceStatus(), 'countdown');
+  for (let i = 0; i < 30; i += 1) {
+    result = step(missions, -480, 132.5, {
+      driving: true,
+      headingX: 1,
+      headingZ: 0
+    });
+  }
+  assert.equal(result.countdownFinished, true);
+  assert.equal(missions.activeStats().elapsed, 0);
+  assert.equal(missions.activeRaceStatus(), 'running');
+
+  result = step(missions, -413, 132.5, { driving: true, headingX: 1, headingZ: 0 });
+  assert.equal(missions.activeCheckpoints()[1].cleared, true);
+
+  result = step(missions, -326, 132.5, {
+    driving: true,
+    headingX: -1,
+    headingZ: 0
+  });
+  assert.equal(result.wrongWay, true);
+  assert.equal(missions.activeCheckpoints()[2].cleared, false);
+  result = step(missions, -326, 132.5, { driving: true, headingX: 1, headingZ: 0 });
+  assert.equal(missions.activeCheckpoints()[2].cleared, true);
+
+  for (const x of [-180, -136]) {
+    result = step(missions, x, 132.5, { driving: true, headingX: 1, headingZ: 0 });
+  }
+  assert.equal(result.completed?.id, race.id);
+  assert.equal(result.stats?.rating, 3);
+  assert.equal(result.stats?.newBest, true);
+  assert.equal(missions.bestTimeFor(race.id), result.stats?.elapsed);
+  assert.equal(missions.active, null);
+
+  const restored = new Missions();
+  restored.restore(missions.snapshot());
+  assert.equal(restored.bestTimeFor(race.id), result.stats?.elapsed);
+});

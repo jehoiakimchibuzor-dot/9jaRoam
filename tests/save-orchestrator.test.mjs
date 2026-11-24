@@ -78,6 +78,21 @@ test('parseSavedVehicleState keeps the vehicle identity and height fields', () =
   assert.equal(parsed.altitude, 40);
   assert.equal(parsed.rotorSpeed, undefined);
 
+  const elevated = parseSavedVehicleState({
+    position: { x: -326, y: 9.28, z: 132.5 },
+    yaw: 0,
+    roadLayer: 'high-bridge'
+  });
+  assert.equal(elevated?.roadLayer, 'high-bridge');
+  assert.equal(
+    parseSavedVehicleState({
+      position: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      roadLayer: 'flyover'
+    })?.roadLayer,
+    undefined
+  );
+
   assert.equal(parseSavedVehicleState({ position: { x: 0, y: 0, z: 0 } }), null);
   assert.equal(parseSavedVehicleState({ position: null, yaw: 0 }), null);
 });
@@ -99,6 +114,11 @@ test('vehicleStateFromRig rounds transforms and records the current speed', () =
   assert.equal(state.yaw, 0.12);
   assert.equal(state.signature, 'car');
   assert.equal(state.speed, 6.79);
+
+  group.userData.roadLayer = 'causeway';
+  assert.equal(vehicleStateFromRig(rig, 0).roadLayer, 'causeway');
+  group.userData.roadLayer = 'on-roof';
+  assert.equal(vehicleStateFromRig(rig, 0).roadLayer, undefined);
 });
 
 test('local progress round-trips and distinguishes missing from invalid saves', () => {

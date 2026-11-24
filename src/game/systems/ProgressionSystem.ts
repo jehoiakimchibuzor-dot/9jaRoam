@@ -1,8 +1,10 @@
 import type { WeaponId } from '../combat/Weapons.ts';
 import {
   Missions,
+  type MissionCheckpointView,
   type MissionDef,
   type MissionProgressSnapshot,
+  type RaceStatus,
   type MissionTransitMode,
   type MissionUpdateContext,
   type MissionUpdateResult
@@ -85,12 +87,28 @@ export class ProgressionSystem {
     return this.missions.activeTimeLeft();
   }
 
+  activeCountdown(): number | null {
+    return this.missions.activeCountdown();
+  }
+
+  activeRaceStatus(): RaceStatus | null {
+    return this.missions.activeRaceStatus();
+  }
+
   activeStats(): { elapsed: number; timeLimit: number | null } {
     return this.missions.activeStats();
   }
 
   availableContracts(): MissionDef[] {
     return this.missions.availableContracts();
+  }
+
+  activeCheckpoints(): MissionCheckpointView[] {
+    return this.missions.activeCheckpoints();
+  }
+
+  bestTimeFor(id: string): number | null {
+    return this.missions.bestTimeFor(id);
   }
 
   canStart(def: MissionDef): boolean {

@@ -39,7 +39,9 @@ import {
   constrainPlayerToFootbridge,
   constrainVehicleToBridge,
   createCity,
+  inferRoadLayer,
   RailStation,
+  RoadLayer,
   ServiceSpot,
   TransitStop,
   fuelPumpApproach
@@ -90,6 +92,7 @@ import { getTheme, subscribeTheme } from './systems/ThemeService';
 import {
   MapRenderer,
   type MapPickup,
+  type MapRaceCheckpoint,
   type MapVehicleMark,
   type MapWorldView
 } from './systems/MapRenderer';
@@ -341,6 +344,9 @@ export class Game {
   private fuelWarned = false;
   private wanted = 0;
   private wantedDelay = 0;
+  private playerRoadLayer: RoadLayer = 'ground';
+  private lastWrongWayToast = -Infinity;
+  private raceGoUntil = -Infinity;
   private dead = false;
   private respawnTimer = 0;
   private dialogueOpen = false;
@@ -418,6 +424,7 @@ export class Game {
   private readonly mapPickupMarks: MapPickup[] = [];
   private readonly mapTrafficPositions: THREE.Vector3[] = [];
   private readonly mapVehicleMarks: MapVehicleMark[] = [];
+  private readonly mapRaceCheckpoints: MapRaceCheckpoint[] = [];
   private readonly mapNextGiver = { x: 0, z: 0 };
   private readonly mapSnapshot: MapWorldView = {
     city: null!,
@@ -434,6 +441,7 @@ export class Game {
     objective: null,
     objectiveLetter: null,
     missionActive: false,
+    raceCheckpoints: [],
     nextGiver: null,
     nextGiverLetter: null,
     markerTime: 0,
@@ -476,6 +484,11 @@ export class Game {
   private hudSpeed: HTMLElement | null;
   private hudHint: HTMLElement | null;
   private hudDiag: HTMLElement | null;
+  private raceHud: HTMLElement | null;
+  private raceCountdown: HTMLElement | null;
+  private raceTimer: HTMLElement | null;
+  private raceBest: HTMLElement | null;
+  private raceGate: HTMLElement | null;
   private ui: HudElements;
 
   constructor(canvas: HTMLCanvasElement, hud: GameHud) {
@@ -724,10 +737,15 @@ export class Game {
     this.bindPhotoMode();
     this.bindContracts();
 
+    const byId = (id: string): HTMLElement | null => document.getElementById(id);
     this.hudSpeed = hud.speed;
     this.hudHint = hud.hint;
     this.hudDiag = hud.diag;
-    const byId = (id: string): HTMLElement | null => document.getElementById(id);
+    this.raceHud = byId('race-hud');
+    this.raceCountdown = byId('race-countdown');
+    this.raceTimer = byId('race-timer');
+    this.raceBest = byId('race-best');
+    this.raceGate = byId('race-gate');
     this.maps.attach({
       minimap: hud.minimap,
       modeChip: byId('minimap-mode'),
@@ -1446,17 +1464,35 @@ export class Game {
           (officer) =>
             officer.state !== 'dead' && officer.position.distanceTo(playerPosition) < 3.5
         );
+      const driving = this.mode === 'drive';
       const missionResult = this.progression.update({
         position: playerPosition,
-        driving: this.mode === 'drive',
+        driving,
         wanted: this.wanted,
         dt,
-        vehicleWrecked: this.mode === 'drive' && !!this.activeVehicle?.wrecked,
-        busted
+        vehicleWrecked: driving && !!this.activeVehicle?.wrecked,
+        busted,
+        headingX: driving ? Math.sin(this.carYaw) : 0,
+        headingZ: driving ? Math.cos(this.carYaw) : 0
       });
       if (missionResult.setWanted !== undefined) {
         this.wanted = Math.max(this.wanted, missionResult.setWanted);
         this.wantedDelay = Math.max(this.wantedDelay, 15);
+      }
+      if (missionResult.raceStarted) {
+        this.raceGoUntil = -Infinity;
+        this.showToast('RACE START · WAIT FOR GO');
+        this.setHint('Hold the high bridge · the clock starts on GO');
+        this.audio.ui();
+      }
+      if (missionResult.countdownFinished) {
+        this.raceGoUntil = this.elapsed + 1;
+        this.audio.ui();
+      }
+      if (missionResult.wrongWay && this.elapsed - this.lastWrongWayToast > 2.5) {
+        this.lastWrongWayToast = this.elapsed;
+        this.showToast('WRONG WAY \u00b7 TURN AROUND');
+        this.setHint('That gate is one-way. Line the car up with the arrows.');
       }
       if (missionResult.stageChanged) {
         this.saveProgress();
@@ -1789,10 +1825,13 @@ export class Game {
       car.group.position.x,
       car.group.position.z,
       axis,
-      car.group.position.y
+      car.group.position.y,
+      this.vehicleRoadLayer(car)
     );
     if (carWater !== null) {
       car.group.position.y = carWater - 0.22;
+      car.group.userData.roadLayer = 'ground';
+      this.playerRoadLayer = 'ground';
       this.carSpeed *= Math.max(0, 1 - dt * 2.8);
       if (!this.waterWarned) {
         this.waterWarned = true;
@@ -1800,12 +1839,7 @@ export class Game {
         this.setHint('Get out before it sinks \u2014 swim for the bank.');
       }
     } else {
-      car.group.position.y = this.city.deckHeightAt(
-        car.group.position.x,
-        car.group.position.z,
-        axis,
-        car.group.position.y
-      );
+      this.syncVehicleSurface(car, axis);
       this.waterWarned = false;
     }
 
@@ -2307,6 +2341,12 @@ export class Game {
     }
 
     this.activeVehicle = vehicle;
+    this.playerRoadLayer = inferRoadLayer(
+      vehicle.group.position.x,
+      vehicle.group.position.z,
+      vehicle.group.position.y
+    );
+    vehicle.group.userData.roadLayer = this.playerRoadLayer;
     this.mode = 'entering';
     this.player.setRiding(false);
     this.currentInteraction = null;
@@ -2858,6 +2898,8 @@ export class Game {
         this.player.velocity.set(0, 0, 0);
         this.carYaw = vehicle.group.rotation.y;
         this.carSpeed = 0;
+        this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
+        vehicle.group.userData.roadLayer = this.playerRoadLayer;
         this.resetActionTracking();
         this.setHint('Hold GAS to drive · steer with LEFT / RIGHT · H-BRAKE to slide · EXIT to get out');
         this.saveProgress();
@@ -4028,6 +4070,7 @@ export class Game {
         kind: vehicle.kind,
         label: vehicle.access?.label,
         speed: roundSaved(this.activeVehicle === vehicle ? this.carSpeed : 0),
+        roadLayer: this.vehicleRoadLayer(vehicle),
         fuel: roundSaved(vehicle.fuel ?? vehicle.maxFuel ?? 100),
         maxFuel: roundSaved(vehicle.maxFuel ?? 100),
         health: vehicle.health === undefined ? undefined : roundSaved(vehicle.health),
@@ -4154,6 +4197,7 @@ export class Game {
       clamp(state.position.z, this.city.worldMinZ + 4, this.city.worldMaxZ - 4)
     );
     vehicle.group.rotation.y = state.yaw;
+    if (state.roadLayer) vehicle.group.userData.roadLayer = state.roadLayer;
     if (state.kind) vehicle.kind = state.kind;
     if (state.altitude !== undefined) vehicle.altitude = state.altitude;
     if (state.verticalSpeed !== undefined) vehicle.verticalSpeed = state.verticalSpeed;
@@ -4236,6 +4280,8 @@ export class Game {
 
     this.mode = 'drive';
     this.activeVehicle = vehicle;
+    this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
+    vehicle.group.userData.roadLayer = this.playerRoadLayer;
     this.fall = null;
     if (this.parachuteMesh) this.parachuteMesh.visible = false;
     this.carYaw = vehicle.group.rotation.y;
@@ -4340,6 +4386,7 @@ export class Game {
   }
 
   private startMission(def: MissionDef): void {
+    this.raceGoUntil = -Infinity;
     const started = this.progression.start(def.id);
     if (!started) {
       this.setHint('That mission is not available now');
@@ -4355,9 +4402,20 @@ export class Game {
     const payout = this.progression.payoutFor(def, this.occupation);
     const respect = def.respectReward ?? Math.max(20, Math.round(def.rewardMoney / 12));
     const clock = def.timeLimit ? `\nTIME LIMIT: ${def.timeLimit}s` : '';
+    const best = def.isRace ? this.progression.bestTimeFor(def.id) : null;
+    const bestLine = best ? `\nYOUR BEST: ${best.toFixed(1)}s` : '';
+    if (def.isRace) {
+      // No modal briefing: the lights would burn while the player reads it.
+      // The first gate arms the countdown, so the toast is enough context.
+      this.showToast(`${def.title.toUpperCase()} · REACH THE START GATE`);
+      this.setHint(
+        `${def.giverLine} Best: ${best ? `${best.toFixed(1)}s` : 'none'} · gate 1 starts the lights`
+      );
+      return;
+    }
     this.showDialogue(
       def.title,
-      `${def.giverLine}\n\nOBJECTIVE: ${this.progression.activeObjective()}\nREWARD: ₦${payout.reward.toLocaleString('en-NG')} \u00b7 +${respect} RESPECT${clock}`,
+      `${def.giverLine}\n\nOBJECTIVE: ${this.progression.activeObjective()}\nREWARD: ₦${payout.reward.toLocaleString('en-NG')} \u00b7 +${respect} RESPECT${clock}${bestLine}`,
       [{ label: 'GET MOVING', action: () => this.closeDialogue() }]
     );
   }
@@ -4382,10 +4440,20 @@ export class Game {
     this.audio.pickup();
     const rating = stats?.rating ?? 3;
     const stars = '\u2605'.repeat(rating) + '\u2606'.repeat(3 - rating);
-    this.showToast(
-      `${stars} MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${payout.reward}`
-    );
-    this.setHint(`Mission complete: ${def.title} \u00b7 respect ${this.progression.respect}`);
+    if (def.isRace && stats) {
+      const best = stats.bestTime ?? stats.elapsed;
+      this.showToast(
+        `${stars} ${stats.newBest ? 'NEW BEST \u00b7 ' : ''}${def.title} \u00b7 ${stats.elapsed.toFixed(1)}s \u00b7 BEST ${best.toFixed(1)}s \u00b7 +\u20a6${payout.reward}`
+      );
+      this.setHint(
+        `Race complete: ${def.title} in ${stats.elapsed.toFixed(1)}s \u00b7 respect ${this.progression.respect}`
+      );
+    } else {
+      this.showToast(
+        `${stars} MISSION COMPLETE \u00b7 ${def.title} \u00b7 +\u20a6${payout.reward}`
+      );
+      this.setHint(`Mission complete: ${def.title} \u00b7 respect ${this.progression.respect}`);
+    }
   }
 
   private failMission(def: MissionDef, reason: string): void {
@@ -5118,14 +5186,18 @@ export class Game {
     const target = this.progression.objectivePosition();
 
     if (active && target) {
+      const raceCheckpoints = active.isRace ? this.progression.activeCheckpoints() : [];
+      const raceIndex = raceCheckpoints.findIndex((checkpoint) => checkpoint.active);
       this.objectiveMarker.visible = true;
       this.giverMarker.visible = false;
-      this.setBeaconLetter(this.objectiveMarker, labelInitial(this.progression.activeTargetLabel()));
-      this.objectiveMarker.position.set(
-        target.x,
-        this.city.groundHeightAt(target.x, target.z),
-        target.z
+      this.setBeaconLetter(
+        this.objectiveMarker,
+        raceIndex >= 0 ? String(raceIndex + 1) : labelInitial(this.progression.activeTargetLabel())
       );
+      const markerY = active.isRace
+        ? this.city.roadSurfaceAt(target.x, target.z, 'x', 'high-bridge').height
+        : this.city.groundHeightAt(target.x, target.z);
+      this.objectiveMarker.position.set(target.x, markerY, target.z);
     } else if (!active && next) {
       this.giverMarker.visible = true;
       this.objectiveMarker.visible = false;
@@ -5295,14 +5367,48 @@ export class Game {
     position.z = clamp(position.z, this.city.worldMinZ + 6, this.city.worldMaxZ - 6);
     this.constrainCarToBridge(car);
     const axis = roadAxisForYaw(this.carYaw);
-    const water = this.city.waterAt(position.x, position.z, axis, position.y);
+    const water = this.city.waterAt(
+      position.x,
+      position.z,
+      axis,
+      position.y,
+      this.vehicleRoadLayer(car)
+    );
     if (water !== null) {
       position.y = water - 0.22;
+      car.group.userData.roadLayer = 'ground';
+      this.playerRoadLayer = 'ground';
     } else {
-      position.y = this.city.deckHeightAt(position.x, position.z, axis, position.y);
+      this.syncVehicleSurface(car, axis);
     }
 
     this.resolveCruiserCollision();
+  }
+
+  /** Reads a vehicle's committed road layer without trusting stale userData. */
+  private vehicleRoadLayer(car: VehicleRig): RoadLayer {
+    const raw = car.group.userData.roadLayer as RoadLayer | undefined;
+    if (raw === 'ground' || raw === 'causeway' || raw === 'high-bridge' || raw === 'lake-flyover') {
+      return raw;
+    }
+    if (this.activeVehicle === car && this.playerRoadLayer !== 'ground') {
+      return this.playerRoadLayer;
+    }
+    return inferRoadLayer(car.group.position.x, car.group.position.z, car.group.position.y);
+  }
+
+  /** Keeps a car on its chosen level and resets the layer after an exit ramp. */
+  private syncVehicleSurface(car: VehicleRig, axis: 'x' | 'z'): void {
+    const layer = this.vehicleRoadLayer(car);
+    const surface = this.city.roadSurfaceAt(
+      car.group.position.x,
+      car.group.position.z,
+      axis,
+      layer
+    );
+    car.group.position.y = surface.height;
+    car.group.userData.roadLayer = surface.layer;
+    if (this.activeVehicle === car) this.playerRoadLayer = surface.layer;
   }
 
   private constrainCarToBridge(car: VehicleRig): void {
@@ -5311,7 +5417,12 @@ export class Game {
       (car.width * Math.abs(Math.cos(yaw)) + car.length * Math.abs(Math.sin(yaw))) / 2;
     const halfWidthZ =
       (car.width * Math.abs(Math.sin(yaw)) + car.length * Math.abs(Math.cos(yaw))) / 2;
-    constrainVehicleToBridge(car.group.position, halfWidthX, halfWidthZ);
+    constrainVehicleToBridge(
+      car.group.position,
+      halfWidthX,
+      halfWidthZ,
+      this.vehicleRoadLayer(car)
+    );
   }
 
   private resolveCruiserCollision(): void {
@@ -5746,7 +5857,9 @@ export class Game {
       const locked = (def.requiredRespect ?? 0) > respect;
       const done = this.progression.snapshot().missions.completedIds.includes(def.id);
       const reward = this.progression.payoutFor(def, this.occupation).reward;
-      const detail = `${locked ? 'LOCKED \u00b7 ' : ''}${done ? 'DONE \u00b7 ' : ''}₦${reward.toLocaleString('en-NG')} \u00b7 ${def.timeLimit ?? 0}s`;
+      const best = def.isRace ? this.progression.bestTimeFor(def.id) : null;
+      const bestDetail = best ? ` \u00b7 BEST ${best.toFixed(1)}s` : '';
+      const detail = `${locked ? 'LOCKED \u00b7 ' : ''}${done ? 'DONE \u00b7 ' : ''}₦${reward.toLocaleString('en-NG')} \u00b7 ${def.timeLimit ?? 0}s${bestDetail}`;
       if (locked || done || active) {
         lines.push(`${def.title.toUpperCase()} \u2014 ${detail}`);
         continue;
@@ -6177,6 +6290,40 @@ export class Game {
       }
     }
 
+    const raceDef = active?.isRace ? active : null;
+    if (this.raceHud) this.raceHud.hidden = !raceDef;
+    if (raceDef) {
+      const checkpoints = this.progression.activeCheckpoints();
+      const gate = checkpoints.findIndex((checkpoint) => checkpoint.active) + 1;
+      const stats = this.progression.activeStats();
+      const best = this.progression.bestTimeFor(raceDef.id);
+      if (this.raceTimer) this.raceTimer.textContent = `${stats.elapsed.toFixed(1)}s`;
+      if (this.raceBest) {
+        this.raceBest.textContent = best ? `BEST ${best.toFixed(1)}s` : 'BEST —';
+      }
+      if (this.raceGate) {
+        this.raceGate.textContent = checkpoints.length
+          ? `GATE ${gate}/${checkpoints.length}`
+          : '';
+      }
+    }
+    if (this.raceCountdown) {
+      const status = raceDef ? this.progression.activeRaceStatus() : null;
+      const countdown = raceDef ? this.progression.activeCountdown() : null;
+      if (status === 'staging') {
+        this.raceCountdown.textContent = 'START';
+        this.raceCountdown.hidden = false;
+      } else if (countdown !== null && countdown > 0) {
+        this.raceCountdown.textContent = String(Math.ceil(countdown));
+        this.raceCountdown.hidden = false;
+      } else if (raceDef && this.elapsed < this.raceGoUntil) {
+        this.raceCountdown.textContent = 'GO!';
+        this.raceCountdown.hidden = false;
+      } else {
+        this.raceCountdown.hidden = true;
+      }
+    }
+
     let promptText = '';
     if (!this.dead && !this.dialogueOpen) {
       if (this.mode === 'drive' && this.garageBayContains(this.activeVehicle)) {
@@ -6310,10 +6457,38 @@ export class Game {
 
     const activeDef = this.progression.active;
     view.objective = this.progression.objectivePosition();
+    const raceIndex = activeDef?.isRace
+      ? this.progression.activeCheckpoints().findIndex((checkpoint) => checkpoint.active)
+      : -1;
     view.objectiveLetter = activeDef
-      ? labelInitial(this.progression.activeTargetLabel())
+      ? raceIndex >= 0
+        ? String(raceIndex + 1)
+        : labelInitial(this.progression.activeTargetLabel())
       : null;
     view.missionActive = activeDef !== null;
+    const raceMarks = this.mapRaceCheckpoints;
+    let raceCount = 0;
+    if (activeDef?.isRace) {
+      for (const checkpoint of this.progression.activeCheckpoints()) {
+        const mark = raceMarks[raceCount] ?? (raceMarks[raceCount] = {
+          x: checkpoint.x,
+          z: checkpoint.z,
+          index: checkpoint.index,
+          label: checkpoint.label,
+          active: checkpoint.active,
+          cleared: checkpoint.cleared
+        });
+        mark.x = checkpoint.x;
+        mark.z = checkpoint.z;
+        mark.index = checkpoint.index;
+        mark.label = checkpoint.label;
+        mark.active = checkpoint.active;
+        mark.cleared = checkpoint.cleared;
+        raceCount += 1;
+      }
+    }
+    raceMarks.length = raceCount;
+    view.raceCheckpoints = raceMarks;
     const next = this.progression.nextMission();
     if (next) {
       this.mapNextGiver.x = next.giverX;
