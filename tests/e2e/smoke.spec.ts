@@ -73,6 +73,56 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(deck.blockers).toBe(0);
   });
 
+  const underpass = await test.step('high bridges keep a visible lower bay deck for ground lanes', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const crossings = [g.city.crossZs[2], g.city.crossZs[4]];
+      const slabs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [];
+      g.city.group.traverse((object: any) => {
+        if (!object.isInstancedMesh || !object.instanceMatrix) return;
+        const values = object.instanceMatrix.array as Float32Array;
+        for (let i = 0; i < values.length; i += 16) {
+          const x = values[i + 12];
+          const y = values[i + 13];
+          const z = values[i + 14];
+          const sx = Math.abs(values[i]);
+          const sy = Math.abs(values[i + 5]);
+          const sz = Math.abs(values[i + 10]);
+          if (
+            Math.abs(y + 0.25) < 0.01 && sx > 150 && sy > 0.4 && sy < 0.6 && sz > 15 &&
+            crossings.some((cz: number) => Math.abs(z - cz) < 0.01)
+          ) slabs.push({ x, y, z, sx, sy, sz });
+        }
+      });
+      return { slabs: slabs.length, sample: slabs.slice(0, 2) };
+    })
+  );
+
+  expect(underpass.slabs).toBeGreaterThanOrEqual(2);
+
+  const lakeRails = await test.step('lake flyover parapets keep committed cars on the deck', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const car = g.traffic.list[0].rig;
+      const before = {
+        x: car.group.position.x,
+        y: car.group.position.y,
+        z: car.group.position.z,
+        layer: car.group.userData.roadLayer
+      };
+      car.group.position.set(1020, 7.5, 1000);
+      car.group.userData.roadLayer = 'lake-flyover';
+      g.constrainCarToBridge(car);
+      const clamped = car.group.position.x;
+      car.group.position.set(before.x, before.y, before.z);
+      car.group.userData.roadLayer = before.layer;
+      return { clamped };
+    })
+  );
+
+  expect(lakeRails.clamped).toBeGreaterThan(1000);
+  expect(lakeRails.clamped).toBeLessThanOrEqual(1006);
+
   await test.step('desert and elevated roads carry faster traffic on wider lanes', async () => {
     const roads = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;

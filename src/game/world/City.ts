@@ -256,6 +256,16 @@ export function constrainVehicleToBridge(
     return;
   }
 
+  if (layer === 'lake-flyover') {
+    if (!inBand(position.z, LAKE_FLYOVER_START_Z, LAKE_FLYOVER_END_Z)) return;
+    // The Lake Chad deck is a straight ribbon, so a single x clamp keeps cars
+    // between the visible parapets instead of letting them drop into the sea.
+    const maxOffset = Math.max(0, LAKE_FLYOVER_HALF_WIDTH - 0.1 - halfWidthX);
+    position.x = LAKE_FLYOVER_X + Math.sign(position.x - LAKE_FLYOVER_X || 1) *
+      Math.min(Math.abs(position.x - LAKE_FLYOVER_X), maxOffset);
+    return;
+  }
+
   if (layer !== 'ground') return;
 
   if (
@@ -502,6 +512,7 @@ const MOUNTAIN_PASS_POINTS: Array<[number, number]> = [
 /** Lake Chad crossing: flat 7.5 m deck with 40 m ramps at each shore. */
 const LAKE_DECK_Y = 7.5;
 export const LAKE_FLYOVER_X = 1000;
+export const LAKE_FLYOVER_HALF_WIDTH = 7;
 export const LAKE_FLYOVER_START_Z = 620;
 export const LAKE_FLYOVER_END_Z = 1380;
 function lakeBridgeHeightAt(_x: number, z: number): number {
@@ -535,9 +546,9 @@ const SCENIC_ROADS: ScenicRoad[] = [
   scenicRoad([[1000, 412], [1000, 620]], 7, () => 0),
   scenicRoad(
     [[1000, 620], [1000, 660], [1000, 780], [1000, 1000], [1000, 1220], [1000, 1340], [1000, 1380]],
-    7, lakeBridgeHeightAt
+    LAKE_FLYOVER_HALF_WIDTH, lakeBridgeHeightAt
   ),
-  scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], 7, () => 0)
+  scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], LAKE_FLYOVER_HALF_WIDTH, () => 0)
 ];
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
@@ -805,7 +816,7 @@ function inBand(value: number, min: number, max: number): boolean {
 
 /** Height of the Lake Chad flyover ribbon, or null off its bridge deck. */
 export function lakeFlyoverHeightAt(x: number, z: number): number | null {
-  if (Math.abs(x - LAKE_FLYOVER_X) > SCENIC_ROADS[2].halfWidth) return null;
+  if (Math.abs(x - LAKE_FLYOVER_X) > LAKE_FLYOVER_HALF_WIDTH) return null;
   if (!inBand(z, LAKE_FLYOVER_START_Z, LAKE_FLYOVER_END_Z)) return null;
   return lakeBridgeHeightAt(x, z) + 0.08;
 }
@@ -2661,9 +2672,9 @@ function buildLakeCrossing(group: THREE.Group): void {
   // Three continuous ribbons: desert-highway approach, elevated crossing with
   // both ramps, and the shore-town exit. Previously only the middle span had
   // geometry, leaving the flyover stranded in the middle of nowhere.
-  buildRibbonRoad(group, approach.points, 14, () => 0, 0x3f4246);
-  buildRibbonRoad(group, bridge.points, 14, lakeBridgeHeightAt, 0x42474b);
-  buildRibbonRoad(group, exit.points, 14, () => 0, 0x3f4246);
+  buildRibbonRoad(group, approach.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
+  buildRibbonRoad(group, bridge.points, LAKE_FLYOVER_HALF_WIDTH * 2, lakeBridgeHeightAt, 0x42474b);
+  buildRibbonRoad(group, exit.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
 
   // Centre line dashes along the full route. The exit bends towards shore
   // town, so walk each segment instead of assuming the road runs north-south.
@@ -2703,7 +2714,7 @@ function buildLakeCrossing(group: THREE.Group): void {
     box(0xb9bcb8, 0.95, 5.2, 0.5, 3.4, x, y - 0.4, z);
   }
   for (const side of [-1, 1]) {
-    const railX = x + side * 7.1;
+    const railX = x + side * (LAKE_FLYOVER_HALF_WIDTH + 0.1);
     for (let i = 0; i < bridge.points.length - 1; i += 1) {
       const [ax, az] = bridge.points[i];
       const [, bz] = bridge.points[i + 1];
@@ -3391,7 +3402,9 @@ export function createCity(): City {
     }
 
     // The two outer cross streets climb onto the causeway instead of using a
-    // flat bay bridge, otherwise the ramp and the old bridge overlap.
+    // flat bay bridge, otherwise the ramp and the old bridge overlap. The high
+    // crossings keep a lower bay deck so their ground lanes are not invisible
+    // over the water.
     if (!HIGH_BRIDGE_CROSSINGS.includes(cz) && !CAUSEWAY_APPROACH_ZS.includes(cz)) {
       const bayBridgeLength = WEST_SHORE_X - WEST_DISTRICT_MAX_X;
       const bayBridgeCenter = (WEST_SHORE_X + WEST_DISTRICT_MAX_X) / 2;
@@ -3410,6 +3423,20 @@ export function createCity(): City {
         }
       }
       for (let x = WEST_DISTRICT_MAX_X + 14; x < WEST_SHORE_X - 8; x += 22) {
+        box(0x8f8879, 0.9, 1.5, 1.3, 1.5, x, -1.05, cz, { cast: false });
+      }
+    } else if (HIGH_BRIDGE_CROSSINGS.includes(cz)) {
+      const underpassLength = WEST_SHORE_X - WEST_DISTRICT_MAX_X;
+      const underpassCenter = (WEST_SHORE_X + WEST_DISTRICT_MAX_X) / 2;
+      box(0x4f5a66, 0.92, underpassLength, 0.5, CROSS_HALF * 2, underpassCenter, -0.25, cz);
+      box(0x3f4246, 1, underpassLength, 0.08, CROSS_HALF * 2 - 1.4, underpassCenter, 0.04, cz);
+      for (const dz of [-0.22, 0.22]) {
+        box(0xe6c445, 0.95, underpassLength - 4, 0.012, 0.12, underpassCenter, 0.09, cz + dz);
+      }
+      for (const dz of [-(CROSS_HALF + 1.2), CROSS_HALF + 1.2]) {
+        box(0xaba494, 0.95, underpassLength, 0.18, 2.2, underpassCenter, 0.09, cz + dz);
+      }
+      for (let x = WEST_DISTRICT_MAX_X + 18; x < WEST_SHORE_X - 8; x += 26) {
         box(0x8f8879, 0.9, 1.5, 1.3, 1.5, x, -1.05, cz, { cast: false });
       }
     }
