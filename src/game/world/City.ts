@@ -320,16 +320,16 @@ export const WORLD_HALF_X = 520;
 export const DESERT_HIGHWAY_START_X = WORLD_HALF_X;
 export const DESERT_HIGHWAY_END_X = 1240;
 export const DESERT_HIGHWAY_Z = 412;
-export const DESERT_HIGHWAY_HALF_WIDTH = 9;
+export const DESERT_HIGHWAY_HALF_WIDTH = 12;
 // A quieter frontage road runs parallel to the highway with a pair of
 // connectors, so the drylands feel like a real road network instead of a
 // single ribbon of tarmac.
 export const DESERT_FRONTAGE_START_X = 592;
 export const DESERT_FRONTAGE_END_X = 1226;
 export const DESERT_FRONTAGE_Z = 360;
-export const DESERT_FRONTAGE_HALF_WIDTH = 7;
+export const DESERT_FRONTAGE_HALF_WIDTH = 9;
 export const DESERT_CONNECTOR_XS = [700, 1000];
-export const DESERT_CONNECTOR_HALF_WIDTH = 6;
+export const DESERT_CONNECTOR_HALF_WIDTH = 8;
 export const SIDE_ROAD_X = 64;
 export const SIDE_HALF = 9;
 export const OUTER_ROAD_X = 136;
@@ -707,6 +707,52 @@ export function highBridgeDeckY(x: number, z: number): number {
     return HIGH_BRIDGE_DECK_Y;
   }
   return 0;
+}
+
+/**
+ * The high-bridge deck is wider than a normal cross street, so the procedural
+ * building setback must be wider too. Ground objects inside this corridor used
+ * to clip the elevated road: AI traffic ignores static colliders, but the
+ * player's car hit them and stopped mid-span.
+ */
+const HIGH_BRIDGE_CLEAR_HALF = CROSS_HALF + 3.2;
+
+function overlapsHighBridgeCorridor(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  margin = 0
+): boolean {
+  const half = HIGH_BRIDGE_CLEAR_HALF + margin;
+  return HIGH_BRIDGE_CROSSINGS.some((cz) =>
+    maxX >= HIGH_BRIDGE_WEST_END_X - margin &&
+    minX <= HIGH_BRIDGE_EAST_END_X + margin &&
+    maxZ >= cz - half &&
+    minZ <= cz + half
+  );
+}
+
+/** Safety net for any collider added after the corridor-aware generators. */
+function capGroundCollidersUnderHighBridge(colliders: Collider[]): void {
+  for (const collider of colliders) {
+    for (const cz of HIGH_BRIDGE_CROSSINGS) {
+      if (!overlapsHighBridgeCorridor(collider.minX, collider.maxX, collider.minZ, collider.maxZ)) {
+        continue;
+      }
+      const centreX = Math.max(
+        HIGH_BRIDGE_WEST_END_X,
+        Math.min(HIGH_BRIDGE_EAST_END_X, (collider.minX + collider.maxX) / 2)
+      );
+      const deckY = highBridgeDeckY(centreX, cz);
+      if (deckY <= 0) continue;
+      const ceiling = deckY - 0.8;
+      const currentMax = collider.maxY;
+      if (currentMax === undefined || !Number.isFinite(currentMax) || currentMax > ceiling) {
+        collider.maxY = ceiling;
+      }
+    }
+  }
 }
 
 function bridgeDeckYAt(
@@ -1615,6 +1661,16 @@ function addBuilding(
   const { width, depth, height, color, trim, side } = options;
   const style = options.style ?? Math.floor(rnd() * 6);
 
+  // Keep every procedural block out of the elevated high-bridge corridor.
+  // The old cross-street setback left buildings poking into the deck edge.
+  if (overlapsHighBridgeCorridor(
+    x - width / 2,
+    x + width / 2,
+    z - depth / 2,
+    z + depth / 2,
+    2.4
+  )) return;
+
   const footprint: Collider = {
     minX: x - width / 2,
     maxX: x + width / 2,
@@ -1920,6 +1976,7 @@ function addPalm(
   rnd: () => number,
   baseY = SIDEWALK_TOP
 ): void {
+  if (overlapsHighBridgeCorridor(x - 1, x + 1, z - 1, z + 1, 2)) return;
   cylinder('palm-trunk', palmTrunkGeometry, 0x7a6039, 0.95, x, 2.2 + baseY, z, {
     rx: 0,
     ry: 0,
@@ -1952,6 +2009,7 @@ function addPalm(
 }
 
 function addStreetLight(colliders: Collider[], x: number, z: number, flip: boolean): void {
+  if (overlapsHighBridgeCorridor(x - 0.8, x + 0.8, z - 0.8, z + 0.8, 2)) return;
   const dir = flip ? 1 : -1;
   const y0 = SIDEWALK_TOP;
   cylinder('street-pole', poleGeometry, 0x3c4146, 0.7, x, 3.2 + y0, z, { receive: false });
@@ -1973,6 +2031,7 @@ function addKiosk(
   color: number,
   rnd: () => number
 ): void {
+  if (overlapsHighBridgeCorridor(x - 1.4, x + 1.4, z - 1.6, z + 1.6, 2)) return;
   const y0 = SIDEWALK_TOP;
   box(0xb59d7b, 0.95, 1.9, 1.0, 2.3, x, y0 + 0.5, z);
   box(0x8d7352, 0.95, 1.5, 0.55, 1.8, x, y0 + 1.25, z);
@@ -1993,6 +2052,7 @@ function addKiosk(
 }
 
 function addBin(colliders: Collider[], x: number, z: number): void {
+  if (overlapsHighBridgeCorridor(x - 0.6, x + 0.6, z - 0.6, z + 0.6, 2)) return;
   const y0 = SIDEWALK_TOP;
   cylinder('bin', binGeometry, 0x2e6b44, 0.8, x, y0 + 0.4, z, { receive: true });
   contactShadow(1.1, 1.1, x, z);
@@ -2990,7 +3050,10 @@ export function createCity(): City {
   const desertShoulderMaterial = new THREE.MeshStandardMaterial({ color: 0x72604a, roughness: 1 });
   const desertRoadMaterial = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.96 });
   const desertRoad = new THREE.Mesh(
-    new THREE.PlaneGeometry(DESERT_HIGHWAY_END_X - DESERT_HIGHWAY_START_X, CROSS_HALF * 2),
+    new THREE.PlaneGeometry(
+      DESERT_HIGHWAY_END_X - DESERT_HIGHWAY_START_X,
+      DESERT_HIGHWAY_HALF_WIDTH * 2
+    ),
     desertRoadMaterial
   );
   desertRoad.rotation.x = -Math.PI / 2;
@@ -3062,7 +3125,7 @@ export function createCity(): City {
     shoulder.position.set(
       (DESERT_HIGHWAY_START_X + DESERT_HIGHWAY_END_X) / 2,
       0.001,
-      DESERT_HIGHWAY_Z + side * (CROSS_HALF + 1.5)
+      DESERT_HIGHWAY_Z + side * (DESERT_HIGHWAY_HALF_WIDTH + 1.5)
     );
     shoulder.receiveShadow = true;
     group.add(shoulder);
@@ -3086,7 +3149,7 @@ export function createCity(): City {
       0.16
     );
     for (let x = DESERT_HIGHWAY_START_X + 18; x < DESERT_HIGHWAY_END_X - 4; x += 30) {
-      addDesertMarking(x, DESERT_HIGHWAY_Z + side * 4.5, 14, 0.11);
+      addDesertMarking(x, DESERT_HIGHWAY_Z + side * (DESERT_HIGHWAY_HALF_WIDTH / 2), 14, 0.11);
     }
   }
   for (const offset of [-0.24, 0.24]) {
@@ -5897,6 +5960,8 @@ export function createCity(): City {
     ) return OCEAN_SURFACE_Y;
     return SIDEWALK_TOP;
   };
+
+  capGroundCollidersUnderHighBridge(colliders);
 
   const city: City = {
     group,

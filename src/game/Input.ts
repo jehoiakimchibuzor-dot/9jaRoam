@@ -548,16 +548,18 @@ export class Input {
             this.refreshHeldFlags();
           }
         });
+        // Nitro shares the corner slot with GAS so both can be held with one
+        // thumb. Reverse moves to the upper rim, where it is less urgent.
         this.setAction('a1', {
-          icon: 'back',
-          label: 'Reverse / brake',
-          short: 'REVERSE',
+          icon: 'flame',
+          label: 'Nitro boost',
+          short: 'NITRO',
           down: () => {
-            this.touchReverse = true;
+            this.touchNitro = true;
             this.refreshHeldFlags();
           },
           up: () => {
-            this.touchReverse = false;
+            this.touchNitro = false;
             this.refreshHeldFlags();
           }
         });
@@ -577,15 +579,15 @@ export class Input {
         });
         this.setAction('a3', { icon: 'exit', label: 'Exit vehicle', short: 'EXIT', down: () => (this.state.bPressed = true) });
         this.setAction('a4', {
-          icon: 'flame',
-          label: 'Nitro boost',
-          short: 'NITRO',
+          icon: 'back',
+          label: 'Reverse / brake',
+          short: 'REVERSE',
           down: () => {
-            this.touchNitro = true;
+            this.touchReverse = true;
             this.refreshHeldFlags();
           },
           up: () => {
-            this.touchNitro = false;
+            this.touchReverse = false;
             this.refreshHeldFlags();
           }
         });

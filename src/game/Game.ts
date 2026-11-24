@@ -1778,8 +1778,9 @@ export class Game {
 
     // ── Nitro ───────────────────────────────────────────────────────────────
     // Smoothed input gives the boost a quick 0.2 s spool-up instead of a hard
-    // on/off switch. The pool refills slowly while cruising and locks for a
-    // quarter second when it runs dry so players cannot stutter the button.
+    // on/off switch. A full tank now lasts about 2.4 s instead of 1 s, and
+    // refills in ~13 s while cruising. It still locks for a quarter second
+    // when empty so players cannot stutter the button.
     const nitroMax = car.nitroMax ?? 1;
     const nitroPool = car.nitro ?? nitroMax;
     this.nitroCooldown = Math.max(0, this.nitroCooldown - dt);
@@ -1791,10 +1792,10 @@ export class Game {
       ? Math.min(1, this.nitroBoostInput + boostRate)
       : Math.max(0, this.nitroBoostInput - boostRate);
     if (this.nitroBoostInput > 0.01) {
-      car.nitro = Math.max(0, nitroPool - dt * this.nitroBoostInput);
+      car.nitro = Math.max(0, nitroPool - dt * 0.42 * this.nitroBoostInput);
       if ((car.nitro ?? 0) <= 0.001) this.nitroCooldown = 0.25;
     } else {
-      car.nitro = Math.min(nitroMax, nitroPool + dt * 0.05);
+      car.nitro = Math.min(nitroMax, nitroPool + dt * 0.075);
     }
 
     const accel = (isBike ? 11.5 : car.maxSpeed && car.maxSpeed > CAR_MAX ? 12.5 : CAR_ACCEL)

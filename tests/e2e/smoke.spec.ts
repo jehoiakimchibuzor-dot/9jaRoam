@@ -52,6 +52,47 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(stats.cameraIndexed).toBeGreaterThan(0);
   });
 
+  await test.step('high bridge deck is clear of ground colliders', async () => {
+    const deck = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const blockers = g.city.colliders.filter((c: any) => {
+        if (c.maxX < -480 || c.minX > -136) return false;
+        const low = Number.isFinite(c.minY) ? c.minY : -Infinity;
+        const high = Number.isFinite(c.maxY) ? c.maxY : Infinity;
+        if (low >= 11.3 || high <= 8.8) return false;
+        return [-180, 128].some((cz) => c.maxZ >= cz - 12.6 && c.minZ <= cz + 12.6);
+      });
+      return {
+        blockers: blockers.length,
+        sample: blockers.slice(0, 3).map((c: any) => ({
+          x: [c.minX, c.maxX],
+          z: [c.minZ, c.maxZ]
+        }))
+      };
+    });
+    expect(deck.blockers).toBe(0);
+  });
+
+  await test.step('desert and elevated roads carry faster traffic on wider lanes', async () => {
+    const roads = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const list = g.traffic.list as any[];
+      const desertHighway = list.filter((v) => v.frontier && v.fixed > 405 && v.fixed < 419);
+      const desertFrontage = list.filter((v) => v.frontier && v.fixed > 350 && v.fixed < 370);
+      const elevated = list.filter((v) => v.roadLayer === 'high-bridge' || v.roadLayer === 'lake-flyover');
+      return {
+        desertHighway: desertHighway.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
+        desertFrontage: desertFrontage.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
+        elevated: elevated.map((v) => ({ layer: v.roadLayer, cruise: v.cruise }))
+      };
+    });
+    expect(roads.desertHighway.length).toBeGreaterThanOrEqual(3);
+    expect(roads.desertHighway.every((v) => v.cruise >= 24)).toBe(true);
+    expect(roads.desertFrontage.every((v) => v.cruise >= 16)).toBe(true);
+    expect(roads.elevated.length).toBeGreaterThanOrEqual(1);
+    expect(roads.elevated.every((v) => v.cruise >= 23)).toBe(true);
+  });
+
   await test.step('online badge keeps its real DOM identity', async () => {
     const badge = await page.evaluate(() => {
       const el = document.getElementById('online-count');
@@ -440,6 +481,45 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     }));
   expect(drive.mode).toBe('drive');
   expect(drive.active).toBe(true);
+
+  await test.step('nitro sits beside gas and lasts longer than a second', async () => {
+    const nitro = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.paused = true;
+      const gasButton = document.getElementById('act-primary')!;
+      const nitroButton = document.getElementById('act-a1')!;
+      const gasBox = gasButton.getBoundingClientRect();
+      const nitroBox = nitroButton.getBoundingClientRect();
+      const car = g.activeVehicle as any;
+      car.nitro = car.nitroMax ?? 1;
+      g.nitroCooldown = 0;
+      g.nitroBoostInput = 0;
+      g.input.touchGas = true;
+      g.input.touchNitro = true;
+      g.input.refreshHeldFlags();
+      for (let i = 0; i < 60; i += 1) g.update(1 / 60);
+      const afterBoost = car.nitro ?? 0;
+      g.input.touchNitro = false;
+      g.input.refreshHeldFlags();
+      for (let i = 0; i < 120; i += 1) g.update(1 / 60);
+      const afterRefill = car.nitro ?? 0;
+      g.input.touchGas = false;
+      g.input.refreshHeldFlags();
+      return {
+        label: nitroButton.getAttribute('aria-label') ?? '',
+        reverseLabel: document.getElementById('act-a4')?.getAttribute('aria-label') ?? '',
+        gap: Math.abs(nitroBox.left - gasBox.right),
+        afterBoost,
+        afterRefill
+      };
+    });
+    expect(nitro.label).toContain('Nitro');
+    expect(nitro.reverseLabel).toContain('Reverse');
+    expect(nitro.gap).toBeLessThan(16);
+    expect(nitro.afterBoost).toBeGreaterThan(0.45);
+    expect(nitro.afterBoost).toBeLessThan(0.75);
+    expect(nitro.afterRefill).toBeGreaterThan(nitro.afterBoost + 0.04);
+  });
 
   const race = await test.step('flyover race stages at the gate, runs the lights and exits the deck', async () =>
     page.evaluate(() => {

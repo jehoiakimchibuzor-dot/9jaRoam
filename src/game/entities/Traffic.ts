@@ -16,9 +16,11 @@ import {
   ROAD_LENGTH,
   roadHalfFor,
   DESERT_FRONTAGE_END_X,
+  DESERT_FRONTAGE_HALF_WIDTH,
   DESERT_FRONTAGE_START_X,
   DESERT_FRONTAGE_Z,
   DESERT_HIGHWAY_END_X,
+  DESERT_HIGHWAY_HALF_WIDTH,
   DESERT_HIGHWAY_START_X,
   DESERT_HIGHWAY_Z,
   HIGH_BRIDGE_EAST_END_X,
@@ -256,27 +258,27 @@ const SPAWNS: SpawnSpec[] = [
 
   // Grade-separated lanes. These start on a ramp foot and keep an explicit
   // elevated layer; ordinary cross-street traffic below never climbs with them.
-  { kind: 'sport', color: SPORT_COLORS[4], axis: 'x', fixed: CROSS_ZS[4] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 17.5, layer: 'high-bridge' },
-  { kind: 'sedan', color: SEDAN_COLORS[6], axis: 'x', fixed: CROSS_ZS[4] - CROSS_LANE, dir: -1, along: HIGH_BRIDGE_EAST_END_X - 3, cruise: 14.5, layer: 'high-bridge' },
-  { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 16.5, layer: 'high-bridge' },
-  { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 9.5, layer: 'causeway' },
-  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 13.2, layer: 'causeway' },
-  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 20.5, min: LAKE_FLYOVER_START_Z + 2, max: 1378, layer: 'lake-flyover' },
+  { kind: 'sport', color: SPORT_COLORS[4], axis: 'x', fixed: CROSS_ZS[4] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 26, layer: 'high-bridge' },
+  { kind: 'sedan', color: SEDAN_COLORS[6], axis: 'x', fixed: CROSS_ZS[4] - CROSS_LANE, dir: -1, along: HIGH_BRIDGE_EAST_END_X - 3, cruise: 23, layer: 'high-bridge' },
+  { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 25, layer: 'high-bridge' },
+  { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 16, layer: 'causeway' },
+  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 20, layer: 'causeway' },
+  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 30, min: LAKE_FLYOVER_START_Z + 2, max: 1378, layer: 'lake-flyover' },
 
   // West-bay causeway: traffic climbs the approaches and runs the length of
   // the bridge over open water.
-  { kind: 'danfo', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: -260, cruise: 9.6 },
-  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'z', fixed: CAUSEWAY_X + 3.4, dir: -1, along: 140, cruise: 12.8 },
-  { kind: 'keke', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: 300, cruise: 8.8 },
-  { kind: 'bike', color: 0xd4a12f, axis: 'z', fixed: CAUSEWAY_X + 3.4, dir: -1, along: -80, cruise: 14.6 },
+  { kind: 'danfo', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: -260, cruise: 15 },
+  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'z', fixed: CAUSEWAY_X + 3.4, dir: -1, along: 140, cruise: 20 },
+  { kind: 'keke', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: 300, cruise: 14 },
+  { kind: 'bike', color: 0xd4a12f, axis: 'z', fixed: CAUSEWAY_X + 3.4, dir: -1, along: -80, cruise: 22 },
 
-  // The desert highway is deliberately quiet: a handful of vehicles drive
-  // its remote route instead of the busy city streets.
-  { kind: 'sedan', color: SEDAN_COLORS[5], axis: 'x', fixed: DESERT_HIGHWAY_Z - 4.5, dir: 1, along: 650, cruise: 19, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
-  { kind: 'sport', color: SPORT_COLORS[1], axis: 'x', fixed: DESERT_HIGHWAY_Z + 4.5, dir: -1, along: 880, cruise: 22, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
-  { kind: 'danfo', axis: 'x', fixed: DESERT_HIGHWAY_Z - 4.5, dir: 1, along: 1100, cruise: 15, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
-  { kind: 'keke', axis: 'x', fixed: DESERT_FRONTAGE_Z - 3.4, dir: 1, along: 760, cruise: 9.4, min: DESERT_FRONTAGE_START_X + 16, max: DESERT_FRONTAGE_END_X - 16, frontier: true },
-  { kind: 'sedan', color: SEDAN_COLORS[2], axis: 'x', fixed: DESERT_FRONTAGE_Z + 3.4, dir: -1, along: 1050, cruise: 13.2, min: DESERT_FRONTAGE_START_X + 16, max: DESERT_FRONTAGE_END_X - 16, frontier: true }
+  // The desert highway is deliberately quiet: a handful of fast vehicles
+  // drive its remote route instead of the busy city streets.
+  { kind: 'sedan', color: SEDAN_COLORS[5], axis: 'x', fixed: DESERT_HIGHWAY_Z - DESERT_HIGHWAY_HALF_WIDTH / 2, dir: 1, along: 650, cruise: 28, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
+  { kind: 'sport', color: SPORT_COLORS[1], axis: 'x', fixed: DESERT_HIGHWAY_Z + DESERT_HIGHWAY_HALF_WIDTH / 2, dir: -1, along: 880, cruise: 32, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
+  { kind: 'danfo', axis: 'x', fixed: DESERT_HIGHWAY_Z - DESERT_HIGHWAY_HALF_WIDTH / 2, dir: 1, along: 1100, cruise: 24, min: DESERT_HIGHWAY_START_X + 18, max: DESERT_HIGHWAY_END_X - 18, frontier: true },
+  { kind: 'keke', axis: 'x', fixed: DESERT_FRONTAGE_Z - DESERT_FRONTAGE_HALF_WIDTH / 2, dir: 1, along: 760, cruise: 16, min: DESERT_FRONTAGE_START_X + 16, max: DESERT_FRONTAGE_END_X - 16, frontier: true },
+  { kind: 'sedan', color: SEDAN_COLORS[2], axis: 'x', fixed: DESERT_FRONTAGE_Z + DESERT_FRONTAGE_HALF_WIDTH / 2, dir: -1, along: 1050, cruise: 20, min: DESERT_FRONTAGE_START_X + 16, max: DESERT_FRONTAGE_END_X - 16, frontier: true }
 ];
 
 interface LaneSpec {
@@ -363,8 +365,10 @@ export class Traffic {
     if (chosen.length > 0 && mainBridgeLane && !chosen.includes(mainBridgeLane)) {
       chosen[chosen.length - 1] = mainBridgeLane;
     }
+    // Frontier lanes and grade-separated decks must keep their traffic even on
+    // reduced rosters: they are the routes players actually follow on long drives.
     for (const spec of SPAWNS) {
-      if (spec.frontier && !chosen.includes(spec)) chosen.push(spec);
+      if ((spec.frontier || spec.layer) && !chosen.includes(spec)) chosen.push(spec);
     }
     for (const spec of chosen) {
       let rig: VehicleRig;
