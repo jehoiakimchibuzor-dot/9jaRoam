@@ -142,6 +142,8 @@
             <span><i class="map-key-site">↗</i> ENTERABLE · ZOOM FOR NAMES</span>
             <span><i class="map-key-transit">D</i> DANFO PARK</span>
             <span><i class="map-key-rail">T</i> CITY TRAIN</span>
+            <span><i class="map-key-billboard map-key-gano">G</i> GANO LED BOARD</span>
+            <span><i class="map-key-billboard map-key-app">S</i> APP SLIDESHOW</span>
             <span>Tap to pin · drag to pan · pinch or scroll to zoom</span>
           </footer>
         </div>
@@ -154,10 +156,13 @@
         <button type="button" data-photo="next" aria-label="Next framing">&#8250;</button>
         <button id="photo-orbit" type="button" data-photo="orbit">ORBIT ON</button>
         <button id="photo-speed" type="button" data-photo="speed">SLOW</button>
+        <button id="photo-time" type="button" data-photo="time" title="Jump to night or day">NIGHT</button>
+        <button id="photo-capture" type="button" data-photo="capture" title="Save a branded share card">CAPTURE</button>
         <button type="button" data-photo="hide">HIDE UI</button>
         <button type="button" data-photo="exit">EXIT</button>
         <span class="photo-tip">drag to orbit · pinch to zoom · V to exit</span>
       </div>
+      <div id="photo-toast" aria-live="polite"></div>
       <div id="scene-fade"></div>
 
       <div id="dialog">

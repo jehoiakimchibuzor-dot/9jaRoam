@@ -54,6 +54,7 @@ import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
 import { PhotoMode } from './systems/PhotoMode';
+import { createPhotoCard, downloadPhotoCard } from './systems/PhotoCapture';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
@@ -63,6 +64,7 @@ import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
 import { RemotePlayers } from './entities/RemotePlayers';
 import { DigitalBillboard } from './world/DigitalBillboard';
 import { SlideshowBillboard } from './world/SlideshowBillboard';
+import { APP_BILLBOARD, GANO_BILLBOARD } from './world/BillboardLocations';
 import { MultiplayerService, type PlayerPose } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
 import {
@@ -358,6 +360,7 @@ export class Game {
   private currentInteraction: FootInteraction | null = null;
   private currentInteriorPoint: InteriorPointDef | null = null;
   private toastTimer = 0;
+  private photoToastTimer = 0;
 
   private sunDirection = new THREE.Vector3();
   private moonDirection = new THREE.Vector3();
@@ -536,19 +539,19 @@ export class Game {
       scene: this.scene,
       // Parked beside the east-side boulevard street lamp at z=16. The 18m
       // panel runs from z=19..37, so the lamp stands just alongside it.
-      position: { x: 14, y: 0.18, z: 28 },
+      position: { x: GANO_BILLBOARD.x, y: 0.18, z: GANO_BILLBOARD.z },
       rotationY: -Math.PI / 2,
       // Deliberately huge roadside LED wall: 18m x 24m, true 3:4 portrait.
-      width: 18
+      width: GANO_BILLBOARD.width
     });
 
     // Second LED wall on the west side of the boulevard, cycling the three
     // numbered app screenshots. Same day/night source: the in-game clock.
     this.slideshowBillboard = new SlideshowBillboard({
       scene: this.scene,
-      position: { x: -14, y: 0.18, z: 82 },
+      position: { x: APP_BILLBOARD.x, y: 0.18, z: APP_BILLBOARD.z },
       rotationY: Math.PI / 2,
-      width: 18
+      width: APP_BILLBOARD.width
     });
 
     this.hemisphereLight = new THREE.HemisphereLight(0xd9ecff, 0x7a6a52, 1.3);
@@ -1049,9 +1052,8 @@ export class Game {
     this.update(simDt);
     this.multiplayerCtl!.update(simDt);
     this.updateClock();
-    this.billboard?.setNightFactor(1 - this.daylight);
+    this.syncBillboardNightFactor();
     this.billboard?.update(dt);
-    this.slideshowBillboard?.setNightFactor(1 - this.daylight);
     this.slideshowBillboard?.update(dt);
     this.updatePointLightBudget();
     // Chase-camera math still runs in update(); the photo camera wins the
@@ -5683,6 +5685,12 @@ export class Game {
         case 'speed':
           this.photoCtl.slowMotion = !this.photoCtl.slowMotion;
           break;
+        case 'time':
+          this.togglePhotoTime();
+          break;
+        case 'capture':
+          this.capturePhotoCard();
+          break;
         case 'hide': {
           // A five-second clean take: the bar fades back so it can never trap
           // a touch player on a phone with no keyboard.
@@ -5739,14 +5747,15 @@ export class Game {
         this.mode === 'drive' && this.activeVehicle
           ? this.activeVehicle.group.position
           : this.player.group.position;
-      const ganoDistance = Math.hypot(position.x - 14, position.z - 28);
-      const appDistance = Math.hypot(position.x + 14, position.z - 82);
+      const ganoDistance = Math.hypot(position.x - GANO_BILLBOARD.x, position.z - GANO_BILLBOARD.z);
+      const appDistance = Math.hypot(position.x - APP_BILLBOARD.x, position.z - APP_BILLBOARD.z);
       this.photoCtl.setPreset(appDistance < ganoDistance ? 1 : 0);
       this.photoCtl.orbit = true;
       document.getElementById('photo-bar')?.classList.remove('is-hidden');
       this.refreshPhotoBar();
     } else {
       this.cameraCtl.snapNext = true;
+      document.getElementById('photo-toast')?.classList.remove('show');
     }
     this.audio.ui();
   }
@@ -5758,6 +5767,62 @@ export class Game {
     if (orbit) orbit.textContent = this.photoCtl.orbit ? 'ORBIT ON' : 'ORBIT OFF';
     const speed = document.getElementById('photo-speed');
     if (speed) speed.textContent = this.photoCtl.slowMotion ? 'SLOW' : 'NORMAL';
+    this.refreshPhotoTimeButton();
+  }
+
+  private refreshPhotoTimeButton(): void {
+    const time = document.getElementById('photo-time');
+    if (time) time.textContent = this.daylight < 0.3 ? 'DAY' : 'NIGHT';
+  }
+
+  /** One tap jumps to a lit night so the LED walls and street lamps are visible. */
+  private togglePhotoTime(): void {
+    if (!this.photoMode) return;
+    const toNight = this.daylight >= 0.3;
+    const date = new Date(this.gameClockMs);
+    date.setHours(toNight ? 21 : 13, 0, 0, 0);
+    this.gameClockMs = date.getTime();
+    this.lightingMinute = -1;
+    this.clockSecond = -1;
+    this.updateTimeOfDay();
+    this.updateClock();
+    this.syncBillboardNightFactor();
+    this.showPhotoToast(toNight ? 'NIGHT FALLS · SNAP AWAY' : 'DAY BREAKS · SNAP AWAY');
+    this.refreshPhotoBar();
+  }
+
+  private syncBillboardNightFactor(): void {
+    const nightFactor = 1 - this.daylight;
+    this.billboard?.setNightFactor(nightFactor);
+    this.slideshowBillboard?.setNightFactor(nightFactor);
+  }
+
+  /**
+   * Renders one fresh frame and composites it into a branded share card. The
+   * download is optional so the smoke test can inspect the PNG without saving.
+   */
+  capturePhotoCard(options: { download?: boolean } = {}): string | null {
+    if (!this.photoMode) return null;
+    this.updatePhotoCamera(1 / 60);
+    // WebGL clears its drawing buffer after compositing, so render and read in
+    // the same task. preserveDrawingBuffer would cost fill rate every frame.
+    this.renderer.render(this.scene, this.camera);
+    const date = new Date(this.gameClockMs);
+    const hour = date.getHours() % 12 || 12;
+    const time = `${hour}:${String(date.getMinutes()).padStart(2, '0')} ${date.getHours() >= 12 ? 'PM' : 'AM'}`;
+    const zone = this.ui.zone?.textContent?.trim() ||
+      this.city.districtAt(this.player.group.position.x, this.player.group.position.z) ||
+      'Kano';
+    const dataUrl = createPhotoCard(this.renderer.domElement, {
+      zone,
+      time,
+      phase: this.nightMode ? 'NIGHT' : this.daylight < 0.62 ? 'TWILIGHT' : 'DAY'
+    });
+    if (options.download !== false) {
+      downloadPhotoCard(dataUrl, `9ja-roam-${date.getTime()}.png`);
+    }
+    this.showPhotoToast('SAVED · SHARE IT');
+    return dataUrl;
   }
 
   /** Driven by the render loop so the orbit keeps real-time smoothing while
@@ -5780,6 +5845,16 @@ export class Game {
     this.ui.toast.textContent = text;
     this.ui.toast.classList.add('show');
     this.toastTimer = 3.2;
+  }
+
+  /** Photo mode hides the normal HUD toast, so its feedback lives above it. */
+  private showPhotoToast(text: string): void {
+    const toast = document.getElementById('photo-toast');
+    if (!toast) return;
+    toast.textContent = text;
+    toast.classList.add('show');
+    window.clearTimeout(this.photoToastTimer);
+    this.photoToastTimer = window.setTimeout(() => toast.classList.remove('show'), 2200);
   }
 
   private showDialogue(title: string, body: string, options: DialogueOption[]): void {
@@ -5869,6 +5944,7 @@ export class Game {
           : 'DAY';
       this.ui.clockPhase.classList.toggle('night', this.nightMode);
     }
+    if (this.photoMode) this.refreshPhotoTimeButton();
   }
 
   private updateHud(dt: number): void {

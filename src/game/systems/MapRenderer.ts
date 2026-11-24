@@ -34,6 +34,7 @@ import {
   type TransitStop
 } from '../world/City.ts';
 import type { InteriorInstance } from '../world/Interiors.ts';
+import { APP_BILLBOARD, GANO_BILLBOARD } from '../world/BillboardLocations.ts';
 import { clamp } from './Physics.ts';
 import type { ThemeName } from './ThemeService.ts';
 import {
@@ -43,6 +44,19 @@ import {
   worldMapTransformFor,
   type WorldMapTransform
 } from './MapGeometry.ts';
+
+export interface BillboardPin {
+  x: number;
+  z: number;
+  letter: string;
+  label: string;
+  color: string;
+}
+
+const BILLBOARD_PINS: readonly BillboardPin[] = [
+  { ...GANO_BILLBOARD, letter: 'G', label: 'GANO', color: '#55e18c' },
+  { ...APP_BILLBOARD, letter: 'S', label: 'APP', color: '#78c6ef' }
+];
 
 export interface MapPickup {
   x: number;
@@ -134,6 +148,11 @@ export class MapRenderer {
 
   get isWorldMapOpen(): boolean {
     return this.worldMapOpen;
+  }
+
+  /** Static billboard destinations shared with the camera presets. */
+  get billboardPins(): readonly BillboardPin[] {
+    return BILLBOARD_PINS;
   }
 
   /** Bind the map canvases and controls once the DOM has been built. */
@@ -591,6 +610,10 @@ export class MapRenderer {
       const [x, y] = point(station.x, station.z);
       drawRailMapIcon(ctx, station, x, y, 15, this.worldMapZoom >= 1.8);
     }
+    for (const pin of BILLBOARD_PINS) {
+      const [x, y] = point(pin.x, pin.z);
+      drawBillboardMapIcon(ctx, x, y, pin, 16, this.worldMapZoom >= 1.4);
+    }
 
     const [playerX, playerY] = point(world.focus.x, world.focus.z);
     if (this.pinnedWaypoint) {
@@ -838,6 +861,16 @@ export class MapRenderer {
       const [stationX, stationY] = map(station.x, station.z);
       drawRailMapIcon(ctx, station, stationX, stationY, 10, false);
     }
+    for (const pin of BILLBOARD_PINS) {
+      if (far(pin.x, pin.z, 230)) continue;
+      let [pinX, pinY] = map(pin.x, pin.z);
+      const d = Math.hypot(pinX - size / 2, pinY - size / 2);
+      if (d > size / 2 - 13) {
+        pinX = size / 2 + ((pinX - size / 2) / d) * (size / 2 - 13);
+        pinY = size / 2 + ((pinY - size / 2) / d) * (size / 2 - 13);
+      }
+      drawBillboardMapIcon(ctx, pinX, pinY, pin, 9, false);
+    }
 
     for (const pickup of world.armourPickups) {
       if (pickup.taken || far(pickup.x, pickup.z, 170)) continue;
@@ -960,6 +993,39 @@ export class MapRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, size - 2, size - 2);
   }
+}
+
+/** A small LED-screen marker for the two branded billboards. */
+function drawBillboardMapIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  pin: BillboardPin,
+  size: number,
+  showLabel: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(8, 14, 18, 0.92)';
+  ctx.strokeStyle = pin.color;
+  ctx.lineWidth = Math.max(1.2, size * 0.13);
+  ctx.beginPath();
+  ctx.rect(-size * 0.62, -size * 0.72, size * 1.24, size * 1.44);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pin.color;
+  ctx.font = `900 ${Math.max(8, size * 0.92)}px Segoe UI, Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pin.letter, 0, 0.5);
+  if (showLabel) {
+    ctx.fillStyle = 'rgba(8, 14, 18, 0.86)';
+    ctx.fillRect(size * 0.8, -size * 0.62, ctx.measureText(pin.label).width + 10, size * 1.24);
+    ctx.fillStyle = pin.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(pin.label, size * 0.8 + 5, 0.5);
+  }
+  ctx.restore();
 }
 
 /** Draws the giver/target initial inside a map marker. */

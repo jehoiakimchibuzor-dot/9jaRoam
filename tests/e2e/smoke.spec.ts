@@ -220,6 +220,39 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     });
     expect(await page.locator('#photo-preset').textContent()).toBe('APP');
 
+    const timeJump = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      document.querySelector<HTMLButtonElement>('#photo-time')?.click();
+      return {
+        hour: new Date(g.gameClockMs).getHours(),
+        daylight: g.daylight,
+        label: document.getElementById('photo-time')?.textContent ?? ''
+      };
+    });
+    expect([13, 21]).toContain(timeJump.hour);
+    if (timeJump.hour === 21) {
+      expect(timeJump.daylight).toBeLessThan(0.3);
+      expect(timeJump.label).toBe('DAY');
+    } else {
+      expect(timeJump.daylight).toBeGreaterThan(0.9);
+      expect(timeJump.label).toBe('NIGHT');
+    }
+
+    const card = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const url: string | null = g.capturePhotoCard({ download: false });
+      return {
+        prefix: url?.slice(0, 22) ?? '',
+        length: url?.length ?? 0,
+        toast: document.getElementById('photo-toast')?.classList.contains('show') === true,
+        captureButton: !!document.querySelector('#photo-bar button[data-photo="capture"]')
+      };
+    });
+    expect(card.captureButton).toBe(true);
+    expect(card.prefix).toBe('data:image/png;base64,');
+    expect(card.length).toBeGreaterThan(10_000);
+    expect(card.toast).toBe(true);
+
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', bubbles: true }));
     });
@@ -240,12 +273,23 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const canvas = document.getElementById('world-map-canvas') as HTMLCanvasElement | null;
       const open = panel?.classList.contains('open') === true;
       const sized = !!canvas && canvas.width > 0 && canvas.height > 0;
+      const pins = g.maps.billboardPins.map((pin: any) => ({
+        x: pin.x,
+        z: pin.z,
+        letter: pin.letter
+      }));
+      const legend = document.querySelectorAll('.map-key-billboard').length;
       g.maps.setWorldMapOpen(false);
-      return { before, open, sized, after: g.maps.isWorldMapOpen };
+      return { before, open, sized, pins, legend, after: g.maps.isWorldMapOpen };
     });
     expect(map.before).toBe(false);
     expect(map.open).toBe(true);
     expect(map.sized).toBe(true);
+    expect(map.pins).toEqual([
+      { x: 14, z: 28, letter: 'G' },
+      { x: -14, z: 82, letter: 'S' }
+    ]);
+    expect(map.legend).toBe(2);
     expect(map.after).toBe(false);
   });
 

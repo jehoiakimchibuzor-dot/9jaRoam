@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { APP_BILLBOARD, GANO_BILLBOARD, billboardCentreY } from '../world/BillboardLocations.ts';
 import { clamp } from './Physics.ts';
 
 export interface PhotoPreset {
@@ -20,7 +21,7 @@ export const PHOTO_PRESETS: readonly PhotoPreset[] = [
   {
     id: 'ganoboard',
     label: 'GANO',
-    target: new THREE.Vector3(14, 14.6, 28),
+    target: new THREE.Vector3(GANO_BILLBOARD.x, billboardCentreY(GANO_BILLBOARD), GANO_BILLBOARD.z),
     yaw: 0,
     pitch: 0.12,
     distance: 34
@@ -28,7 +29,7 @@ export const PHOTO_PRESETS: readonly PhotoPreset[] = [
   {
     id: 'appboard',
     label: 'APP',
-    target: new THREE.Vector3(-14, 14.6, 82),
+    target: new THREE.Vector3(APP_BILLBOARD.x, billboardCentreY(APP_BILLBOARD), APP_BILLBOARD.z),
     yaw: Math.PI / 2,
     pitch: 0.12,
     distance: 34
