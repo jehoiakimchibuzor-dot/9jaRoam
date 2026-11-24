@@ -1007,24 +1007,25 @@ export class Traffic {
       ...SIDE_ROADS.map((x) => ({ x, halfWidth: roadHalfFor(x) }))
     ];
     const lamps: Array<{ x: number; z: number; side: number; alongX?: boolean }> = [];
-    for (const [roadIndex, road] of roads.entries()) {
-      let step = 0;
-      // Tighter spacing gives the streets a continuous pool of light. The poles,
-      // shades, bulbs and road pools are instanced, so this costs no extra draw
-      // calls — only a few more instances in the existing five batches.
-      for (let z = -470; z <= 470; z += 54) {
-        if (CROSS_ZS.some((crossing) => Math.abs(z - crossing) < CROSS_HALF + 12)) continue;
-        const side = (roadIndex + step) % 2 === 0 ? -1 : 1;
-        lamps.push({
-          x: road.x + side * (road.halfWidth + 4.5),
-          z,
-          side
-        });
-        step += 1;
+    // Both kerbs now get a lamp every 44 m, staggered by half a bay so the two
+    // rows never form a tunnel. The poles, arms, shades, bulbs and road pools
+    // are instanced, so the extra fixtures add instances to five existing draw
+    // calls rather than new draw calls.
+    const clearOfCrossing = (z: number): boolean =>
+      !CROSS_ZS.some((crossing) => Math.abs(z - crossing) < CROSS_HALF + 12);
+    for (const road of roads) {
+      for (let z = -470; z <= 470; z += 44) {
+        if (clearOfCrossing(z)) {
+          lamps.push({ x: road.x - (road.halfWidth + 4.5), z, side: -1 });
+        }
+        const oppositeZ = z + 22;
+        if (oppositeZ <= 470 && clearOfCrossing(oppositeZ)) {
+          lamps.push({ x: road.x + road.halfWidth + 4.5, z: oppositeZ, side: 1 });
+        }
       }
     }
-    // A sparse run of lamps keeps the desert highway readable after dark.
-    for (let x = DESERT_HIGHWAY_START_X + 46; x <= DESERT_HIGHWAY_END_X - 26; x += 72) {
+    // A denser run keeps the desert highway readable after dark.
+    for (let x = DESERT_HIGHWAY_START_X + 46; x <= DESERT_HIGHWAY_END_X - 26; x += 56) {
       lamps.push({ x, z: DESERT_HIGHWAY_Z + 13.5, side: 1, alongX: true });
     }
 
@@ -1046,28 +1047,28 @@ export class Traffic {
     );
     const bulbMaterial = new THREE.MeshStandardMaterial({
       color: 0x5c513d,
-      emissive: 0xffd18a,
+      emissive: 0xffd8a0,
       emissiveIntensity: 0.02,
       roughness: 0.4,
       toneMapped: false
     });
     const bulbs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.16, 8, 6),
+      new THREE.SphereGeometry(0.2, 8, 6),
       bulbMaterial,
       lamps.length
     );
     // Soft warm pool painted on the road under each lamp so the light spill
     // reads clearly at night even on low-end GPUs.
     const poolMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffc978,
+      color: 0xffcf82,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false
     });
     const pools = new THREE.InstancedMesh(
-      new THREE.CircleGeometry(9, 16),
+      new THREE.CircleGeometry(11, 16),
       poolMaterial,
       lamps.length
     );
@@ -1119,7 +1120,9 @@ export class Traffic {
     // brighter without adding per-fragment light cost for every lamp.
     const realLightCount = IS_ANDROID ? 5 : 6;
     for (let i = 0; i < realLightCount; i += 1) {
-      const light = new THREE.PointLight(0xffd49a, 96, 44, 2);
+      // The pool is capped, so each slot is brighter and reaches further
+      // instead of adding more per-fragment lights to every frame.
+      const light = new THREE.PointLight(0xffd9a6, 150, 52, 2);
       light.visible = false;
       // Traffic owns this small moving pool; the global light budget must not
       // fight it for visibility.
@@ -1135,8 +1138,8 @@ export class Traffic {
     if (this.streetLampPools) this.streetLampPools.visible = enabled;
     const bulbMaterial = this.streetLampBulbs?.material;
     if (bulbMaterial instanceof THREE.MeshStandardMaterial) {
-      bulbMaterial.color.set(enabled ? 0xffe6b2 : 0x5c513d);
-      bulbMaterial.emissiveIntensity = enabled ? 4 : 0.02;
+      bulbMaterial.color.set(enabled ? 0xfff0cc : 0x5c513d);
+      bulbMaterial.emissiveIntensity = enabled ? 7.5 : 0.02;
     }
     for (const vehicle of this.list) {
       setVehicleNightLighting(vehicle.rig, enabled);

@@ -1033,7 +1033,14 @@ function buildCityNightLights(parent: THREE.Group): THREE.Group {
   if (streetGlowMatrices.length > 0) {
     const streetGlow = new THREE.InstancedMesh(
       unitBox,
-      new THREE.MeshBasicMaterial({ color: 0xffdca6, toneMapped: false }),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe0ad,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
       streetGlowMatrices.length
     );
     for (let i = 0; i < streetGlowMatrices.length; i += 1) {
@@ -1805,7 +1812,7 @@ function addStreetLight(colliders: Collider[], x: number, z: number, flip: boole
   });
   box(0xe8e2cd, 0.4, 0.7, 0.14, 0.24, x + dir * 1.5, 6.28 + y0, z, { receive: false });
   streetGlowMatrices.push(
-    transform(x + dir * 1.5, 6.28 + y0, z + 0.13, 0.62, 0.1, 0.08, 0, 0, 0)
+    transform(x + dir * 1.5, 6.28 + y0, z + 0.16, 0.9, 0.14, 0.1, 0, 0, 0)
   );
   colliders.push({ minX: x - 0.25, maxX: x + 0.25, minZ: z - 0.25, maxZ: z + 0.25 });
 }
@@ -4645,22 +4652,35 @@ export function createCity(): City {
     }
   }
 
-  // Street lights on every road. Alternating sides at ~85 m on the boulevard
-  // and ~130 m on each avenue, with the instanced night glow added by
+  // Street lights on both kerbs of every road. The boulevard now gets a lamp
+  // every ~58 m and each avenue ~92 m, with the instanced night glow added by
   // addStreetLight. These stay emissive-only so the point-light budget is safe.
-  for (let i = 0; i * 85 < ROAD_LENGTH; i += 1) {
-    const z = -half + 40 + i * 85;
+  for (let i = 0; i * 58 < ROAD_LENGTH; i += 1) {
+    const z = -half + 40 + i * 58;
     if (z > half - 20) break;
-    const side = i % 2 === 0 ? -1 : 1;
     if (nearCross(z, 14)) continue;
-    addStreetLight(colliders, side * (ROAD_HALF + 0.95), z, side === -1);
+    addStreetLight(colliders, -(ROAD_HALF + 0.95), z, true);
+    const staggerZ = z + 29;
+    if (staggerZ <= half - 20 && !nearCross(staggerZ, 14)) {
+      addStreetLight(colliders, ROAD_HALF + 0.95, staggerZ, false);
+    }
   }
 
   for (const sx of SIDE_ROADS) {
     const halfWidth = roadHalfFor(sx);
-    for (let z = -half + 70; z <= half - 70; z += 130) {
+    for (let z = -half + 70; z <= half - 70; z += 92) {
       if (nearCross(z, 14)) continue;
-      addStreetLight(colliders, sx + Math.sign(sx) * (halfWidth + 0.95), z, sx < 0);
+      const curb = sx + Math.sign(sx) * (halfWidth + 0.95);
+      addStreetLight(colliders, curb, z, sx < 0);
+      const staggerZ = z + 46;
+      if (staggerZ <= half - 70 && !nearCross(staggerZ, 14)) {
+        addStreetLight(
+          colliders,
+          curb - Math.sign(sx) * (2 * halfWidth + 1.9),
+          staggerZ,
+          sx >= 0
+        );
+      }
     }
   }
 

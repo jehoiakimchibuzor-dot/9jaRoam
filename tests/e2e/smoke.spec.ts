@@ -121,9 +121,31 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(lights.textureWidth).toBe(387);
     expect(lights.x).toBe(14);
     expect(lights.z).toBe(28);
-    expect(lights.glowInstances).toBeGreaterThan(40);
+    expect(lights.glowInstances).toBeGreaterThan(100);
     expect(lights.nightIntensity).toBeGreaterThan(1);
     expect(lights.dayIntensity).toBeLessThan(0.1);
+
+    const streetLamps = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const t = g.traffic;
+      const poolMaterial = t.streetLampPools?.material;
+      const bulbMaterial = t.streetLampBulbs?.material;
+      t.setNightMode(true);
+      const nightBulb = bulbMaterial?.emissiveIntensity ?? 0;
+      t.setNightMode(false);
+      return {
+        pools: t.streetLampPools?.count ?? 0,
+        bulbs: t.streetLampBulbs?.count ?? 0,
+        poolOpacity: poolMaterial?.opacity ?? 0,
+        realLights: t.streetLampLights.length,
+        nightBulb
+      };
+    });
+    expect(streetLamps.pools).toBeGreaterThan(400);
+    expect(streetLamps.bulbs).toBe(streetLamps.pools);
+    expect(streetLamps.poolOpacity).toBeGreaterThan(0.3);
+    expect(streetLamps.realLights).toBeGreaterThanOrEqual(5);
+    expect(streetLamps.nightBulb).toBeGreaterThan(6);
   });
 
   await test.step('slideshow billboard cycles the numbered app images', async () => {
