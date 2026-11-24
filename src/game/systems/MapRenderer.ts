@@ -1293,10 +1293,12 @@ function drawEnterableSiteMapIcon(
     const color =
       site.id === 'lapo-office' ? '#38bc83' :
       site.id === 'riverbend-offices' ? '#9bd0ff' :
+      site.id === 'airport-terminal' ? '#8fd8ff' :
       SITE_MAP_COLORS[site.kind];
     const glyph =
       site.id === 'lapo-office' ? 'L' :
       site.id === 'riverbend-offices' ? 'O' :
+      site.id === 'airport-terminal' ? 'A' :
       SITE_MAP_GLYPHS[site.kind];
     ctx.save();
     ctx.fillStyle = '#172126';

@@ -2835,6 +2835,23 @@ export function createCity(): City {
       buildShell: meta.buildShell
     };
   });
+  // Appended last so every existing hidden room keeps its save-stable index.
+  // The terminal facade faces +Z, so its entrance sits just past the glass wall
+  // and well clear of the elevated departures ramp.
+  sites.push({
+    id: 'airport-terminal',
+    kind: 'shop',
+    label: '9JA INTERNATIONAL TERMINAL',
+    x: AIRPORT_X + 130,
+    z: AIRPORT_Z - 130,
+    side: 0,
+    width: 120,
+    depth: 48,
+    entranceX: AIRPORT_X + 130,
+    entranceZ: AIRPORT_Z - 130 + 48 / 2 + 2.2,
+    facing: Math.PI,
+    buildShell: false
+  });
   const properties: PropertyListing[] = PROPERTY_DEFINITIONS.map((definition) => {
     const site = sites.find((candidate) => candidate.id === definition.siteId);
     if (!site) throw new Error(`Missing site for property ${definition.siteId}`);

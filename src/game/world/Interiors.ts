@@ -353,6 +353,20 @@ const COMPANY_OFFICE_CONFIG: SiteConfig = {
   signFg: '#cfe8ff'
 };
 
+const AIRPORT_TERMINAL_CONFIG: SiteConfig = {
+  height: 6.4,
+  roomW: 20,
+  roomD: 13,
+  wallColor: 0xd8e0e6,
+  floorColor: 0x5d6974,
+  accent: 0x3a7fd4,
+  service: 'none',
+  npcName: 'Terminal Attendant',
+  npcLine: '9JA International Terminal. Documents ready, then follow the blue queue line.',
+  signBg: '#0d1b2a',
+  signFg: '#8fd8ff'
+};
+
 const HOUSE_CONFIGS: Record<string, SiteConfig> = {
   'house-maple': {
     height: 4.6, roomW: 12, roomD: 9,
@@ -388,6 +402,7 @@ function siteConfig(site: CitySite): SiteConfig {
   if (site.id === 'lapo-office') return MICROFINANCE_CONFIG;
   if (site.id === 'garage-lobby') return GARAGE_LOBBY_CONFIG;
   if (site.id === 'riverbend-offices') return COMPANY_OFFICE_CONFIG;
+  if (site.id === 'airport-terminal') return AIRPORT_TERMINAL_CONFIG;
   if (HOUSE_CONFIGS[site.id]) return HOUSE_CONFIGS[site.id];
   return SITE_CONFIG[site.kind];
 }
@@ -734,6 +749,9 @@ export class Interiors {
   }
 
   private buildEntranceDoor(site: CitySite): void {
+    // The terminal already has its own glass frontage; a side-hinged roadside
+    // door would sit at the wrong wall and float beside the elevated ramp.
+    if (site.id === 'airport-terminal') return;
     const cfg = siteConfig(site);
     const frontX = site.buildShell
       ? site.entranceX + site.side * 1.9
@@ -839,7 +857,54 @@ export class Interiors {
       path: Array<[number, number]>;
     }> = [];
 
-    if (site.kind === 'hospital') {
+    if (site.id === 'airport-terminal') {
+      specs.push(
+        {
+          name: 'Security Bola',
+          line: 'Documents out. No shortcuts through the security lane, abeg.',
+          shirt: 0x24405f,
+          pants: 0x1b2a3a,
+          cap: true,
+          speed: 0.75,
+          start: [baseX - 8, 5.0],
+          path: [
+            [baseX - 8, 5.0],
+            [baseX - 5, 5.0],
+            [baseX - 5, 8.0],
+            [baseX - 8, 8.0]
+          ]
+        },
+        {
+          name: 'Traveller Zainab',
+          line: 'My flight dey board soon. I just dey wait for the gate call.',
+          shirt: 0x63398c,
+          pants: 0x3a2a40,
+          headwrap: true,
+          speed: 0.6,
+          start: [baseX + 2, 6.0],
+          path: [
+            [baseX + 2, 6.0],
+            [baseX + 5, 6.0],
+            [baseX + 5, 9.0],
+            [baseX + 2, 9.0]
+          ]
+        },
+        {
+          name: 'Porter Musa',
+          line: 'I go carry your luggage. Just no forget the tip, oga.',
+          shirt: 0x2f6fa8,
+          pants: 0x22304a,
+          speed: 0.7,
+          start: [baseX - 11, -4.0],
+          path: [
+            [baseX - 11, -4.0],
+            [baseX - 9, -4.0],
+            [baseX - 9, -1.5],
+            [baseX - 11, -1.5]
+          ]
+        }
+      );
+    } else if (site.kind === 'hospital') {
       const front = roomD / 2 - 4.0;
       const mid = roomD / 2 - 7.2;
       specs.push(
@@ -1346,7 +1411,56 @@ export class Interiors {
       });
     };
 
-    if (siteId === 'riverbend-offices') {
+    if (siteId === 'airport-terminal') {
+      const panelMat = new THREE.MeshBasicMaterial({ color: 0xeaf6ff });
+      const panelGeo = new THREE.BoxGeometry(3.4, 0.06, 1.4);
+      // Check-in row beside the shared attendant counter.
+      for (const dx of [-8, -5, 5, 8]) {
+        prop(2.4, 1.0, 1.2, 0x5c6f80, dx, 0.5, -roomD / 2 + 2.2);
+        addBox(group, 2.5, 0.1, 1.3, 0xc8d4dc, baseX + dx, 1.05, -roomD / 2 + 2.2);
+        addBox(group, 0.85, 0.5, 0.07, 0x22394d, baseX + dx, 1.38, -roomD / 2 + 1.85);
+        addBox(group, 0.6, 0.04, 0.22, 0x90a7b6, baseX + dx, 1.12, -roomD / 2 + 1.55);
+      }
+      // Yellow floor guide toward the security lane.
+      addBox(group, 0.16, 0.03, 8.0, 0xf5cd2e, baseX + 1.2, 0.05, -roomD / 2 + 6.4);
+      // Departure board on the far wall, below the room label.
+      addBox(group, 10.5, 1.8, 0.12, 0x0e1a24, baseX, 2.25, roomD / 2 - 0.16);
+      for (let i = 0; i < 4; i += 1) {
+        addBox(group, 8.6, 0.05, 0.04, i % 2 === 0 ? 0x48cae4 : 0x00f5d4,
+          baseX - 0.4, 2.72 - i * 0.32, roomD / 2 - 0.08);
+      }
+      // Security scanner and rope stanchions on the left of the hall.
+      prop(1.3, 1.9, 1.0, 0x4a5f70, -10, 0.95, 6.0);
+      addBox(group, 1.5, 0.14, 1.2, 0x8fd8ff, baseX - 10, 1.98, 6.0);
+      addBox(group, 0.1, 1.5, 0.1, 0x2b4052, baseX - 10.7, 1.05, 5.5);
+      addBox(group, 0.1, 1.5, 0.1, 0x2b4052, baseX - 9.3, 1.05, 5.5);
+      for (const sz of [3.2, 8.8]) {
+        prop(0.16, 1.0, 0.16, 0xd4a12f, -12, 0.5, sz);
+        addBox(group, 3.8, 0.05, 0.05, 0xd4a12f, baseX - 10.2, 0.98, sz);
+      }
+      // Waiting seats along the right wall.
+      for (const sx of [11, 14]) {
+        for (const sz of [2, 5, 8]) {
+          prop(1.1, 0.45, 1.0, 0x3f5a6b, sx, 0.24, sz);
+          addBox(group, 1.0, 0.55, 0.1, 0x59788c, baseX + sx, 0.68, sz - 0.42);
+        }
+      }
+      // Luggage cart near the left wall and planters in the far corners.
+      prop(1.6, 0.7, 1.2, 0x4a5f70, -14, 0.35, -6.0);
+      addBox(group, 0.8, 0.55, 0.75, 0x8a5a36, baseX - 14.3, 0.98, -6.0);
+      addBox(group, 0.65, 0.42, 0.65, 0x6b4a2f, baseX - 13.7, 0.91, -6.0);
+      for (const [px, pz] of [[-roomW / 2 + 1.5, roomD / 2 - 2.0], [roomW / 2 - 1.5, -roomD / 2 + 2.0]]) {
+        prop(0.7, 0.6, 0.7, 0x6a4a2f, px, 0.3, pz);
+        addCylinder(group, 0.09, 0.7, 0x3f6b4a, baseX + px, 0.95, pz);
+        addBox(group, 0.55, 0.5, 0.55, 0x4f8a5f, baseX + px, 1.3, pz);
+      }
+      // Ceiling light panels.
+      for (let i = 0; i < 6; i += 1) {
+        const panel = new THREE.Mesh(panelGeo, panelMat);
+        panel.position.set(baseX + [-10, 0, 10][i % 3], WALL_H - 0.05, i < 3 ? -4 : 5);
+        group.add(panel);
+      }
+    } else if (siteId === 'riverbend-offices') {
       // Reception desk sits beside the talk point; the entry lane stays clear.
       prop(4.4, 1.0, 1.1, 0x5a6470, 3.8, 0.5, -roomD / 2 + 2.2);
       addBox(group, 4.5, 0.1, 1.2, 0xd8d2c6, baseX + 3.8, 1.05, -roomD / 2 + 2.2);

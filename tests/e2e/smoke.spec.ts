@@ -958,5 +958,70 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(serviceInteriors.hospital.actorNames).toContain('Doctor Nwosu');
   expect(serviceInteriors.hospital.colliders).toBeGreaterThanOrEqual(28);
 
+  const airport = await test.step('airport terminal interior opens from the terminal facade', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const site = g.city.sites.find((candidate: any) => candidate.id === 'airport-terminal');
+      if (!site) return { error: 'missing site' };
+      const p: any = g.player;
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.entryCooldown = 0;
+      g.autoEntryLock = 0;
+      p.group.position.set(
+        site.entranceX,
+        g.city.groundHeightAt(site.entranceX, site.entranceZ),
+        site.entranceZ
+      );
+      p.velocity.set(0, 0, 0);
+      p.onGround = true;
+      g.beginSiteEnter(site);
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const interior = g.activeInterior;
+      const pos = p.group.position.clone();
+      const report = {
+        appendedLast: g.city.sites[g.city.sites.length - 1].id === site.id,
+        buildShell: site.buildShell,
+        exteriorDoor: g.interiors.doors.has('out:airport-terminal'),
+        entrancePastFacade:
+          site.entranceZ > site.z + site.depth / 2 + 1 &&
+          site.entranceZ < site.z + site.depth / 2 + 6,
+        inside: g.inside,
+        siteId: interior?.site.id ?? null,
+        servicePoints: interior?.points.filter((point: any) => point.kind === 'service').length ?? -1,
+        actorNames: interior?.actors.map((actor: any) => actor.name) ?? [],
+        colliders: interior?.colliders.length ?? 0,
+        withinRoom:
+          Math.abs(pos.x - interior.center.x) <= interior.roomW / 2 + 1 &&
+          Math.abs(pos.z - interior.center.z) <= interior.roomD / 2 + 1
+      };
+      g.beginSiteExit();
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const out = p.group.position.clone();
+      report.outside = !g.inside;
+      report.exitZDelta = out.z - site.entranceZ;
+      return report;
+    }));
+
+  expect(airport.error).toBeUndefined();
+  expect(airport.appendedLast).toBe(true);
+  expect(airport.buildShell).toBe(false);
+  expect(airport.exteriorDoor).toBe(false);
+  expect(airport.entrancePastFacade).toBe(true);
+  expect(airport.inside).toBe(true);
+  expect(airport.siteId).toBe('airport-terminal');
+  expect(airport.servicePoints).toBe(0);
+  expect(airport.actorNames).toEqual(
+    expect.arrayContaining(['Security Bola', 'Traveller Zainab', 'Porter Musa'])
+  );
+  expect(airport.colliders).toBeGreaterThanOrEqual(23);
+  expect(airport.withinRoom).toBe(true);
+  expect(airport.outside).toBe(true);
+  expect(airport.exitZDelta).toBeGreaterThan(1.2);
+
   expect(errors, errors.join('\n')).toEqual([]);
 });
