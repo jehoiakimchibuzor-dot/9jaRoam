@@ -56,7 +56,7 @@ export class CameraController {
 
   applyLook(lookX: number, lookY: number, zoom: number): void {
     this.yaw -= lookX * 0.0045;
-    this.pitch = clamp(this.pitch - lookY * 0.0035, -0.12, 0.58);
+    this.pitch = clamp(this.pitch - lookY * 0.0035, -0.35, 1.25);
     this.distance = clamp(this.distance + zoom, 2.2, 14);
   }
 
@@ -96,6 +96,12 @@ export class CameraController {
     // boom added up to 8 m of distance as the aircraft climbed, which read as
     // the camera zooming in and out.
     const flightBoom = isPlane ? 7.5 : isHelicopter ? 5 : 0;
+    const pitch = clamp(this.pitch + bridgeBlend * 0.3, -0.35, 1.35);
+    // Looking further down on foot eases the camera back as it rises, so a
+    // single downward drag can clear a tall billboard instead of stopping at
+    // rooftop height. Pinching still controls the base distance.
+    const pitchBoom =
+      !driving && !inside && !falling ? clamp((pitch - 0.45) / 0.85, 0, 1) * 12 : 0;
     const dist = driving
       ? clamp(
           this.distance + bridgeBlend * 4.5 + (isBike ? 3.2 : 5) + flightBoom,
@@ -106,8 +112,7 @@ export class CameraController {
         ? clamp(this.distance, 2.2, 3.0)
         : falling
           ? Math.max(this.distance, 7.5)
-          : this.distance;
-    const pitch = clamp(this.pitch + bridgeBlend * 0.3, -0.12, 0.82);
+          : this.distance + pitchBoom;
     const offX = Math.sin(this.yaw) * Math.cos(pitch) * dist;
     const offY = Math.sin(pitch) * dist + (driving ? 0.25 : inside ? 0.35 : 0.65);
     const offZ = Math.cos(this.yaw) * Math.cos(pitch) * dist;

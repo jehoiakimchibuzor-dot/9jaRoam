@@ -32,12 +32,21 @@ function vehicle(kind, y = 0, cameraHeight = 1.75) {
 test('applyLook keeps pitch and distance inside their clamps', () => {
   const ctl = new CameraController();
   ctl.applyLook(100, -1000, 100);
-  approx(ctl.pitch, 0.58);
+  approx(ctl.pitch, 1.25);
   approx(ctl.distance, 14);
 
   ctl.applyLook(0, 1000, -100);
-  approx(ctl.pitch, -0.12);
+  approx(ctl.pitch, -0.35);
   approx(ctl.distance, 2.2);
+});
+
+test('steep downward look lifts the camera over tall scenery', () => {
+  const ctl = new CameraController();
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 1000);
+  ctl.applyLook(0, -600, 0);
+  ctl.snapNext = true;
+  ctl.update(camera, context());
+  assert.ok(camera.position.y > 15, `camera only reached y=${camera.position.y}`);
 });
 
 test('forward follows the camera yaw', () => {

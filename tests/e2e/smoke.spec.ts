@@ -28,7 +28,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     await page.locator('#btn-start-guest').click();
     await page.locator('#btn-create-character').click();
     await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
-    await page.waitForFunction(() => (window as any).__roam?.game?.running === true);
+    let running = false;
+    const bootDeadline = Date.now() + 25_000;
+    while (!running && Date.now() < bootDeadline) {
+      running = await page.evaluate(() => (window as any).__roam?.game?.running === true);
+      if (!running) await page.waitForTimeout(100);
+    }
+    expect(running).toBe(true);
   });
 
   await test.step('collision index and Y bounds are active', async () => {
@@ -76,11 +82,15 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   });
 
   await test.step('digital billboard and street glow are wired', async () => {
-    await page.waitForFunction(
-      () => (window as any).__roam.game.billboard.texture?.image?.width === 387,
-      undefined,
-      { timeout: 10_000 }
-    );
+    let textureWidth = 0;
+    const textureDeadline = Date.now() + 10_000;
+    while (textureWidth !== 387 && Date.now() < textureDeadline) {
+      textureWidth = await page.evaluate(
+        () => (window as any).__roam.game.billboard.texture?.image?.width ?? 0
+      );
+      if (textureWidth !== 387) await page.waitForTimeout(100);
+    }
+    expect(textureWidth).toBe(387);
     const lights = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const night = g.scene.getObjectByName('city-night-lights');
@@ -117,11 +127,15 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   });
 
   await test.step('slideshow billboard cycles the numbered app images', async () => {
-    await page.waitForFunction(
-      () => (window as any).__roam.game.slideshowBillboard.slides.filter(Boolean).length === 3,
-      undefined,
-      { timeout: 10_000 }
-    );
+    let loadedSlides = 0;
+    const slidesDeadline = Date.now() + 10_000;
+    while (loadedSlides < 3 && Date.now() < slidesDeadline) {
+      loadedSlides = await page.evaluate(
+        () => (window as any).__roam.game.slideshowBillboard.slides.filter(Boolean).length
+      );
+      if (loadedSlides < 3) await page.waitForTimeout(100);
+    }
+    expect(loadedSlides).toBe(3);
     const before = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       return {
@@ -313,7 +327,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   await test.step('reload restores the profile', async () => {
     await page.reload();
     await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
-    await page.waitForFunction(() => (window as any).__roam?.game?.running === true);
+    let running = false;
+    const bootDeadline = Date.now() + 25_000;
+    while (!running && Date.now() < bootDeadline) {
+      running = await page.evaluate(() => (window as any).__roam?.game?.running === true);
+      if (!running) await page.waitForTimeout(100);
+    }
+    expect(running).toBe(true);
     const restored = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       return { money: g.money, mode: g.mode };
