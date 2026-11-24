@@ -42,6 +42,12 @@ export function occupationBonusFor(occupation: string): number {
   return occupation === 'Hustler' ? 100 : 0;
 }
 
+/** Story finales can turn a 1-3 star finish into a 1x-3x payout. */
+export function missionRatingMultiplier(rating: number | undefined, enabled?: boolean): number {
+  if (!enabled || !rating) return 1;
+  return Math.max(1, Math.min(3, Math.round(rating)));
+}
+
 /**
  * Owns mission state and the profile's one-time occupation bonus. Gameplay
  * side effects (money, audio, dialogue, saving) stay in Game; this class only

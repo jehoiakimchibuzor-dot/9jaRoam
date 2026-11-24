@@ -65,7 +65,11 @@ import { createPhotoCard, downloadPhotoCard } from './systems/PhotoCapture';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
-import { ProgressionSystem, WEAPON_PRICES } from './systems/ProgressionSystem';
+import {
+  ProgressionSystem,
+  WEAPON_PRICES,
+  missionRatingMultiplier
+} from './systems/ProgressionSystem';
 import { GameAudio } from './systems/GameAudio';
 import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
 import { RemotePlayers } from './entities/RemotePlayers';
@@ -4420,6 +4424,10 @@ export class Game {
     const clock = def.timeLimit ? `\nTIME LIMIT: ${def.timeLimit}s` : '';
     const best = def.isRace ? this.progression.bestTimeFor(def.id) : null;
     const bestLine = best ? `\nYOUR BEST: ${best.toFixed(1)}s` : '';
+    const ratingLine = def.ratingMoneyMultiplier ? '\nFAST FINISH: up to 3x cash' : '';
+    const penaltyLine = def.failPenaltyMoney
+      ? `\nFAILURE: -₦${def.failPenaltyMoney.toLocaleString('en-NG')}`
+      : '';
     if (def.isRace) {
       // No modal briefing: the lights would burn while the player reads it.
       // The first gate arms the countdown, so the toast is enough context.
@@ -4431,15 +4439,19 @@ export class Game {
     }
     this.showDialogue(
       def.title,
-      `${def.giverLine}\n\nOBJECTIVE: ${this.progression.activeObjective()}\nREWARD: ₦${payout.reward.toLocaleString('en-NG')} \u00b7 +${respect} RESPECT${clock}${bestLine}`,
+      `${def.giverLine}\n\nOBJECTIVE: ${this.progression.activeObjective()}\nREWARD: ₦${payout.reward.toLocaleString('en-NG')} \u00b7 +${respect} RESPECT${clock}${ratingLine}${penaltyLine}${bestLine}`,
       [{ label: 'GET MOVING', action: () => this.closeDialogue() }]
     );
   }
 
   private completeMission(def: MissionDef, stats?: MissionCompletionStats): void {
+    const rating = stats?.rating ?? 3;
     const timeLeft = stats?.timeLimit ? Math.max(0, stats.timeLimit - stats.elapsed) : 0;
     const timeBonus = Math.round(timeLeft * (def.bonusPerSecond ?? 0));
     const payout = this.progression.payoutFor(def, this.occupation);
+    payout.reward = Math.round(
+      payout.reward * missionRatingMultiplier(rating, def.ratingMoneyMultiplier)
+    );
     payout.reward += timeBonus;
     this.money += payout.reward;
     if (payout.rewardWeapon) {
@@ -4454,7 +4466,6 @@ export class Game {
     }
     this.saveProgress();
     this.audio.pickup();
-    const rating = stats?.rating ?? 3;
     const stars = '\u2605'.repeat(rating) + '\u2606'.repeat(3 - rating);
     if (def.isRace && stats) {
       const best = stats.bestTime ?? stats.elapsed;
@@ -4473,9 +4484,14 @@ export class Game {
   }
 
   private failMission(def: MissionDef, reason: string): void {
+    const penalty = Math.min(this.money, def.failPenaltyMoney ?? 0);
+    this.money -= penalty;
     this.saveProgress();
     this.audio.hurt();
-    this.showDialogue('MISSION FAILED', `${def.title}\n\n${reason}`, [
+    const penaltyLine = penalty > 0
+      ? `\n\nCASH LOST: -₦${penalty.toLocaleString('en-NG')}`
+      : '';
+    this.showDialogue('MISSION FAILED', `${def.title}\n\n${reason}${penaltyLine}`, [
       {
         label: 'RETRY',
         action: () => {
@@ -4485,7 +4501,7 @@ export class Game {
       },
       { label: 'BACK TO THE STREETS', action: () => this.closeDialogue() }
     ]);
-    this.setHint(`${def.title} failed \u00b7 ${reason}`);
+    this.setHint(`${def.title} failed \u00b7 ${reason}${penalty > 0 ? ` \u00b7 -₦${penalty}` : ''}`);
   }
 
   private damagePlayer(amount: number): void {

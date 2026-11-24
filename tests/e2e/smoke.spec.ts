@@ -718,6 +718,67 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(pursuit.wrongLevel).toBe(false);
   expect(pursuit.firstGate).toBe(true);
 
+  const storyFinale = await test.step(
+    'story finale unlocks after the old chain and deducts cash when it fails',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = g.progression.snapshot();
+        const originalMoney = g.money;
+        const storyIds = [
+          'market-run',
+          'keke-boys',
+          'school-delivery',
+          'nepa-generator-run',
+          'garage-job',
+          'heat',
+          'danfo-connection',
+          'hospital-courier',
+          'agege-trouble',
+          'rail-connection',
+          'garage-night-shift',
+          'fagge-last-run'
+        ];
+        g.progression.restore({
+          missions: { ...original.missions, completedIds: storyIds, activeId: null },
+          occupationBonusKey: original.occupationBonusKey
+        });
+        const def = g.progression.nextMission();
+        if (!def || def.id !== 'story-wambai-handoff') {
+          g.progression.restore(original);
+          g.money = originalMoney;
+          return { error: 'finale not unlocked' };
+        }
+        g.money = 1000;
+        g.startMission(def);
+        document.getElementById('dialog-close')?.click();
+        const before = g.money;
+        g.failMission(def, 'TIME UP');
+        const after = g.money;
+        const dialogue = document.getElementById('dialog-body')?.textContent ?? '';
+        document.getElementById('dialog-close')?.click();
+        g.progression.restore(original);
+        g.money = originalMoney;
+        return {
+          id: def.id,
+          penalty: def.failPenaltyMoney ?? 0,
+          spent: before - after,
+          dialogue,
+          ratingMultiplier: def.ratingMoneyMultiplier === true,
+          restored: g.progression.snapshot().missions.activeId === original.missions.activeId
+        };
+      })
+  );
+
+  expect(storyFinale.error).toBeUndefined();
+  expect(storyFinale.id).toBe('story-wambai-handoff');
+  expect(storyFinale.ratingMultiplier).toBe(true);
+  expect(storyFinale.penalty).toBe(250);
+  expect(storyFinale.spent).toBe(250);
+  expect(storyFinale.dialogue).toContain('CASH LOST');
+  expect(storyFinale.dialogue).toContain('250');
+  expect(storyFinale.restored).toBe(true);
+
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

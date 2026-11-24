@@ -5,6 +5,7 @@ import {
   ProgressionSystem,
   WEAPON_PRICES,
   missionRewardFor,
+  missionRatingMultiplier,
   occupationBonusFor
 } from '../src/game/systems/ProgressionSystem.ts';
 
@@ -113,4 +114,39 @@ test('occupation bonus is one time per profile and occupation, and reset clears 
     changed: true,
     amount: 100
   });
+});
+
+test('story finale unlocks from an old save and only pays a rating multiplier when enabled', () => {
+  const progression = new ProgressionSystem();
+  const legacyStoryIds = [
+    'market-run',
+    'keke-boys',
+    'school-delivery',
+    'nepa-generator-run',
+    'garage-job',
+    'heat',
+    'danfo-connection',
+    'hospital-courier',
+    'agege-trouble',
+    'rail-connection',
+    'garage-night-shift',
+    'fagge-last-run'
+  ];
+  progression.restore({
+    missions: { completedIds: legacyStoryIds, activeId: null },
+    occupationBonusKey: ''
+  });
+
+  const finale = progression.nextMission();
+  assert.equal(finale?.id, 'story-wambai-handoff');
+  assert.deepEqual(progression.payoutFor(finale, 'Thief'), {
+    reward: 1680,
+    rewardWeapon: undefined,
+    rewardAmmo: 60
+  });
+  assert.equal(missionRatingMultiplier(3, true), 3);
+  assert.equal(missionRatingMultiplier(2, true), 2);
+  assert.equal(missionRatingMultiplier(1, true), 1);
+  assert.equal(missionRatingMultiplier(3, false), 1);
+  assert.equal(missionRatingMultiplier(undefined, true), 1);
 });

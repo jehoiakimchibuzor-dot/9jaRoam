@@ -95,6 +95,10 @@ export interface MissionDef {
   targetTime?: number;
   /** Seconds of stage lights before the clock and checkpoints go live. */
   countdownSeconds?: number;
+  /** Story finales can pay more for a fast finish: 1x, 2x or 3x base cash. */
+  ratingMoneyMultiplier?: boolean;
+  /** Cash taken from the profile when this job times out, wrecks or busts. */
+  failPenaltyMoney?: number;
 }
 
 export type MissionStatus = 'available' | 'active' | 'complete' | 'failed';
@@ -343,6 +347,96 @@ const DEFS: MissionDef[] = [
     targetLabel: 'KOFAR WAMBAI BUS STOP',
     rewardMoney: 500,
     rewardAmmo: 42
+  },
+  {
+    id: 'story-wambai-handoff',
+    title: 'Wambai Handoff',
+    giverName: 'Malam Tijani',
+    giverLine: 'Mallam Sadiq don deliver? Good. This parcel must reach the hospital before the buyers find us.',
+    giverX: -584,
+    giverZ: -48,
+    objective: 'Collect the parcel, run the garage handoff and deliver it to General Hospital',
+    type: 'goto',
+    targetX: 15.25,
+    targetZ: 20,
+    targetRadius: 5,
+    targetLabel: 'GENERAL HOSPITAL',
+    rewardMoney: 1200,
+    rewardAmmo: 60,
+    category: 'story',
+    respectReward: 150,
+    timeLimit: 220,
+    failOnWreck: true,
+    failOnBusted: true,
+    bonusPerSecond: 4,
+    ratingMoneyMultiplier: true,
+    failPenaltyMoney: 250,
+    stages: [
+      {
+        id: 'collect',
+        objective: 'Collect the sealed parcel at Wambai',
+        type: 'goto',
+        targetX: -560,
+        targetZ: -72,
+        targetRadius: 6,
+        targetLabel: 'WAMBAI STOREHOUSE'
+      },
+      {
+        id: 'drive',
+        objective: 'Drive the parcel to Okada Garage',
+        type: 'drive',
+        targetX: -15.25,
+        targetZ: 6,
+        targetRadius: 6,
+        targetLabel: 'OKADA GARAGE'
+      },
+      {
+        id: 'load',
+        objective: 'Wait for the handoff van to load',
+        type: 'wait',
+        seconds: 6,
+        targetX: -15.25,
+        targetZ: 6,
+        targetLabel: 'OKADA GARAGE'
+      },
+      {
+        id: 'market',
+        objective: 'Show the parcel at Kurmi Market',
+        type: 'goto',
+        targetX: -13.5,
+        targetZ: -58,
+        targetRadius: 6,
+        targetLabel: 'KURMI MARKET',
+        cues: [
+          { kind: 'ped-panic', x: -13.5, z: -58, radius: 24 },
+          { kind: 'traffic-stop', x: -13.5, z: -58, radius: 20 }
+        ]
+      },
+      {
+        id: 'heat',
+        objective: 'Hold two stars while the buyers clear the street',
+        type: 'wanted',
+        wantedLevel: 2,
+        seconds: 6,
+        setWanted: 2
+      },
+      {
+        id: 'shake',
+        objective: 'Lose the police before the hospital run',
+        type: 'lose-wanted',
+        wantedLevel: 1,
+        seconds: 8
+      },
+      {
+        id: 'deliver',
+        objective: 'Deliver the parcel to General Hospital',
+        type: 'drive',
+        targetX: 15.25,
+        targetZ: 20,
+        targetRadius: 5,
+        targetLabel: 'GENERAL HOSPITAL'
+      }
+    ]
   },
 
   // --- GTA-style contracts -------------------------------------------------

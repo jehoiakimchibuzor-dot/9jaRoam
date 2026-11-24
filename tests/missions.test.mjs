@@ -229,3 +229,83 @@ test('hot pursuit raises heat, scatters the street and enforces the under-deck l
   assert.equal(missions.active, null);
   assert.ok(missions.snapshot().completedIds.includes(def.id));
 });
+
+test('final story handoff unlocks after the legacy chain and plays every stage', () => {
+  const missions = new Missions();
+  const storyIds = missions.defs
+    .filter((def) => def.category !== 'contract')
+    .map((def) => def.id);
+  assert.equal(storyIds[0], 'market-run');
+  assert.equal(storyIds[storyIds.length - 1], 'story-wambai-handoff');
+  missions.restore({
+    completedIds: storyIds.filter((id) => id !== 'story-wambai-handoff'),
+    activeId: null,
+    respect: 0
+  });
+  assert.equal(missions.nextMission()?.id, 'story-wambai-handoff');
+
+  const def = defById(missions, 'story-wambai-handoff');
+  assert.equal(def.failPenaltyMoney, 250);
+  assert.equal(def.ratingMoneyMultiplier, true);
+  assert.ok(missions.start(def.id));
+  assert.equal(missions.activeObjective(), 'Collect the sealed parcel at Wambai');
+
+  let result = step(missions, -560, -72);
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Drive the parcel to Okada Garage');
+
+  result = step(missions, -15.25, 6, { driving: true });
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Wait for the handoff van to load');
+
+  for (let i = 0; i < 61; i += 1) result = step(missions, -15.25, 6, { driving: true });
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Show the parcel at Kurmi Market');
+
+  result = step(missions, -13.5, -58);
+  assert.deepEqual(result.cues?.map((cue) => cue.kind), ['ped-panic', 'traffic-stop']);
+  assert.equal(result.setWanted, 2);
+  assert.equal(missions.activeObjective(), 'Hold two stars while the buyers clear the street');
+
+  for (let i = 0; i < 61; i += 1) result = step(missions, -13.5, -58, { wanted: 2 });
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Lose the police before the hospital run');
+
+  for (let i = 0; i < 81; i += 1) result = step(missions, 15.25, 20, { wanted: 0 });
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Deliver the parcel to General Hospital');
+
+  result = step(missions, 15.25, 20, { driving: true, wanted: 0 });
+  assert.equal(result.completed?.id, 'story-wambai-handoff');
+  assert.equal(result.stats?.rating, 3);
+  assert.equal(missions.active, null);
+  assert.ok(missions.snapshot().completedIds.includes(def.id));
+  assert.ok(missions.respect >= 150);
+  assert.equal(missions.nextMission(), null);
+});
+
+test('final story handoff times out cleanly and can be retried', () => {
+  const missions = new Missions();
+  const storyIds = missions.defs
+    .filter((def) => def.category !== 'contract')
+    .map((def) => def.id);
+  missions.restore({
+    completedIds: storyIds.filter((id) => id !== 'story-wambai-handoff'),
+    activeId: null,
+    respect: 0
+  });
+  const def = defById(missions, 'story-wambai-handoff');
+  assert.ok((def.failPenaltyMoney ?? 0) > 0);
+  assert.ok(missions.start(def.id));
+
+  const result = missions.update({
+    position: new THREE.Vector3(-560, 0, -72),
+    driving: false,
+    wanted: 0,
+    dt: (def.timeLimit ?? 220) + 1
+  });
+  assert.equal(result.failed?.id, def.id);
+  assert.equal(result.reason, 'TIME UP');
+  assert.equal(missions.active, null);
+  assert.ok(missions.canStart(def));
+});
