@@ -55,6 +55,26 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(badge.classes).toContain('online-count');
   });
 
+  await test.step('mission giver is marked A and the centre screen is clear', async () => {
+    const missionUi = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      for (let i = 0; i < 3; i += 1) g.update(1 / 60);
+      const panel = document.getElementById('objective') as HTMLElement | null;
+      return {
+        panelDisplay: panel?.style.display ?? '',
+        panelTitle: document.getElementById('objective-title')?.textContent ?? '',
+        giverLetter: g.giverMarker.userData.currentLetter ?? '',
+        giverVisible: g.giverMarker.visible,
+        mapLetter: g.mapSnapshot.nextGiverLetter ?? ''
+      };
+    });
+    expect(missionUi.panelDisplay).toBe('none');
+    expect(missionUi.panelTitle).toBe('');
+    expect(missionUi.giverLetter).toBe('A');
+    expect(missionUi.giverVisible).toBe(true);
+    expect(missionUi.mapLetter).toBe('A');
+  });
+
   await test.step('digital billboard and street glow are wired', async () => {
     await page.waitForFunction(
       () => (window as any).__roam.game.billboard.texture?.image?.width === 387,
@@ -94,6 +114,36 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(lights.glowInstances).toBeGreaterThan(40);
     expect(lights.nightIntensity).toBeGreaterThan(1);
     expect(lights.dayIntensity).toBeLessThan(0.1);
+  });
+
+  await test.step('slideshow billboard cycles the numbered app images', async () => {
+    await page.waitForFunction(
+      () => (window as any).__roam.game.slideshowBillboard.slides.filter(Boolean).length === 3,
+      undefined,
+      { timeout: 10_000 }
+    );
+    const before = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      return {
+        current: g.slideshowBillboard.current,
+        canvasWidth: g.slideshowBillboard.texture.image.width,
+        x: g.slideshowBillboard.group.position.x,
+        z: g.slideshowBillboard.group.position.z
+      };
+    });
+    expect(before.canvasWidth).toBe(387);
+    expect(before.x).toBe(-14);
+    expect(before.z).toBe(82);
+
+    await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      for (let i = 0; i < 130; i += 1) g.slideshowBillboard.update(0.05);
+    });
+    const after = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      return { current: g.slideshowBillboard.current, phase: g.slideshowBillboard.phase };
+    });
+    expect(after.current).not.toBe(before.current);
   });
 
   await test.step('map renderer owns both canvases', async () => {

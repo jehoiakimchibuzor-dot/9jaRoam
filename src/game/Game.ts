@@ -61,6 +61,7 @@ import { GameAudio } from './systems/GameAudio';
 import { MultiplayerCoordinator } from './systems/MultiplayerCoordinator';
 import { RemotePlayers } from './entities/RemotePlayers';
 import { DigitalBillboard } from './world/DigitalBillboard';
+import { SlideshowBillboard } from './world/SlideshowBillboard';
 import { MultiplayerService, type PlayerPose } from './systems/MultiplayerService';
 import { AuthService, type UserProfile } from './systems/AuthService';
 import {
@@ -319,6 +320,7 @@ export class Game {
   private user: UserProfile | null = null;
   private multiplayerCtl: MultiplayerCoordinator | null = null;
   private billboard: DigitalBillboard | null = null;
+  private slideshowBillboard: SlideshowBillboard | null = null;
   private bankBalance = STARTING_BANK_BALANCE;
   private loanBalance = 0;
   private progressAutosaveTimer = 0;
@@ -424,8 +426,10 @@ export class Game {
     traffic: [],
     drivable: [],
     objective: null,
+    objectiveLetter: null,
     missionActive: false,
     nextGiver: null,
+    nextGiverLetter: null,
     markerTime: 0,
     wanted: 0,
     elapsed: 0
@@ -532,6 +536,15 @@ export class Game {
       position: { x: 14, y: 0.18, z: 28 },
       rotationY: -Math.PI / 2,
       // Deliberately huge roadside LED wall: 18m x 24m, true 3:4 portrait.
+      width: 18
+    });
+
+    // Second LED wall on the west side of the boulevard, cycling the three
+    // numbered app screenshots. Same day/night source: the in-game clock.
+    this.slideshowBillboard = new SlideshowBillboard({
+      scene: this.scene,
+      position: { x: -14, y: 0.18, z: 82 },
+      rotationY: Math.PI / 2,
       width: 18
     });
 
@@ -1031,6 +1044,8 @@ export class Game {
     this.updateClock();
     this.billboard?.setNightFactor(1 - this.daylight);
     this.billboard?.update(dt);
+    this.slideshowBillboard?.setNightFactor(1 - this.daylight);
+    this.slideshowBillboard?.update(dt);
     this.updatePointLightBudget();
     this.renderer.render(this.scene, this.camera);
     this.adaptResolution(rawDt);
@@ -4894,6 +4909,53 @@ export class Game {
     return group;
   }
 
+  /** Floating first-initial tag above a mission beacon (A = Alhaji, etc.). */
+  private setBeaconLetter(marker: THREE.Group, letter: string): void {
+    const data = marker.userData as {
+      canvas?: HTMLCanvasElement;
+      texture?: THREE.CanvasTexture;
+      currentLetter?: string;
+    };
+    if (!data.canvas) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: texture,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false
+        })
+      );
+      sprite.scale.set(2.4, 2.4, 1);
+      sprite.position.y = 7.8;
+      marker.add(sprite);
+      data.canvas = canvas;
+      data.texture = texture;
+    }
+    if (data.currentLetter === letter) return;
+    data.currentLetter = letter;
+    const ctx = data.canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(8, 14, 18, 0.88)';
+    ctx.beginPath();
+    ctx.arc(64, 64, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 76px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(letter, 64, 70);
+    data.texture!.needsUpdate = true;
+  }
+
   private createArmourPickup(site: CitySite): ArmourPickup {
     const group = new THREE.Group();
     const x = site.entranceX - site.side * 2.4;
@@ -4983,6 +5045,7 @@ export class Game {
     if (active && active.type !== 'survive') {
       this.objectiveMarker.visible = true;
       this.giverMarker.visible = false;
+      this.setBeaconLetter(this.objectiveMarker, labelInitial(active.targetLabel || active.title));
       this.objectiveMarker.position.set(
         active.targetX,
         this.city.groundHeightAt(active.targetX, active.targetZ),
@@ -4991,6 +5054,7 @@ export class Game {
     } else if (!active && next) {
       this.giverMarker.visible = true;
       this.objectiveMarker.visible = false;
+      this.setBeaconLetter(this.giverMarker, labelInitial(next.giverName));
       this.giverMarker.position.set(
         next.giverX,
         this.city.groundHeightAt(next.giverX, next.giverZ),
@@ -5770,7 +5834,9 @@ export class Game {
     const active = this.progression.active;
     const next = this.progression.nextMission();
     if (this.ui.objectiveTitle && this.ui.objectiveBody) {
+      const objectivePanel = this.ui.objectiveTitle.closest('#objective') as HTMLElement | null;
       if (active) {
+        if (objectivePanel) objectivePanel.style.display = '';
         this.ui.objectiveTitle.textContent = active.title.toUpperCase();
         let body = active.objective;
         const progress = this.progression.progressText();
@@ -5785,9 +5851,13 @@ export class Game {
         }
         this.ui.objectiveBody.textContent = body;
       } else if (next) {
-        this.ui.objectiveTitle.textContent = `NEXT: ${next.title.toUpperCase()}`;
-        this.ui.objectiveBody.textContent = `Talk to ${next.giverName} \u00b7 \u20a6${next.rewardMoney} reward`;
+        // The giver beacon and map already point the way; keep the centre
+        // screen clear instead of nagging with "NEXT: ... Talk to Alhaji".
+        if (objectivePanel) objectivePanel.style.display = 'none';
+        this.ui.objectiveTitle.textContent = '';
+        this.ui.objectiveBody.textContent = '';
       } else {
+        if (objectivePanel) objectivePanel.style.display = '';
         this.ui.objectiveTitle.textContent = 'ALL MISSIONS COMPLETE';
         this.ui.objectiveBody.textContent = 'The streets are yours.';
       }
@@ -5924,21 +5994,32 @@ export class Game {
     vehicles.length = vehicleCount;
     view.drivable = vehicles;
 
+    const activeDef = this.progression.active;
     view.objective = this.progression.objectivePosition();
-    view.missionActive = this.progression.active !== null;
+    view.objectiveLetter = activeDef
+      ? labelInitial(activeDef.targetLabel || activeDef.title)
+      : null;
+    view.missionActive = activeDef !== null;
     const next = this.progression.nextMission();
     if (next) {
       this.mapNextGiver.x = next.giverX;
       this.mapNextGiver.z = next.giverZ;
       view.nextGiver = this.mapNextGiver;
+      view.nextGiverLetter = labelInitial(next.giverName);
     } else {
       view.nextGiver = null;
+      view.nextGiverLetter = null;
     }
     view.markerTime = this.markerTime;
     view.wanted = this.wanted;
     view.elapsed = this.elapsed;
     return view;
   }
+}
+
+/** First visible letter of a mission giver or target label, upper-cased. */
+function labelInitial(text: string | undefined | null): string {
+  return (text ?? '').trim().charAt(0).toUpperCase() || '?';
 }
 
 function easeOut(t: number): number {

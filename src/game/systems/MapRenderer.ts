@@ -72,8 +72,10 @@ export interface MapWorldView {
   traffic: readonly THREE.Vector3[];
   drivable: readonly MapVehicleMark[];
   objective: THREE.Vector3 | null;
+  objectiveLetter: string | null;
   missionActive: boolean;
   nextGiver: { x: number; z: number } | null;
+  nextGiverLetter: string | null;
   markerTime: number;
   wanted: number;
   elapsed: number;
@@ -873,6 +875,9 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.arc(ox, oy, 5 + Math.sin(world.markerTime * 4) * 1.5, 0, Math.PI * 2);
       ctx.stroke();
+      if (world.objectiveLetter) {
+        drawMapInitial(ctx, ox, oy, world.objectiveLetter, 5);
+      }
     }
 
     const next = world.nextGiver;
@@ -887,6 +892,9 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.arc(gx, gy, 4, 0, Math.PI * 2);
       ctx.fill();
+      if (world.nextGiverLetter) {
+        drawMapInitial(ctx, gx, gy, world.nextGiverLetter, 4);
+      }
     }
 
     if (this.pinnedWaypoint) {
@@ -952,6 +960,27 @@ export class MapRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, size - 2, size - 2);
   }
+}
+
+/** Draws the giver/target initial inside a map marker. */
+function drawMapInitial(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  letter: string,
+  radius: number
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 14, 18, 0.88)';
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.max(7, radius + 3)}px Arial`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(letter, x, y + 0.5);
+  ctx.restore();
 }
 
 function drawGarageMapIcon(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
