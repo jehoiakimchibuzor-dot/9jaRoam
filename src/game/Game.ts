@@ -1419,6 +1419,8 @@ export class Game {
       const playerPosition = this.player.group.position;
       const activeVehicle = this.mode === 'drive' ? this.activeVehicle : null;
       const vehiclePosition = activeVehicle?.group.position ?? null;
+      const clock = new Date(this.gameClockMs);
+      const gameHour = clock.getHours() + clock.getMinutes() / 60;
       this.traffic.update(
         dt,
         playerPosition,
@@ -1426,13 +1428,12 @@ export class Game {
         activeVehicle ? this.carSpeed : 0,
         this.carYaw,
         this.drivableVehicles.filter((vehicle) => vehicle !== this.activeVehicle),
-        this.nightMode
+        this.nightMode,
+        gameHour
       );
       if (activeVehicle) {
         setVehicleNightLighting(activeVehicle, this.nightMode, true);
       }
-      const clock = new Date(this.gameClockMs);
-      const gameHour = clock.getHours() + clock.getMinutes() / 60;
       this.pedestrians.update(dt, this.city, playerPosition, vehiclePosition, gameHour);
       this.birds.update(dt, playerPosition, !this.nightMode && !this.inside);
       this.streetPeople.update(dt, playerPosition);

@@ -130,6 +130,25 @@ export function pedEndpointDwell(activity: PedActivity, hour: number): number {
   }
 }
 
+const FAST_ROADS = /highway|desert|sahara|express|flyover|bridge|bypass/i;
+
+/**
+ * Clock/district multiplier for the traffic target speed. Cruise values stay
+ * untouched so lane assertions and saved vehicle performance remain stable.
+ */
+export function trafficSpeedScale(hour: number, district: string): number {
+  const h = normalizedHour(hour);
+  const area = district || '';
+  const late = h >= 22 || h < 5;
+  const rush = (h >= 7 && h <= 9) || (h >= 16 && h <= 18.5);
+
+  if (MARKET_DISTRICTS.test(area) && h >= 8 && h <= 18) return 0.82;
+  if (FAST_ROADS.test(area)) return late ? 1.08 : 1;
+  if (late) return 1.06;
+  if (rush) return 0.92;
+  return 1;
+}
+
 export interface WantedReaction {
   pedRadius: number;
   pedFleeSeconds: number;

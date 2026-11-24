@@ -6,6 +6,7 @@ import {
   pedEndpointDwell,
   pedLinePool,
   pedSpeedScale,
+  trafficSpeedScale,
   wantedReaction
 } from '../src/game/systems/NpcSchedule.ts';
 
@@ -77,5 +78,20 @@ test('scheduled pedestrians dwell longer at their lane endpoints', () => {
   for (const activity of ['commute', 'market', 'loiter', 'nightlife', 'rest']) {
     const dwell = pedEndpointDwell(activity, 13);
     assert.ok(Number.isFinite(dwell) && dwell > 0 && dwell <= 4.2);
+  }
+});
+
+test('traffic pace follows the clock without changing cruise values', () => {
+  assert.ok(trafficSpeedScale(10, 'Kurmi Market') < 1);
+  assert.ok(trafficSpeedScale(3, 'Kurmi Market') > 1);
+  assert.ok(trafficSpeedScale(3, 'Sahara Highway') > trafficSpeedScale(13, 'Sahara Highway'));
+  assert.ok(trafficSpeedScale(8, 'Nassarawa GRA') < 1);
+  assert.equal(trafficSpeedScale(13, 'Nassarawa GRA'), 1);
+  assert.equal(trafficSpeedScale(Number.NaN, 'Kano Municipal'), 1);
+  for (const hour of [0, 8, 13, 18, 23]) {
+    for (const district of ['Kurmi Market', 'Sahara Highway', 'Nassarawa GRA', '']) {
+      const scale = trafficSpeedScale(hour, district);
+      assert.ok(scale >= 0.82 && scale <= 1.08);
+    }
   }
 });

@@ -47,6 +47,7 @@ import {
   vehicleOverlap
 } from './Vehicle';
 import { IS_ANDROID } from '../platform';
+import { trafficSpeedScale } from '../systems/NpcSchedule';
 
 type TrafficKind = 'danfo' | 'sedan' | 'keke' | 'bike' | 'sport' | 'luxury';
 export type Axis = 'z' | 'x';
@@ -441,7 +442,8 @@ export class Traffic {
     playerCarSpeed: number,
     playerCarYaw: number,
     parkedVehicles: readonly VehicleRig[] = [],
-    nightMode = false
+    nightMode = false,
+    hour: number | null = null
   ): void {
     this.elapsed += dt;
     this.crashCooldown = Math.max(0, this.crashCooldown - dt);
@@ -476,7 +478,10 @@ export class Traffic {
         continue;
       }
 
-      let target = v.cruise;
+      const scheduleScale = hour !== null && Number.isFinite(hour)
+        ? trafficSpeedScale(hour, this.city.districtAt(v.fixed, v.along))
+        : 1;
+      let target = v.cruise * scheduleScale;
 
       // Keep distance from the car directly ahead in the same lane.
       for (const other of this.list) {
