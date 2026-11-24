@@ -175,7 +175,7 @@ const SITE_CONFIG: Record<SiteKind, SiteConfig> = {
     accent: 0xf0d878,
     service: 'heal',
     npcName: 'Hotel Clerk',
-    npcLine: 'Welcome to Hotel Kano. A room will fix you right up.',
+    npcLine: 'Welcome to Hotel Kano. The lounge dey calm and a room will fix you right up.',
     signBg: '#1a2744',
     signFg: '#f0d878'
   },
@@ -240,7 +240,7 @@ const SITE_CONFIG: Record<SiteKind, SiteConfig> = {
     accent: 0x2f9f7a,
     service: 'heal',
     npcName: 'Nurse Ada',
-    npcLine: 'You look rough. We can treat you now.',
+    npcLine: 'You look rough. The doctor dey on ward and we can treat you now.',
     signBg: '#123a2e',
     signFg: '#d9f5ea'
   },
@@ -913,6 +913,21 @@ export class Interiors {
             [baseX - 5.0, front - 1.2],
             [baseX - 1.0, front - 1.2]
           ]
+        },
+        {
+          name: 'Doctor Nwosu',
+          line: 'Doctor dey on ward. Breathe in, breathe out, we go sort am.',
+          shirt: 0xf1f4f2,
+          pants: 0x2f4a5a,
+          glasses: true,
+          speed: 0.65,
+          start: [baseX + 9.0, 0.6],
+          path: [
+            [baseX + 8.2, 0.4],
+            [baseX + 10.2, 0.4],
+            [baseX + 10.2, 1.7],
+            [baseX + 8.2, 1.7]
+          ]
         }
       );
     } else if (site.kind === 'police') {
@@ -997,6 +1012,21 @@ export class Interiors {
           speed: 0.7,
           start: [baseX - 4.0, -wz * 0.2],
           path: ring
+        },
+        {
+          name: 'Guest Nneka',
+          line: 'I booked one night. The city no dey sleep, but my room go quiet.',
+          shirt: 0x63398c,
+          pants: 0x3a2a40,
+          headwrap: true,
+          speed: 0.55,
+          start: [baseX - 8.4, 3.8],
+          path: [
+            [baseX - 8.4, 3.8],
+            [baseX - 6.8, 5.0],
+            [baseX - 6.8, 2.6],
+            [baseX - 8.4, 2.6]
+          ]
         }
       );
     } else if (site.kind === 'garage') {
@@ -1424,22 +1454,43 @@ export class Interiors {
       addBox(group, roomW * 0.55, 1.8, 0.08, 0x1f3a2f, baseX, 1.7, roomD / 2 - 0.22);
     } else if (kind === 'hospital') {
       const bedZ = roomD / 2 - 1.6;
-      for (let i = 0; i < 4; i += 1) {
-        const bx = -roomW / 2 + 3.4 + i * 2.6;
+      const panelMat = new THREE.MeshBasicMaterial({ color: 0xfff6de });
+      const panelGeo = new THREE.BoxGeometry(2.4, 0.06, 1.2);
+      const addBed = (bx: number, withTable: boolean): void => {
         // Frame, mattress, pillow, blanket and headboard.
         prop(1.05, 0.42, 2.15, 0xdde4e0, bx, 0.23, bedZ);
         addBox(group, 1.0, 0.18, 2.05, 0xf6f8f6, baseX + bx, 0.53, bedZ);
         addBox(group, 0.74, 0.14, 0.5, 0xffffff, baseX + bx, 0.68, bedZ - 0.7);
         addBox(group, 1.0, 0.12, 1.05, 0x8fc4b0, baseX + bx, 0.67, bedZ + 0.45);
         addBox(group, 1.05, 1.05, 0.1, 0xd2dcd6, baseX + bx, 0.52, bedZ - 1.12);
+        // Bedside monitor with a green trace.
+        addBox(group, 0.74, 0.48, 0.08, 0x25323a, baseX + bx + 0.2, 1.45, bedZ - 1.12);
+        addBox(group, 0.5, 0.04, 0.03, 0x46d6a0, baseX + bx + 0.2, 1.5, bedZ - 1.17);
         // IV stand beside each bed.
         addBox(group, 0.05, 1.65, 0.05, 0x8e989c, baseX + bx + 0.66, 0.82, bedZ - 0.5);
         addBox(group, 0.2, 0.26, 0.14, 0xdfe8e4, baseX + bx + 0.66, 1.62, bedZ - 0.5);
-        if (i < 3) {
+        if (withTable) {
           prop(0.8, 0.4, 0.55, 0x5a6a70, bx + 1.85, 0.2, bedZ + 0.4);
         }
+      };
+      for (let i = 0; i < 6; i += 1) {
+        addBed(-roomW / 2 + 3.4 + i * 2.6, i < 5 && i !== 2);
       }
-      // Wheelchair and a supply trolley in the open ward.
+      // Privacy curtains hang between beds but do not block movement.
+      for (let i = 0; i < 5; i += 1) {
+        const cx = -roomW / 2 + 3.4 + (i + 0.5) * 2.6;
+        addBox(group, 0.05, 1.7, 2.5, 0xa9d4c6, baseX + cx, 1.75, bedZ);
+      }
+      // Nurse station on the open right side, clear of the ward walks.
+      prop(3.2, 0.95, 1.3, 0x5d7b7a, roomW / 2 - 3.4, 0.48, 2.6);
+      addBox(group, 3.3, 0.1, 1.4, 0xd8e2dc, baseX + roomW / 2 - 3.4, 1.0, 2.6);
+      addBox(group, 0.9, 0.55, 0.08, 0x24343d, baseX + roomW / 2 - 3.4, 1.38, 2.25);
+      addBox(group, 0.62, 0.04, 0.22, 0xb9c8c4, baseX + roomW / 2 - 3.4, 1.08, 2.05);
+      prop(0.62, 0.48, 0.62, 0x344c5b, roomW / 2 - 3.4, 0.24, 4.1);
+      addBox(group, 0.62, 0.5, 0.1, 0x2a4050, baseX + roomW / 2 - 3.4, 0.72, 4.42);
+      // Supply trolley and wheelchair in the open ward.
+      prop(1.3, 0.8, 0.8, 0x8aa49a, roomW / 2 - 3.6, 0.4, -3.0);
+      addBox(group, 1.35, 0.1, 0.85, 0xd8e2dc, baseX + roomW / 2 - 3.6, 0.85, -3.0);
       prop(0.7, 0.9, 0.7, 0x3b5a66, -roomW / 2 + 2.0, 0.45, -1.6);
       prop(1.4, 0.8, 0.7, 0x8aa49a, roomW / 2 - 3.4, 0.4, -roomD / 2 + 2.2);
       addBox(group, 1.45, 0.1, 0.75, 0xd8e2dc, baseX + roomW / 2 - 3.4, 0.85, -roomD / 2 + 2.2);
@@ -1450,6 +1501,10 @@ export class Interiors {
         prop(0.52, 0.1, 0.5, 0x4c7480, cx, 0.46, cz);
         addBox(group, 0.5, 0.55, 0.1, 0x3b5a66, baseX + cx, 0.72, cz - 0.2);
       }
+      // Medicine cabinet on the left wall with a green cross.
+      addBox(group, 0.24, 2.0, 3.0, 0xe3ebe7, baseX - roomW / 2 + 0.34, 1.85, -2.0);
+      addBox(group, 0.03, 0.62, 0.16, 0x2f9f7a, baseX - roomW / 2 + 0.49, 1.95, -2.0);
+      addBox(group, 0.03, 0.16, 0.62, 0x2f9f7a, baseX - roomW / 2 + 0.49, 1.95, -2.0);
       // Far-wall windows with frames.
       for (let i = 0; i < 3; i += 1) {
         const wz = -4.2 + i * 4.2;
@@ -1468,8 +1523,6 @@ export class Interiors {
       addBox(group, 0.5, 0.16, 0.06, 0x2f9f7a, baseX - 7.5, 2.85, -roomD / 2 + 0.18);
       addBox(group, 0.16, 0.5, 0.06, 0x2f9f7a, baseX - 7.5, 2.85, -roomD / 2 + 0.18);
       // Ceiling light panels.
-      const panelMat = new THREE.MeshBasicMaterial({ color: 0xfff6de });
-      const panelGeo = new THREE.BoxGeometry(2.4, 0.06, 1.2);
       for (let i = 0; i < 4; i += 1) {
         const panel = new THREE.Mesh(panelGeo, panelMat);
         panel.position.set(baseX - 7.5 + (i % 2) * 15, WALL_H - 0.05, i < 2 ? -3.5 : 3.5);
@@ -1499,9 +1552,44 @@ export class Interiors {
       addBox(group, 0.5, 1.6, 0.5, 0x1a1420, baseX - roomW / 2 + 1.4, 0.8, -roomD / 2 + 1.4);
       addBox(group, 0.5, 1.6, 0.5, 0x1a1420, baseX + roomW / 2 - 1.4, 0.8, -roomD / 2 + 1.4);
     } else if (kind === 'hotel') {
-      prop(2.2, 0.5, 2.4, 0x6a4a2f, roomW / 2 - 2.2, 0.3, 1.4);
-      prop(2.0, 0.35, 2.0, 0xd8d0c0, roomW / 2 - 2.2, 0.62, 1.4);
-      prop(1.6, 0.55, 1.6, 0x4a3a2a, -roomW / 2 + 2.4, 0.3, 1.8);
+      const panelMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8 });
+      const panelGeo = new THREE.BoxGeometry(2.6, 0.06, 1.2);
+      // Lounge suite on the right of the entry lane.
+      addBox(group, 5.4, 0.03, 4.6, 0x84384a, baseX + roomW / 2 - 4.0, 0.05, 2.6);
+      prop(1.0, 0.52, 3.6, 0x3f5a6b, roomW / 2 - 2.1, 0.27, 2.6);
+      addBox(group, 0.85, 0.16, 3.4, 0x6d8b9a, baseX + roomW / 2 - 2.2, 0.6, 2.6);
+      addBox(group, 0.28, 0.95, 3.6, 0x3f5a6b, baseX + roomW / 2 - 1.55, 0.74, 2.6);
+      for (const az of [0.2, 5.0]) {
+        prop(1.1, 0.45, 1.1, 0x5a6f7c, roomW / 2 - 4.4, 0.24, az);
+        addBox(group, 0.95, 0.5, 0.12, 0x76909d, baseX + roomW / 2 - 4.8, 0.58, az);
+      }
+      prop(1.7, 0.1, 1.2, 0x8a6b45, roomW / 2 - 3.5, 0.58, 2.6);
+      addCylinder(group, 0.08, 0.52, 0x4a4a4a, baseX + roomW / 2 - 3.5, 0.33, 2.6);
+      addBox(group, 0.34, 0.16, 0.34, 0xf0d878, baseX + roomW / 2 - 3.5, 0.65, 2.6);
+      // Luggage bench and potted plants keep the left wall from feeling empty.
+      prop(2.0, 0.5, 1.4, 0x6a4a2f, -roomW / 2 + 2.8, 0.25, -5.0);
+      addBox(group, 0.72, 0.62, 0.9, 0x8a5a36, baseX - roomW / 2 + 2.4, 0.81, -5.0);
+      addBox(group, 0.16, 0.12, 0.94, 0xd4a12f, baseX - roomW / 2 + 2.4, 0.83, -5.0);
+      for (const [px, pz] of [[-roomW / 2 + 1.5, roomD / 2 - 2.0], [roomW / 2 - 1.5, -roomD / 2 + 2.4]]) {
+        prop(0.7, 0.6, 0.7, 0x6a4a2f, px, 0.3, pz);
+        addCylinder(group, 0.09, 0.7, 0x3f6b4a, baseX + px, 0.95, pz);
+        addBox(group, 0.55, 0.5, 0.55, 0x4f8a5f, baseX + px, 1.3, pz);
+      }
+      // Reception signage sits just in front of the generic counter board.
+      addBox(group, 3.8, 0.55, 0.08, 0xf0d878, baseX + 1.2, 3.05, -roomD / 2 + 0.38);
+      addBox(group, 3.2, 0.08, 0.1, 0x1a2744, baseX + 1.2, 3.05, -roomD / 2 + 0.44);
+      // Wall art on the far wall, clear of the room label.
+      for (const ax of [-6.0, 6.0]) {
+        addBox(group, 3.0, 1.6, 0.08, 0x2a3f58, baseX + ax, 2.25, roomD / 2 - 0.18);
+        addBox(group, 2.6, 1.2, 0.04, 0xc9a86a, baseX + ax, 2.25, roomD / 2 - 0.12);
+        addBox(group, 1.1, 0.7, 0.05, 0x7fb8a0, baseX + ax - 0.4, 2.3, roomD / 2 - 0.08);
+      }
+      // Ceiling light panels.
+      for (let i = 0; i < 4; i += 1) {
+        const panel = new THREE.Mesh(panelGeo, panelMat);
+        panel.position.set(baseX - 7.5 + (i % 2) * 15, WALL_H - 0.05, i < 2 ? -3.5 : 3.5);
+        group.add(panel);
+      }
     }
 
     void cfg;

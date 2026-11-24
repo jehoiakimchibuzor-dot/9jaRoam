@@ -897,5 +897,66 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(office.outside).toBe(true);
   expect(office.exitDistance).toBeLessThan(4);
 
+  const serviceInteriors = await test.step('hotel and hospital interiors are furnished and serviceable', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const result: Record<string, any> = {};
+      for (const id of ['hotel', 'hospital']) {
+        const site = g.city.sites.find((candidate: any) => candidate.id === id);
+        if (!site) {
+          result[id] = { error: 'missing site' };
+          continue;
+        }
+        const p: any = g.player;
+        g.paused = true;
+        g.mode = 'foot';
+        g.inside = false;
+        g.activeInterior = null;
+        g.activeVehicle = null;
+        g.siteSeq = null;
+        g.entryCooldown = 0;
+        g.autoEntryLock = 0;
+        p.group.position.set(
+          site.entranceX,
+          g.city.groundHeightAt(site.entranceX, site.entranceZ),
+          site.entranceZ
+        );
+        p.velocity.set(0, 0, 0);
+        p.onGround = true;
+        g.beginSiteEnter(site);
+        for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+        const interior = g.activeInterior;
+        const pos = p.group.position.clone();
+        result[id] = {
+          inside: g.inside,
+          siteId: interior?.site.id ?? null,
+          service: interior?.points.find((point: any) => point.kind === 'service')?.service ?? null,
+          actorNames: interior?.actors.map((actor: any) => actor.name) ?? [],
+          colliders: interior?.colliders.length ?? 0,
+          withinRoom:
+            Math.abs(pos.x - interior.center.x) <= interior.roomW / 2 + 1 &&
+            Math.abs(pos.z - interior.center.z) <= interior.roomD / 2 + 1
+        };
+        g.beginSiteExit();
+        for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+        result[id].outside = !g.inside;
+      }
+      return result;
+    }));
+
+  for (const id of ['hotel', 'hospital']) {
+    const interior = serviceInteriors[id];
+    expect(interior.error).toBeUndefined();
+    expect(interior.inside).toBe(true);
+    expect(interior.siteId).toBe(id);
+    expect(interior.service).toBe('heal');
+    expect(interior.withinRoom).toBe(true);
+    expect(interior.outside).toBe(true);
+  }
+  expect(serviceInteriors.hotel.actorNames).toContain('Guest Nneka');
+  expect(serviceInteriors.hotel.colliders).toBeGreaterThanOrEqual(14);
+  expect(serviceInteriors.hospital.actorNames).toContain('Doctor Nwosu');
+  expect(serviceInteriors.hospital.colliders).toBeGreaterThanOrEqual(28);
+
   expect(errors, errors.join('\n')).toEqual([]);
 });
