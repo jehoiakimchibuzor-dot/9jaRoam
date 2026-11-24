@@ -317,6 +317,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(board.body).toContain('TURF WAR');
     expect(board.body).toContain('NIGHT DISPATCH');
     expect(board.body).toContain('STREET KING');
+    expect(board.body).toContain('FLYOVER RUN');
+    expect(board.body).toContain('HOT PURSUIT');
     expect(board.options).toBeGreaterThan(1);
     expect(board.closed).toBe(true);
   });
@@ -548,6 +550,93 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(race.finished.hudHidden).toBe(true);
   expect(race.finished.layer).toBe('ground');
   expect(race.finished.y).toBeCloseTo(0, 1);
+
+  const pursuit = await test.step(
+    'hot pursuit scatters the street, raises heat and enforces under-deck gates',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const def = g.progression.contracts.find((candidate: any) => candidate.id === 'contract-hot-pursuit');
+        const car = g.activeVehicle as any;
+        const place = (x: number, z: number, layer: string, y: number, yaw: number) => {
+          car.group.position.set(x, y, z);
+          car.group.userData.roadLayer = layer;
+          g.playerRoadLayer = layer;
+          g.carYaw = yaw;
+          g.carSpeed = 0;
+        };
+        const tick = () => g.update(1 / 60);
+
+        let panics = 0;
+        let stops = 0;
+        const panicFn = g.pedestrians.panic;
+        const stopFn = g.traffic.stopNear;
+        g.pedestrians.panic = (...args: any[]) => {
+          panics += 1;
+          return panicFn.apply(g.pedestrians, args);
+        };
+        g.traffic.stopNear = (...args: any[]) => {
+          stops += 1;
+          return stopFn.apply(g.traffic, args);
+        };
+
+        g.startMission(def);
+        document.getElementById('dialog-close')?.click();
+        place(13.5, 128, 'ground', 0, Math.PI / 2);
+        tick();
+        const getaway = { objective: g.progression.activeObjective() };
+        tick();
+        const cues = { panics, stops };
+
+        place(-136, 128, 'ground', 0, -Math.PI / 2);
+        tick();
+        const heat = {
+          objective: g.progression.activeObjective(),
+          wanted: g.wanted,
+          policeLead: Math.hypot(
+            g.police.lastKnownPosition.x + 136,
+            g.police.lastKnownPosition.z - 128
+          )
+        };
+
+        // Hold the four-star stage away from the spawn point so the player is
+        // not busted while the test fast-forwards the timer.
+        place(-344, 128, 'ground', 0, -Math.PI / 2);
+        g.wantedDelay = 999;
+        for (let i = 0; i < 500; i += 1) tick();
+        const gates = {
+          objective: g.progression.activeObjective(),
+          marks: g.mapSnapshot.raceCheckpoints.length,
+          layer: g.progression.activeCheckpoints()[0]?.layer ?? null,
+          police: g.mapSnapshot.police.length
+        };
+
+        place(-180, 128, 'high-bridge', 9.28, -Math.PI / 2);
+        tick();
+        const wrongLevel = g.progression.activeCheckpoints()[0]?.cleared === true;
+
+        place(-180, 128, 'ground', 0, -Math.PI / 2);
+        tick();
+        const firstGate = g.progression.activeCheckpoints()[0]?.cleared === true;
+
+        g.pedestrians.panic = panicFn;
+        g.traffic.stopNear = stopFn;
+        return { getaway, cues, heat, gates, wrongLevel, firstGate };
+      })
+  );
+
+  expect(pursuit.getaway.objective).toBe('Make the drop and scatter the street');
+  expect(pursuit.cues.panics).toBe(1);
+  expect(pursuit.cues.stops).toBe(1);
+  expect(pursuit.heat.objective).toBe('Hold four stars for 8 seconds');
+  expect(pursuit.heat.wanted).toBeGreaterThanOrEqual(4);
+  expect(pursuit.heat.policeLead).toBeLessThan(2);
+  expect(pursuit.gates.objective).toBe('Stay under the decks and follow the west gates');
+  expect(pursuit.gates.marks).toBe(3);
+  expect(pursuit.gates.layer).toBe('ground');
+  expect(pursuit.gates.police).toBeGreaterThan(0);
+  expect(pursuit.wrongLevel).toBe(false);
+  expect(pursuit.firstGate).toBe(true);
 
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {

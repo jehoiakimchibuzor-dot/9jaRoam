@@ -6,7 +6,9 @@ import { defineConfig } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 300_000,
+  // The single smoke path now covers two full mission flows plus the original
+  // regression suite; give the software-rendered browser enough headroom.
+  timeout: 480_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,
   workers: 1,

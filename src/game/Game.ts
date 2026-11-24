@@ -51,7 +51,12 @@ import { ThugSpawn, Thugs } from './npcs/Thugs';
 import { Police, PoliceContext } from './npcs/Police';
 import { WEAPONS, WeaponInventory } from './combat/Weapons';
 import type { WeaponId } from './combat/Weapons';
-import type { MissionCompletionStats, MissionDef, MissionTransitMode } from './missions/Missions';
+import type {
+  MissionCompletionStats,
+  MissionDef,
+  MissionStageCue,
+  MissionTransitMode
+} from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
@@ -423,6 +428,7 @@ export class Game {
   private readonly mapFocus = new THREE.Vector3();
   private readonly mapPickupMarks: MapPickup[] = [];
   private readonly mapTrafficPositions: THREE.Vector3[] = [];
+  private readonly mapPolicePositions: THREE.Vector3[] = [];
   private readonly mapVehicleMarks: MapVehicleMark[] = [];
   private readonly mapRaceCheckpoints: MapRaceCheckpoint[] = [];
   private readonly mapNextGiver = { x: 0, z: 0 };
@@ -437,6 +443,7 @@ export class Game {
     ownedProperties: new Set<string>(),
     armourPickups: [],
     traffic: [],
+    police: [],
     drivable: [],
     objective: null,
     objectiveLetter: null,
@@ -1473,11 +1480,14 @@ export class Game {
         vehicleWrecked: driving && !!this.activeVehicle?.wrecked,
         busted,
         headingX: driving ? Math.sin(this.carYaw) : 0,
-        headingZ: driving ? Math.cos(this.carYaw) : 0
+        headingZ: driving ? Math.cos(this.carYaw) : 0,
+        roadLayer: this.playerRoadLayer
       });
       if (missionResult.setWanted !== undefined) {
-        this.wanted = Math.max(this.wanted, missionResult.setWanted);
-        this.wantedDelay = Math.max(this.wantedDelay, 15);
+        this.raiseWantedTo(missionResult.setWanted);
+      }
+      if (missionResult.cues?.length) {
+        for (const cue of missionResult.cues) this.applyMissionCue(cue);
       }
       if (missionResult.raceStarted) {
         this.raceGoUntil = -Infinity;
@@ -1493,6 +1503,11 @@ export class Game {
         this.lastWrongWayToast = this.elapsed;
         this.showToast('WRONG WAY \u00b7 TURN AROUND');
         this.setHint('That gate is one-way. Line the car up with the arrows.');
+      }
+      if (missionResult.wrongLayer && this.elapsed - this.lastWrongWayToast > 2.5) {
+        this.lastWrongWayToast = this.elapsed;
+        this.showToast('WRONG LEVEL \u00b7 STAY UNDER THE DECK');
+        this.setHint('These gates are on the ground road. Do not climb the ramp.');
       }
       if (missionResult.stageChanged) {
         this.saveProgress();
@@ -4643,12 +4658,39 @@ export class Game {
     this.audio.hit();
   }
 
+  /** Raise mission heat through the same dispatch path as real crimes. */
+  private raiseWantedTo(level: number, delay = 15): void {
+    const target = clamp(level, 0, 5);
+    if (target <= this.wanted) return;
+    this.wanted = target;
+    this.wantedDelay = Math.max(this.wantedDelay, delay);
+    this.police.alert(this.policeRespondPoint());
+    this.escapeNotified = false;
+  }
+
   private addWanted(amount: number): void {
     if (this.dead || amount <= 0) return;
     this.wanted = clamp(this.wanted + amount, 0, 5);
     this.wantedDelay = 8;
     this.police.alert(this.policeRespondPoint());
     this.escapeNotified = false;
+  }
+
+  /** One-shot world reactions attached to a mission stage, e.g. a crowd fleeing. */
+  private applyMissionCue(cue: MissionStageCue): void {
+    const x = cue.x;
+    const z = cue.z;
+    const hasPoint =
+      typeof x === 'number' && Number.isFinite(x) &&
+      typeof z === 'number' && Number.isFinite(z);
+    const point = hasPoint
+      ? new THREE.Vector3(x!, this.city.groundHeightAt(x!, z!), z!)
+      : this.player.group.position;
+    if (cue.kind === 'ped-panic') {
+      this.pedestrians.panic(point, cue.radius ?? 24);
+    } else if (cue.kind === 'traffic-stop') {
+      this.traffic.stopNear(point, cue.radius ?? 18);
+    }
   }
 
   /** Where police should respond: the door, never the hidden interior coords. */
@@ -6441,6 +6483,16 @@ export class Game {
     traffic.length = trafficCount;
     view.traffic = traffic;
 
+    const police = this.mapPolicePositions;
+    let policeCount = 0;
+    if (this.police.carEngaged) police[policeCount++] = this.police.carGroup.position;
+    for (const officer of this.police.activeOfficers) {
+      if (officer.state === 'dead') continue;
+      police[policeCount++] = officer.position;
+    }
+    police.length = policeCount;
+    view.police = police;
+
     const vehicles = this.mapVehicleMarks;
     let vehicleCount = 0;
     for (const vehicle of this.drivableVehicles) {
@@ -6457,35 +6509,36 @@ export class Game {
 
     const activeDef = this.progression.active;
     view.objective = this.progression.objectivePosition();
-    const raceIndex = activeDef?.isRace
-      ? this.progression.activeCheckpoints().findIndex((checkpoint) => checkpoint.active)
+    // Any checkpoint stage gets gates on the map, not only timed races: the
+    // Hot Pursuit underpass route needs the same numbered guidance.
+    const missionCheckpoints = this.progression.activeCheckpoints();
+    const gateIndex = missionCheckpoints.length
+      ? missionCheckpoints.findIndex((checkpoint) => checkpoint.active)
       : -1;
     view.objectiveLetter = activeDef
-      ? raceIndex >= 0
-        ? String(raceIndex + 1)
+      ? gateIndex >= 0
+        ? String(gateIndex + 1)
         : labelInitial(this.progression.activeTargetLabel())
       : null;
     view.missionActive = activeDef !== null;
     const raceMarks = this.mapRaceCheckpoints;
     let raceCount = 0;
-    if (activeDef?.isRace) {
-      for (const checkpoint of this.progression.activeCheckpoints()) {
-        const mark = raceMarks[raceCount] ?? (raceMarks[raceCount] = {
-          x: checkpoint.x,
-          z: checkpoint.z,
-          index: checkpoint.index,
-          label: checkpoint.label,
-          active: checkpoint.active,
-          cleared: checkpoint.cleared
-        });
-        mark.x = checkpoint.x;
-        mark.z = checkpoint.z;
-        mark.index = checkpoint.index;
-        mark.label = checkpoint.label;
-        mark.active = checkpoint.active;
-        mark.cleared = checkpoint.cleared;
-        raceCount += 1;
-      }
+    for (const checkpoint of missionCheckpoints) {
+      const mark = raceMarks[raceCount] ?? (raceMarks[raceCount] = {
+        x: checkpoint.x,
+        z: checkpoint.z,
+        index: checkpoint.index,
+        label: checkpoint.label,
+        active: checkpoint.active,
+        cleared: checkpoint.cleared
+      });
+      mark.x = checkpoint.x;
+      mark.z = checkpoint.z;
+      mark.index = checkpoint.index;
+      mark.label = checkpoint.label;
+      mark.active = checkpoint.active;
+      mark.cleared = checkpoint.cleared;
+      raceCount += 1;
     }
     raceMarks.length = raceCount;
     view.raceCheckpoints = raceMarks;

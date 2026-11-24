@@ -210,6 +210,7 @@ export interface MapWorldView {
   ownedProperties: ReadonlySet<string>;
   armourPickups: readonly MapPickup[];
   traffic: readonly THREE.Vector3[];
+  police: readonly THREE.Vector3[];
   drivable: readonly MapVehicleMark[];
   objective: THREE.Vector3 | null;
   objectiveLetter: string | null;
@@ -1030,6 +1031,18 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.arc(vx, vy, 1.7, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    for (const position of world.police) {
+      if (far(position.x, position.z, 140)) continue;
+      const [px, py] = map(position.x, position.z);
+      ctx.fillStyle = '#4da6ff';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
     }
 
     for (const vehicle of world.drivable) {

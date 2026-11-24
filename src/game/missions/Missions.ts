@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RoadLayer } from '../world/City';
 
 export type MissionTransitMode = 'danfo' | 'train';
 export type MissionType = 'goto' | 'kill' | 'drive' | 'survive' | 'transit';
@@ -22,12 +23,22 @@ export interface MissionCheckpoint {
   /** Optional travel direction; a car approaching backwards will not count. */
   dirX?: number;
   dirZ?: number;
+  /** Optional road layer; a car on an elevated deck above the gate will not count. */
+  layer?: RoadLayer;
 }
 
 export interface MissionCheckpointView extends MissionCheckpoint {
   index: number;
   active: boolean;
   cleared: boolean;
+}
+
+/** A one-shot world reaction when a mission stage becomes active. */
+export interface MissionStageCue {
+  kind: 'ped-panic' | 'traffic-stop';
+  x?: number;
+  z?: number;
+  radius?: number;
 }
 
 export interface MissionStage {
@@ -45,6 +56,8 @@ export interface MissionStage {
   checkpoints?: MissionCheckpoint[];
   /** Applied once when the stage starts, e.g. raising heat for a chase. */
   setWanted?: number;
+  /** World reactions fired once when the stage starts, e.g. a crowd scattering. */
+  cues?: readonly MissionStageCue[];
 }
 
 export interface MissionDef {
@@ -411,6 +424,88 @@ const DEFS: MissionDef[] = [
     ]
   },
   {
+    id: 'contract-hot-pursuit',
+    title: 'Hot Pursuit',
+    giverName: 'Big Tunde',
+    giverLine: 'We light up the west run, dive under the bridge, then dump the heat before the cops box us in.',
+    giverX: 13.5,
+    giverZ: 60,
+    objective: 'Spark the heat, run the under-bridge route and lose the police',
+    type: 'drive',
+    targetX: -13.5,
+    targetZ: 6,
+    targetRadius: 5,
+    targetLabel: 'OKADA GARAGE',
+    rewardMoney: 1800,
+    rewardAmmo: 60,
+    category: 'contract',
+    requiredRespect: 0,
+    respectReward: 120,
+    timeLimit: 210,
+    failOnWreck: true,
+    failOnBusted: true,
+    bonusPerSecond: 6,
+    stages: [
+      {
+        id: 'getaway',
+        objective: 'Reach the getaway car',
+        type: 'drive',
+        targetX: 13.5,
+        targetZ: 128,
+        targetRadius: 8,
+        targetLabel: 'GETAWAY CAR'
+      },
+      {
+        id: 'drop',
+        objective: 'Make the drop and scatter the street',
+        type: 'goto',
+        targetX: -136,
+        targetZ: 128,
+        targetRadius: 10,
+        targetLabel: 'WEST DROP',
+        cues: [
+          { kind: 'ped-panic', x: -136, z: 128, radius: 26 },
+          { kind: 'traffic-stop', x: -136, z: 128, radius: 22 }
+        ]
+      },
+      {
+        id: 'heat',
+        objective: 'Hold four stars for 8 seconds',
+        type: 'wanted',
+        wantedLevel: 4,
+        seconds: 8,
+        setWanted: 4
+      },
+      {
+        id: 'underpass',
+        objective: 'Stay under the decks and follow the west gates',
+        type: 'checkpoint',
+        targetLabel: 'UNDER THE DECK',
+        checkpoints: [
+          { x: -180, z: 128, radius: 12, label: 'UNDER WEST RAMP', dirX: -1, dirZ: 0, layer: 'ground' },
+          { x: -344, z: 128, radius: 14, label: 'UNDER THE DECK', dirX: -1, dirZ: 0, layer: 'ground' },
+          { x: -460, z: 128, radius: 12, label: 'WEST SHORE', dirX: -1, dirZ: 0, layer: 'ground' }
+        ]
+      },
+      {
+        id: 'shake',
+        objective: 'Shake the police down to one star',
+        type: 'lose-wanted',
+        wantedLevel: 2,
+        seconds: 10
+      },
+      {
+        id: 'deliver',
+        objective: 'Deliver the car to Okada Garage',
+        type: 'drive',
+        targetX: -13.5,
+        targetZ: 6,
+        targetRadius: 5,
+        targetLabel: 'OKADA GARAGE'
+      }
+    ]
+  },
+  {
     id: 'contract-turf-war',
     title: 'Turf War',
     giverName: 'Mama Nkechi',
@@ -609,6 +704,8 @@ export interface MissionUpdateContext {
   /** Vehicle forward vector, used to reject backwards race checkpoints. */
   headingX?: number;
   headingZ?: number;
+  /** Committed road layer, used to reject gates taken from an elevated deck. */
+  roadLayer?: RoadLayer;
 }
 
 export interface MissionCompletionStats {
@@ -625,7 +722,9 @@ export interface MissionUpdateResult {
   reason?: string;
   stageChanged?: boolean;
   setWanted?: number;
+  cues?: readonly MissionStageCue[];
   wrongWay?: boolean;
+  wrongLayer?: boolean;
   raceStarted?: boolean;
   countdownFinished?: boolean;
   stats?: MissionCompletionStats;
@@ -959,8 +1058,9 @@ export class Missions {
     }
 
     if (!stage) return result;
-    if (state.stageTime === 0 && stage.setWanted !== undefined) {
-      result.setWanted = stage.setWanted;
+    if (state.stageTime === 0) {
+      if (stage.setWanted !== undefined) result.setWanted = stage.setWanted;
+      if (stage.cues?.length) result.cues = stage.cues;
     }
     state.stageTime += ctx.dt;
 
@@ -1002,6 +1102,10 @@ export class Missions {
         if (checkpoint && ctx.driving && near(checkpoint.x, checkpoint.z, checkpoint.radius)) {
           if (!checkpointHeadingOk(checkpoint, ctx)) {
             result.wrongWay = true;
+            break;
+          }
+          if (checkpoint.layer && ctx.roadLayer && checkpoint.layer !== ctx.roadLayer) {
+            result.wrongLayer = true;
             break;
           }
           state.checkpointIndex += 1;

@@ -167,3 +167,65 @@ test('flyover race stages at the gate, freezes the clock for lights and keeps a 
   restored.restore(missions.snapshot());
   assert.equal(restored.bestTimeFor(race.id), result.stats?.elapsed);
 });
+
+test('hot pursuit raises heat, scatters the street and enforces the under-deck layer', () => {
+  const missions = new Missions();
+  const def = defById(missions, 'contract-hot-pursuit');
+  assert.ok(missions.canStart(def));
+  assert.ok(missions.start(def.id));
+  assert.equal(missions.activeObjective(), 'Reach the getaway car');
+
+  // Reaching the car advances to the drop stage; the crowd reaction fires on
+  // the first update inside that stage.
+  let result = step(missions, 13.5, 128, { driving: true });
+  assert.equal(result.stageChanged, true);
+  result = step(missions, 13.5, 128, { driving: true });
+  assert.deepEqual(result.cues?.map((cue) => cue.kind), ['ped-panic', 'traffic-stop']);
+  assert.deepEqual(result.cues?.map((cue) => cue.radius), [26, 22]);
+
+  // The drop arms four stars as soon as the heat stage becomes active.
+  result = step(missions, -136, 128, { wanted: 4 });
+  assert.equal(result.stageChanged, true);
+  assert.equal(result.setWanted, 4);
+  // One extra frame covers the 0.1s float accumulation of the 8s hold.
+  for (let i = 0; i < 81; i += 1) {
+    result = step(missions, -136, 128, { wanted: 4 });
+  }
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Stay under the decks and follow the west gates');
+  assert.equal(missions.activeCheckpoints()[0].layer, 'ground');
+
+  // Taking the gate from the flyover above it must not count.
+  result = step(missions, -180, 128, {
+    driving: true,
+    headingX: -1,
+    headingZ: 0,
+    wanted: 2,
+    roadLayer: 'high-bridge'
+  });
+  assert.equal(result.wrongLayer, true);
+  assert.equal(missions.activeCheckpoints()[0].cleared, false);
+
+  for (const x of [-180, -344, -460]) {
+    result = step(missions, x, 128, {
+      driving: true,
+      headingX: -1,
+      headingZ: 0,
+      wanted: 2,
+      roadLayer: 'ground'
+    });
+  }
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Shake the police down to one star');
+
+  for (let i = 0; i < 101; i += 1) {
+    result = step(missions, -460, 128, { wanted: 0 });
+  }
+  assert.equal(result.stageChanged, true);
+
+  result = step(missions, -13.5, 6, { driving: true, wanted: 0 });
+  assert.equal(result.completed?.id, def.id);
+  assert.equal(result.stats?.rating, 3);
+  assert.equal(missions.active, null);
+  assert.ok(missions.snapshot().completedIds.includes(def.id));
+});
