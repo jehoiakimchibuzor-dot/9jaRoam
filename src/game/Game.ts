@@ -1430,7 +1430,9 @@ export class Game {
       if (activeVehicle) {
         setVehicleNightLighting(activeVehicle, this.nightMode, true);
       }
-      this.pedestrians.update(dt, this.city, playerPosition, vehiclePosition);
+      const clock = new Date(this.gameClockMs);
+      const gameHour = clock.getHours() + clock.getMinutes() / 60;
+      this.pedestrians.update(dt, this.city, playerPosition, vehiclePosition, gameHour);
       this.birds.update(dt, playerPosition, !this.nightMode && !this.inside);
       this.streetPeople.update(dt, playerPosition);
       // Parked/showcase rigs are detailed models. Only the active vehicle and
@@ -3862,6 +3864,7 @@ export class Game {
       const x = pedestrian.axis === 'z' ? pedestrian.fixed : pedestrian.along;
       const z = pedestrian.axis === 'z' ? pedestrian.along : pedestrian.fixed;
       pedestrian.group.position.set(x, this.city.groundHeightAt(x, z, pedestrian.axis), z);
+      pedestrian.district = this.city.districtAt(x, z);
       pedestrian.group.rotation.set(
         0,
         pedestrian.axis === 'z'

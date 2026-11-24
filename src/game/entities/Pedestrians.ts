@@ -20,6 +20,12 @@ import {
 } from '../world/City';
 import { CombatHit } from '../systems/CombatTypes';
 import { createHealth, damageHealth, Health } from '../systems/Health';
+import {
+  pedActivityFor,
+  pedDwellChance,
+  pedLinePool,
+  pedSpeedScale
+} from '../systems/NpcSchedule';
 import { IS_ANDROID } from '../platform';
 
 type PedAxis = 'z' | 'x';
@@ -63,6 +69,8 @@ export interface Pedestrian {
   deadTimer: number;
   visible: boolean;
   drift: number;
+  /** Last known district name, used by the zero-mesh schedule helper. */
+  district: string;
 }
 
 interface Archetype {
@@ -311,6 +319,7 @@ export class Pedestrians {
   readonly list: Pedestrian[] = [];
   private onKilled: ((position: THREE.Vector3) => void) | null = null;
   private desertCleared = false;
+  private scheduleHour = -1;
 
   constructor(private scene: THREE.Scene, private city: City, count = 18) {
     const zLimit = city.maxZ - 14;
@@ -385,7 +394,8 @@ export class Pedestrians {
         dead: false,
         deadTimer: 0,
         visible: true,
-        drift: Math.random() * Math.PI * 2
+        drift: Math.random() * Math.PI * 2,
+        district: city.districtAt(startX, startZ)
       });
     }
   }
@@ -471,7 +481,8 @@ export class Pedestrians {
       dead: false,
       deadTimer: 0,
       visible: true,
-      drift: Math.random() * Math.PI * 2
+      drift: Math.random() * Math.PI * 2,
+      district: this.city.districtAt(x, z)
     });
   }
 
@@ -632,7 +643,13 @@ export class Pedestrians {
     return true;
   }
 
-  update(dt: number, city: City, playerPosition: THREE.Vector3 | null, vehiclePosition: THREE.Vector3 | null): void {
+  update(
+    dt: number,
+    city: City,
+    playerPosition: THREE.Vector3 | null,
+    vehiclePosition: THREE.Vector3 | null,
+    hour: number | null = null
+  ): void {
     // The eastern drylands are a lonely stretch of road: no city pedestrians
     // wander out here, only traffic.
     const inDesert = playerPosition ? playerPosition.x > WORLD_HALF_X - 10 : false;
@@ -648,7 +665,26 @@ export class Pedestrians {
     }
     this.desertCleared = false;
 
-    for (const p of this.list) {
+    // One dialogue refresh per game hour. The clock comes from Game, never the
+    // UI theme, and this reuses the existing line string on each character.
+    if (hour !== null && Number.isFinite(hour)) {
+      const bucket = Math.floor(((hour % 24) + 24) % 24);
+      if (bucket !== this.scheduleHour) {
+        this.scheduleHour = bucket;
+        for (let index = 0; index < this.list.length; index += 1) {
+          const p = this.list[index];
+          if (p.flee > 0 || p.hitTimer > 0 || p.line === 'Oga, you dey craze!') continue;
+          p.district = city.districtAt(p.group.position.x, p.group.position.z);
+          const activity = pedActivityFor(index, hour, p.district);
+          p.line = pick(pedLinePool(activity, hour));
+        }
+      }
+    }
+
+    const clockHour = hour !== null && Number.isFinite(hour) ? hour : null;
+
+    for (let index = 0; index < this.list.length; index += 1) {
+      const p = this.list[index];
       if (p.dead) {
         p.deadTimer += dt;
         continue;
@@ -688,7 +724,9 @@ export class Pedestrians {
         p.animator.update(p.rig, dt, p.speed, 1.8);
         this.applyHitRecoil(p);
         if (p.flee <= 0) {
-          p.speed = p.baseSpeed;
+          p.speed = clockHour === null
+            ? p.baseSpeed
+            : p.baseSpeed * pedSpeedScale(pedActivityFor(index, clockHour, p.district), clockHour);
           p.pause = 0.5 + Math.random();
         }
         continue;
@@ -705,11 +743,15 @@ export class Pedestrians {
         continue;
       }
 
+      const activity = clockHour === null ? null : pedActivityFor(index, clockHour, p.district);
+      if (activity) p.speed = p.baseSpeed * pedSpeedScale(activity, clockHour!);
+
       this.advance(p, city, p.dir * p.speed * dt);
       p.animator.update(p.rig, dt, p.speed, 1.8);
       this.applyHitRecoil(p);
 
-      if (Math.random() < dt * 0.035) p.pause = 1.2 + Math.random() * 3.4;
+      const dwell = activity ? pedDwellChance(activity, clockHour!) : 0.035;
+      if (Math.random() < dt * dwell) p.pause = 1.2 + Math.random() * 3.4;
     }
   }
 
@@ -762,6 +804,7 @@ export class Pedestrians {
     const x = p.axis === 'z' ? p.fixed : p.along;
     const z = p.axis === 'z' ? p.along : p.fixed;
     p.group.position.set(x, city.groundHeightAt(x, z, p.axis), z);
+    p.district = city.districtAt(x, z);
     p.group.rotation.y = this.yawFor(p);
     p.group.rotation.z = 0;
     p.animator.phase = Math.random() * Math.PI * 2;

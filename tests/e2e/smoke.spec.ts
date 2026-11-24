@@ -779,6 +779,47 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(storyFinale.dialogue).toContain('250');
   expect(storyFinale.restored).toBe(true);
 
+  const schedule = await test.step('pedestrian schedules follow the in-game clock', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const originalClock = g.gameClockMs;
+      const originalMode = g.mode;
+      const p = g.pedestrians.list[1];
+      const player = g.player.group.position;
+      g.mode = 'foot';
+      p.dead = false;
+      p.flee = 0;
+      p.hitTimer = 0;
+      p.pause = 0;
+      p.speed = p.baseSpeed;
+      p.group.position.set(player.x + 2.2, g.city.groundHeightAt(player.x + 2.2, player.z), player.z);
+      p.visible = true;
+      p.group.visible = true;
+
+      const sample = (hour: number) => {
+        const date = new Date(originalClock);
+        date.setHours(hour, 0, 0, 0);
+        g.gameClockMs = date.getTime();
+        g.lightingMinute = -1;
+        g.update(1 / 60);
+        return { speed: p.speed, line: p.line, visible: p.visible };
+      };
+
+      const day = sample(10);
+      const night = sample(3);
+      g.gameClockMs = originalClock;
+      g.lightingMinute = -1;
+      g.mode = originalMode;
+      g.update(1 / 60);
+      return { day, night, count: g.pedestrians.list.length };
+    }));
+
+  expect(schedule.day.visible).toBe(true);
+  expect(schedule.night.visible).toBe(true);
+  expect(schedule.day.line).not.toBe(schedule.night.line);
+  expect(schedule.day.speed).toBeGreaterThan(schedule.night.speed);
+  expect(schedule.count).toBeGreaterThanOrEqual(2);
+
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

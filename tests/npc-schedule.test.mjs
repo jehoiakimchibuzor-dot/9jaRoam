@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  pedActivityFor,
+  pedDwellChance,
+  pedLinePool,
+  pedSpeedScale
+} from '../src/game/systems/NpcSchedule.ts';
+
+test('pedestrian activities follow the in-game clock and district', () => {
+  assert.equal(pedActivityFor(0, 3, 'Kurmi Market'), 'rest');
+  assert.equal(pedActivityFor(1, 10, 'Kurmi Market'), 'market');
+  assert.equal(pedActivityFor(2, 21, 'Sabon Gari'), 'nightlife');
+  assert.equal(pedActivityFor(3, 8, 'Sahara Highway'), 'commute');
+  assert.equal(pedActivityFor(4, 13, 'Nassarawa GRA'), 'rest');
+  assert.equal(pedActivityFor(5, 13, 'Nassarawa GRA'), 'loiter');
+  // Invalid or wrapped hours never throw and stay deterministic.
+  assert.equal(pedActivityFor(1, Number.NaN, 'Kurmi Market'), 'market');
+  assert.equal(pedActivityFor(1, 34, 'Kurmi Market'), 'market');
+});
+
+test('schedule speeds and dwell chances stay bounded and visible by activity', () => {
+  const commute = pedSpeedScale('commute', 8);
+  const market = pedSpeedScale('market', 10);
+  const loiter = pedSpeedScale('loiter', 13);
+  const night = pedSpeedScale('nightlife', 21);
+  const rest = pedSpeedScale('rest', 2);
+
+  assert.ok(commute > 1);
+  assert.ok(market < 1 && market > loiter);
+  assert.ok(night > 1);
+  assert.equal(rest, 0.48);
+  for (const scale of [commute, market, loiter, night, rest]) {
+    assert.ok(scale > 0 && scale <= 1.2);
+  }
+
+  assert.ok(pedDwellChance('loiter', 13) > pedDwellChance('market', 10));
+  assert.ok(pedDwellChance('market', 10) > pedDwellChance('commute', 8));
+  assert.ok(pedDwellChance('nightlife', 23) > pedDwellChance('nightlife', 21));
+});
+
+test('dialogue pools match the scheduled activity', () => {
+  assert.ok(pedLinePool('market', 10).some((line) => line.includes('Kurmi')));
+  assert.ok(pedLinePool('nightlife', 21).some((line) => line.includes('Sabon Gari')));
+  assert.ok(pedLinePool('rest', 2).some((line) => line.includes('sleep')));
+  assert.ok(pedLinePool('commute', 8).some((line) => line.includes('motor park')));
+  assert.ok(pedLinePool('loiter', 13).some((line) => line.includes('No rush')));
+});
