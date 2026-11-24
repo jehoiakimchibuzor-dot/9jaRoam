@@ -48,6 +48,12 @@
             <path d="M12 4v10m0 0 4-4m-4 4-4-4M5 19h14" />
           </svg>
         </button>
+        <button id="photo-toggle" type="button" aria-label="Photo mode" title="Photo mode (V)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h4l1.5-2h5L16 7h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" />
+            <circle cx="12" cy="12.5" r="3.5" />
+          </svg>
+        </button>
         <div id="hud-top">
           <div id="location">
             <div id="zone">Kano Municipal</div>
@@ -141,6 +147,17 @@
         </div>
       </section>
       <div id="controls"></div>
+      <div id="photo-bar" aria-hidden="true">
+        <span class="photo-title">PHOTO MODE</span>
+        <button type="button" data-photo="prev" aria-label="Previous framing">&#8249;</button>
+        <button id="photo-preset" type="button" data-photo="next" title="Next framing">GANO</button>
+        <button type="button" data-photo="next" aria-label="Next framing">&#8250;</button>
+        <button id="photo-orbit" type="button" data-photo="orbit">ORBIT ON</button>
+        <button id="photo-speed" type="button" data-photo="speed">SLOW</button>
+        <button type="button" data-photo="hide">HIDE UI</button>
+        <button type="button" data-photo="exit">EXIT</button>
+        <span class="photo-tip">drag to orbit · pinch to zoom · V to exit</span>
+      </div>
       <div id="scene-fade"></div>
 
       <div id="dialog">

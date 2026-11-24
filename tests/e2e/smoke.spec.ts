@@ -160,6 +160,55 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(after.current).not.toBe(before.current);
   });
 
+  await test.step('photo mode hides the HUD and frames the billboards', async () => {
+    await page.click('#photo-toggle');
+    const entered = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      return {
+        active: document.body.classList.contains('photo-active'),
+        hud: getComputedStyle(document.getElementById('hud')!).display,
+        controls: getComputedStyle(document.getElementById('controls')!).display,
+        bar: getComputedStyle(document.getElementById('photo-bar')!).display,
+        preset: g.photoCtl.presetLabel,
+        locked: document.getElementById('controls')!.classList.contains('is-locked')
+      };
+    });
+    expect(entered.active).toBe(true);
+    expect(entered.hud).toBe('none');
+    expect(entered.controls).toBe('none');
+    expect(entered.bar).toBe('flex');
+    expect(['GANO', 'APP']).toContain(entered.preset);
+    expect(entered.locked).toBe(true);
+
+    const framed = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.photoCtl.setPreset(0);
+      for (let i = 0; i < 90; i += 1) g.updatePhotoCamera(1 / 60);
+      return { x: g.camera.position.x, y: g.camera.position.y, z: g.camera.position.z };
+    });
+    // Yaw 0 puts the camera on the +Z face of the Gano board at z=28.
+    expect(framed.z).toBeGreaterThan(40);
+    expect(framed.y).toBeGreaterThan(10);
+
+    // Dispatch through the same DOM handlers without Playwright's actionability
+    // wait: rAF is throttled in this headless tab, so pointer stability stalls.
+    await page.evaluate(() => {
+      const next = document.querySelector<HTMLButtonElement>('#photo-bar button[data-photo="next"]');
+      next?.click();
+    });
+    expect(await page.locator('#photo-preset').textContent()).toBe('APP');
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', bubbles: true }));
+    });
+    const exited = await page.evaluate(() => ({
+      active: document.body.classList.contains('photo-active'),
+      locked: document.getElementById('controls')!.classList.contains('is-locked')
+    }));
+    expect(exited.active).toBe(false);
+    expect(exited.locked).toBe(false);
+  });
+
   await test.step('map renderer owns both canvases', async () => {
     const map = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;

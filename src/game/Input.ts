@@ -147,6 +147,8 @@ export class Input {
   private weaponLabel = '';
   private paused = false;
   private locked = false;
+  /** Photo mode: gameplay keys are ignored while canvas drag still orbits. */
+  private lookOnly = false;
   private weaponTimer: number | null = null;
 
   // Touch-owned held flags. Keyboard state is merged on top so the two input
@@ -749,7 +751,7 @@ export class Input {
 
   private bindKeyboard(): void {
     const down = (e: KeyboardEvent): void => {
-      if (isTypingTarget(e.target)) return;
+      if (isTypingTarget(e.target) || this.lookOnly) return;
       this.keys.add(e.code);
       const repeat = e.repeat;
       if (e.code === 'KeyJ' || e.code === 'Enter') {
@@ -765,7 +767,7 @@ export class Input {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     };
     const up = (e: KeyboardEvent): void => {
-      if (isTypingTarget(e.target)) return;
+      if (isTypingTarget(e.target) || this.lookOnly) return;
       this.keys.delete(e.code);
       this.refreshKeyboard();
     };
@@ -884,11 +886,20 @@ export class Input {
 
   /** Freeze the whole control layer (cutscenes, entering/exiting, death). */
   setControlsEnabled(enabled: boolean): void {
-    const locked = !enabled;
+    // Gameplay button labels refresh every frame and would otherwise unlock
+    // the control layer mid-photo. Look-only mode keeps it pinned shut.
+    const locked = !enabled || this.lookOnly;
     if (this.locked === locked) return;
     this.locked = locked;
     this.root.classList.toggle('is-locked', locked);
     if (locked) this.reset();
+  }
+
+  /** Photo mode keeps look gestures live while gameplay keys go quiet. */
+  setLookOnly(enabled: boolean): void {
+    if (this.lookOnly === enabled) return;
+    this.lookOnly = enabled;
+    if (enabled) this.reset();
   }
 
   /** Kept for the pause overlay, which can resume the game externally. */

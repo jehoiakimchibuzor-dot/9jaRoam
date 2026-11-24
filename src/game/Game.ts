@@ -53,6 +53,7 @@ import type { MissionDef, MissionTransitMode } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
+import { PhotoMode } from './systems/PhotoMode';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
@@ -321,6 +322,8 @@ export class Game {
   private multiplayerCtl: MultiplayerCoordinator | null = null;
   private billboard: DigitalBillboard | null = null;
   private slideshowBillboard: SlideshowBillboard | null = null;
+  private photoMode = false;
+  private readonly photoCtl = new PhotoMode();
   private bankBalance = STARTING_BANK_BALANCE;
   private loanBalance = 0;
   private progressAutosaveTimer = 0;
@@ -715,6 +718,7 @@ export class Game {
 
     this.input = new Input(document.getElementById('controls') as HTMLElement, canvas);
     this.input.onPause = (paused) => this.setPaused(paused);
+    this.bindPhotoMode();
 
     this.hudSpeed = hud.speed;
     this.hudHint = hud.hint;
@@ -1039,14 +1043,20 @@ export class Game {
     this.fps += (1 / Math.max(rawDt, 0.001) - this.fps) * 0.06;
     this.gameClockMs += Math.min(rawDt, 0.25) * 1000 * Game.GAME_TIME_SCALE;
     this.expandShadow();
-    this.update(dt);
-    this.multiplayerCtl!.update(dt);
+    // Photo mode slows traffic, pedestrians and combat for cleaner takes, but
+    // keeps camera smoothing and the slideshow timers at real time.
+    const simDt = this.photoMode && this.photoCtl.slowMotion ? dt * 0.25 : dt;
+    this.update(simDt);
+    this.multiplayerCtl!.update(simDt);
     this.updateClock();
     this.billboard?.setNightFactor(1 - this.daylight);
     this.billboard?.update(dt);
     this.slideshowBillboard?.setNightFactor(1 - this.daylight);
     this.slideshowBillboard?.update(dt);
     this.updatePointLightBudget();
+    // Chase-camera math still runs in update(); the photo camera wins the
+    // final say right before the frame is drawn, so it never fights it.
+    this.updatePhotoCamera(dt);
     this.renderer.render(this.scene, this.camera);
     this.adaptResolution(rawDt);
     requestAnimationFrame((t) => this.loop(t));
@@ -1314,20 +1324,31 @@ export class Game {
     const look = this.input.consumeLook();
     const zoom = this.input.consumeZoom();
     // Drag the world around with your thumb: swipe right to look right, and
-    // swipe down to lift the camera and look down (was inverted). Pitch stays
-    // well short of straight down so one long swipe cannot flip into a
-    // satellite view.
-    this.cameraCtl.applyLook(look.x, look.y, zoom);
+    // swipe down to lift the camera and look down (was inverted). In photo
+    // mode the same drag orbits the cinematic camera instead of the chase rig.
+    if (this.photoMode) this.photoCtl.applyLook(look.x, look.y, zoom);
+    else this.cameraCtl.applyLook(look.x, look.y, zoom);
 
-    const a = this.input.consumeA();
-    const b = this.input.consumeB();
-    const c = this.input.consumeC();
-    const d = this.input.consumeD();
-    const e = this.input.consumeE();
-    const f = this.input.consumeF();
-    const r = this.input.consumeR();
-    const x = this.input.consumeEject();
-    const p = this.input.consumeChute();
+    let a = this.input.consumeA();
+    let b = this.input.consumeB();
+    let c = this.input.consumeC();
+    let d = this.input.consumeD();
+    let e = this.input.consumeE();
+    let f = this.input.consumeF();
+    let r = this.input.consumeR();
+    let x = this.input.consumeEject();
+    let p = this.input.consumeChute();
+    if (this.photoMode) {
+      a = false;
+      b = false;
+      c = false;
+      d = false;
+      e = false;
+      f = false;
+      r = false;
+      x = false;
+      p = false;
+    }
 
     if (this.mode === 'entering' || this.mode === 'exiting') {
       this.currentInteraction = null;
@@ -5635,6 +5656,115 @@ export class Game {
       queryCameraColliders: (ax, az, bx, bz, pad) =>
         this.collision.cameraCandidates(ax, az, bx, bz, pad)
     });
+  }
+
+  /* ------------------------------------------------------------- photo mode */
+
+  private bindPhotoMode(): void {
+    document.getElementById('photo-toggle')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setPhotoMode(!this.photoMode);
+    });
+
+    document.getElementById('photo-bar')?.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-photo]');
+      if (!button) return;
+      event.stopPropagation();
+      switch (button.dataset.photo) {
+        case 'prev':
+          this.photoCtl.cycle(-1);
+          break;
+        case 'next':
+          this.photoCtl.cycle(1);
+          break;
+        case 'orbit':
+          this.photoCtl.orbit = !this.photoCtl.orbit;
+          break;
+        case 'speed':
+          this.photoCtl.slowMotion = !this.photoCtl.slowMotion;
+          break;
+        case 'hide': {
+          // A five-second clean take: the bar fades back so it can never trap
+          // a touch player on a phone with no keyboard.
+          const bar = document.getElementById('photo-bar');
+          bar?.classList.add('is-hidden');
+          window.setTimeout(() => bar?.classList.remove('is-hidden'), 5000);
+          break;
+        }
+        case 'exit':
+          this.setPhotoMode(false);
+          break;
+      }
+      this.refreshPhotoBar();
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.code === 'KeyV') {
+        this.setPhotoMode(!this.photoMode);
+        event.preventDefault();
+      } else if (event.code === 'Escape' && this.photoMode) {
+        this.setPhotoMode(false);
+      }
+    });
+    this.refreshPhotoBar();
+  }
+
+  private setPhotoMode(active: boolean): void {
+    if (this.photoMode === active) return;
+    if (active && (this.paused || this.dialogueOpen || this.dead)) return;
+    if (active && this.maps.isWorldMapOpen) this.maps.setWorldMapOpen(false);
+    this.photoMode = active;
+    document.body.classList.toggle('photo-active', active);
+    document.getElementById('photo-bar')?.setAttribute('aria-hidden', active ? 'false' : 'true');
+    // Lock gameplay controls but leave canvas drag/pinch alive for the orbit.
+    // Order matters: lookOnly must be cleared before unlocking on the way out,
+    // otherwise the next per-frame button refresh would lock them again.
+    if (active) {
+      this.input.setLookOnly(true);
+      this.input.setControlsEnabled(false);
+    } else {
+      this.input.setLookOnly(false);
+      this.input.setControlsEnabled(true);
+    }
+    if (active) {
+      const position =
+        this.mode === 'drive' && this.activeVehicle
+          ? this.activeVehicle.group.position
+          : this.player.group.position;
+      const ganoDistance = Math.hypot(position.x - 14, position.z - 28);
+      const appDistance = Math.hypot(position.x + 14, position.z - 82);
+      this.photoCtl.setPreset(appDistance < ganoDistance ? 1 : 0);
+      this.photoCtl.orbit = true;
+      document.getElementById('photo-bar')?.classList.remove('is-hidden');
+      this.refreshPhotoBar();
+    } else {
+      this.cameraCtl.snapNext = true;
+    }
+    this.audio.ui();
+  }
+
+  private refreshPhotoBar(): void {
+    const label = document.getElementById('photo-preset');
+    if (label) label.textContent = this.photoCtl.presetLabel;
+    const orbit = document.getElementById('photo-orbit');
+    if (orbit) orbit.textContent = this.photoCtl.orbit ? 'ORBIT ON' : 'ORBIT OFF';
+    const speed = document.getElementById('photo-speed');
+    if (speed) speed.textContent = this.photoCtl.slowMotion ? 'SLOW' : 'NORMAL';
+  }
+
+  /** Driven by the render loop so the orbit keeps real-time smoothing while
+   *  the simulated world is slowed down. Public for the browser smoke test. */
+  updatePhotoCamera(dt: number): void {
+    if (!this.photoMode) return;
+    this.photoCtl.update(this.camera, dt);
   }
 
   private setHint(text: string): void {

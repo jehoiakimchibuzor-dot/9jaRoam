@@ -95,7 +95,8 @@ body {
 }
 
 #fullscreen-toggle,
-#install-app {
+#install-app,
+#photo-toggle {
   position: absolute;
   top: calc(max(0px, env(safe-area-inset-top) - 10px) + 8px);
   left: calc(58px + env(safe-area-inset-left));
@@ -123,13 +124,19 @@ body {
   left: calc(96px + env(safe-area-inset-left));
 }
 
+#photo-toggle {
+  left: calc(134px + env(safe-area-inset-left));
+}
+
 #fullscreen-toggle[hidden],
-#install-app[hidden] {
+#install-app[hidden],
+#photo-toggle[hidden] {
   display: none;
 }
 
 #fullscreen-toggle svg,
-#install-app svg {
+#install-app svg,
+#photo-toggle svg {
   display: block;
   width: 17px;
   height: 17px;
@@ -141,7 +148,8 @@ body {
 }
 
 #fullscreen-toggle:active,
-#install-app:active {
+#install-app:active,
+#photo-toggle:active {
   transform: scale(0.9);
 }
 
@@ -935,6 +943,78 @@ body.intro-active .online-count {
   display: none !important;
 }
 
+/* Cinematic photo mode: the whole gameplay layer steps aside, leaving only a
+   compact toolbar. Drag still reaches the canvas underneath for orbit/zoom. */
+body.photo-active #hud,
+body.photo-active #controls,
+body.photo-active #world-map,
+body.photo-active #dialog,
+body.photo-active #death,
+body.photo-active #damage-flash,
+body.photo-active #scene-fade {
+  display: none !important;
+}
+
+#photo-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 20;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  background: rgba(8, 10, 12, 0.78);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  color: #f7f4ee;
+  font: 700 11px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: opacity 220ms ease;
+}
+
+body.photo-active #photo-bar {
+  display: flex;
+}
+
+body.photo-active #photo-bar.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#photo-bar button {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+#photo-bar button:active {
+  background: rgba(255, 210, 74, 0.22);
+}
+
+#photo-bar .photo-title {
+  color: #ffd25e;
+}
+
+#photo-bar .photo-tip {
+  opacity: 0.66;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
 /* Account screens are scrollable; the game controls are not. */
 body.intro-active #app,
 body.settings-active #app {
@@ -961,8 +1041,15 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
     height: 30px;
   }
 
+  #photo-toggle {
+    left: calc(122px + env(safe-area-inset-left));
+    width: 30px;
+    height: 30px;
+  }
+
   #fullscreen-toggle svg,
-  #install-app svg {
+  #install-app svg,
+  #photo-toggle svg {
     width: 15px;
     height: 15px;
   }
@@ -3437,7 +3524,8 @@ body.creator-active #app {
 }
 
 #fullscreen-toggle,
-#install-app {
+#install-app,
+#photo-toggle {
   border: 1px solid var(--hud-line);
   border-radius: 12px;
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.015)), var(--hud-glass);
@@ -4263,6 +4351,7 @@ body.creator-active #app {
 #hud #hint,
 #hud #fullscreen-toggle,
 #hud #install-app,
+#hud #photo-toggle,
 #controls .tctrl,
 #controls .stick-ring,
 #controls .stick-knob,
@@ -4296,6 +4385,7 @@ body.creator-active #app {
 #hud #hint,
 #hud #fullscreen-toggle,
 #hud #install-app,
+#hud #photo-toggle,
 #install-banner,
 .online-count {
   background: rgba(7, 11, 15, 0.94);
@@ -4466,6 +4556,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #hint,
 :root[data-theme='light'] #hud #fullscreen-toggle,
 :root[data-theme='light'] #hud #install-app,
+:root[data-theme='light'] #hud #photo-toggle,
 :root[data-theme='light'] #controls-help,
 :root[data-theme='light'] .world-map-panel,
 :root[data-theme='light'] .dialog-card,
@@ -4635,6 +4726,7 @@ body.creator-active #app {
 :root[data-theme='light'] #hud #prompt,
 :root[data-theme='light'] #hud #fullscreen-toggle,
 :root[data-theme='light'] #hud #install-app,
+:root[data-theme='light'] #hud #photo-toggle,
 :root[data-theme='light'] #controls-help,
 :root[data-theme='light'] .world-map-panel,
 :root[data-theme='light'] .dialog-card,
