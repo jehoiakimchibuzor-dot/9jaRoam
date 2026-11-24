@@ -1290,8 +1290,14 @@ function drawEnterableSiteMapIcon(
   if (site.kind === 'garage') {
     drawGarageMapIcon(ctx, x, y, size);
   } else {
-    const color = site.id === 'lapo-office' ? '#38bc83' : SITE_MAP_COLORS[site.kind];
-    const glyph = site.id === 'lapo-office' ? 'L' : SITE_MAP_GLYPHS[site.kind];
+    const color =
+      site.id === 'lapo-office' ? '#38bc83' :
+      site.id === 'riverbend-offices' ? '#9bd0ff' :
+      SITE_MAP_COLORS[site.kind];
+    const glyph =
+      site.id === 'lapo-office' ? 'L' :
+      site.id === 'riverbend-offices' ? 'O' :
+      SITE_MAP_GLYPHS[site.kind];
     ctx.save();
     ctx.fillStyle = '#172126';
     ctx.strokeStyle = color;

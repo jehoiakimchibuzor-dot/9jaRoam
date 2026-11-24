@@ -844,5 +844,58 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(contrast.raceShadow).toBe('none');
   });
 
+  const office = await test.step('company office interior opens and closes cleanly', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const site = g.city.sites.find((candidate: any) => candidate.id === 'riverbend-offices');
+      if (!site) return { error: 'missing site' };
+      const p: any = g.player;
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.entryCooldown = 0;
+      g.autoEntryLock = 0;
+      p.group.position.set(
+        site.entranceX,
+        g.city.groundHeightAt(site.entranceX, site.entranceZ),
+        site.entranceZ
+      );
+      p.velocity.set(0, 0, 0);
+      p.onGround = true;
+      g.beginSiteEnter(site);
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const interior = g.activeInterior;
+      const pos = p.group.position.clone();
+      const entered = {
+        inside: g.inside,
+        siteId: interior?.site.id ?? null,
+        label: interior?.site.label ?? '',
+        withinRoom:
+          Math.abs(pos.x - interior.center.x) <= interior.roomW / 2 + 1 &&
+          Math.abs(pos.z - interior.center.z) <= interior.roomD / 2 + 1,
+        spawnY: pos.y
+      };
+      g.beginSiteExit();
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const outside = p.group.position.clone();
+      return {
+        entered,
+        outside: !g.inside,
+        exitDistance: Math.hypot(outside.x - site.entranceX, outside.z - site.entranceZ)
+      };
+    }));
+
+  expect(office.error).toBeUndefined();
+  expect(office.entered.inside).toBe(true);
+  expect(office.entered.siteId).toBe('riverbend-offices');
+  expect(office.entered.label).toContain('RIVERBEND');
+  expect(office.entered.withinRoom).toBe(true);
+  expect(office.entered.spawnY).toBeCloseTo(0.02, 2);
+  expect(office.outside).toBe(true);
+  expect(office.exitDistance).toBeLessThan(4);
+
   expect(errors, errors.join('\n')).toEqual([]);
 });

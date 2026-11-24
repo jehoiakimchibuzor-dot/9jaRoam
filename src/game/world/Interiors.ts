@@ -339,6 +339,20 @@ const GARAGE_LOBBY_CONFIG: SiteConfig = {
   signFg: '#ffd24a'
 };
 
+const COMPANY_OFFICE_CONFIG: SiteConfig = {
+  height: 5.2,
+  roomW: 15,
+  roomD: 11,
+  wallColor: 0xc8d2d8,
+  floorColor: 0x786e62,
+  accent: 0x2f6fa8,
+  service: 'none',
+  npcName: 'Office Receptionist',
+  npcLine: 'Riverbend Offices is closed to the public. Keep it moving, abeg.',
+  signBg: '#132b45',
+  signFg: '#cfe8ff'
+};
+
 const HOUSE_CONFIGS: Record<string, SiteConfig> = {
   'house-maple': {
     height: 4.6, roomW: 12, roomD: 9,
@@ -373,6 +387,7 @@ const HOUSE_CONFIGS: Record<string, SiteConfig> = {
 function siteConfig(site: CitySite): SiteConfig {
   if (site.id === 'lapo-office') return MICROFINANCE_CONFIG;
   if (site.id === 'garage-lobby') return GARAGE_LOBBY_CONFIG;
+  if (site.id === 'riverbend-offices') return COMPANY_OFFICE_CONFIG;
   if (HOUSE_CONFIGS[site.id]) return HOUSE_CONFIGS[site.id];
   return SITE_CONFIG[site.kind];
 }
@@ -1197,7 +1212,7 @@ export class Interiors {
       });
     }
 
-    this.addProps(group, site.kind, cfg, baseX, roomW, roomD, colliders);
+    this.addProps(group, site.id, site.kind, cfg, baseX, roomW, roomD, colliders);
     const actors = this.buildActors(site, cfg, group, baseX, roomW, roomD);
 
     if (site.kind === 'house') {
@@ -1283,6 +1298,7 @@ export class Interiors {
 
   private addProps(
     group: THREE.Group,
+    siteId: string,
     kind: SiteKind,
     cfg: SiteConfig,
     baseX: number,
@@ -1300,7 +1316,36 @@ export class Interiors {
       });
     };
 
-    if (cfg.npcName === 'Garage Receptionist') {
+    if (siteId === 'riverbend-offices') {
+      // Reception desk sits beside the talk point; the entry lane stays clear.
+      prop(4.4, 1.0, 1.1, 0x5a6470, 3.8, 0.5, -roomD / 2 + 2.2);
+      addBox(group, 4.5, 0.1, 1.2, 0xd8d2c6, baseX + 3.8, 1.05, -roomD / 2 + 2.2);
+      addBox(group, 1.1, 0.62, 0.08, 0x1c2a38, baseX + 3.8, 1.45, -roomD / 2 + 1.9);
+      addBox(group, 0.5, 0.08, 0.3, 0x2b3440, baseX + 3.8, 1.12, -roomD / 2 + 1.9);
+
+      // Three workstations along the far wall, with chairs pulled forward.
+      for (let i = 0; i < 3; i += 1) {
+        const dx = -4.6 + i * 3.2;
+        prop(2.2, 0.72, 1.0, 0x7a6248, dx, 0.36, roomD / 2 - 1.8);
+        addBox(group, 2.25, 0.08, 1.05, 0xc8b18a, baseX + dx, 0.76, roomD / 2 - 1.8);
+        addBox(group, 0.9, 0.55, 0.07, 0x253544, baseX + dx, 1.12, roomD / 2 - 2.05);
+        addBox(group, 0.12, 0.3, 0.12, 0x253544, baseX + dx, 0.9, roomD / 2 - 2.05);
+        prop(0.62, 0.48, 0.6, 0x344c5b, dx, 0.24, roomD / 2 - 2.9);
+        addBox(group, 0.62, 0.5, 0.1, 0x2a4050, baseX + dx, 0.72, roomD / 2 - 3.2);
+      }
+
+      // Meeting table and filing cabinets fill the right-hand side.
+      prop(2.4, 0.14, 1.4, 0x8a6b45, 3.4, 0.72, 1.6);
+      addCylinder(group, 0.09, 0.7, 0x4a4a4a, baseX + 3.4, 0.36, 1.6);
+      for (let i = 0; i < 3; i += 1) {
+        prop(0.65, 1.35, 0.85, 0x56636d, roomW / 2 - 1.0, 0.68, -1.6 + i * 1.5);
+        addBox(group, 0.72, 0.06, 0.9, 0x93a2ad, baseX + roomW / 2 - 1.0, 1.38, -1.6 + i * 1.5);
+      }
+      addBox(group, roomW * 0.42, 1.6, 0.08, 0x1f3a52, baseX - 1.0, 2.1, roomD / 2 - 0.18);
+      addBox(group, roomW * 0.36, 0.08, 0.1, 0xe8e2d4, baseX - 1.0, 2.85, roomD / 2 - 0.13);
+      addBox(group, 0.08, 1.5, 0.1, 0xe8e2d4, baseX - 1.0 - roomW * 0.18, 2.1, roomD / 2 - 0.13);
+      addBox(group, 0.08, 1.5, 0.1, 0xe8e2d4, baseX - 1.0 + roomW * 0.18, 2.1, roomD / 2 - 0.13);
+    } else if (cfg.npcName === 'Garage Receptionist') {
       prop(5.2, 1.05, 1.1, 0x624a32, 4.2, 0.52, -roomD / 2 + 2.4);
       addBox(group, 5.3, 0.12, 1.18, 0xc6a76d, baseX + 4.2, 1.08, -roomD / 2 + 2.4);
       for (let i = 0; i < 4; i += 1) {

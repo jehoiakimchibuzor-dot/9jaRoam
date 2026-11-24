@@ -2787,7 +2787,9 @@ export function createCity(): City {
     { name: 'shop', id: 'lapo-office', label: 'LOCAL MICROFINANCE', side: -1, z: -365, width: 11, depth: 9 },
     { name: 'club', id: 'club-shrine', label: 'THE SHRINE', side: -1, z: 230, width: 13, depth: 11 },
     { name: 'club', id: 'club-velvet', label: 'VELVET ROOM', side: 1, z: 374, width: 14, depth: 11 },
-    ...PROPERTY_DEFINITIONS.map((property) => property.zone)
+    ...PROPERTY_DEFINITIONS.map((property) => property.zone),
+    // Appended last so existing interior room coordinates stay stable in saves.
+    { name: 'shop', id: 'riverbend-offices', label: 'RIVERBEND OFFICES', side: -1, z: 300, width: 12, depth: 9 }
   ];
 
   // Bank branches occupy real blocks, so keep the procedural rows clear of them.
