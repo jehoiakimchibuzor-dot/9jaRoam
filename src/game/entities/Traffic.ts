@@ -47,7 +47,7 @@ import {
   vehicleOverlap
 } from './Vehicle';
 import { IS_ANDROID } from '../platform';
-import { trafficSpeedScale } from '../systems/NpcSchedule';
+import { trafficDensityScale, trafficSpeedScale } from '../systems/NpcSchedule';
 
 type TrafficKind = 'danfo' | 'sedan' | 'keke' | 'bike' | 'sport' | 'luxury';
 export type Axis = 'z' | 'x';
@@ -78,6 +78,10 @@ interface TrafficVehicle {
   /** Wanted-driven slow-down timer, separate from signal/obstacle stops. */
   hesitation: number;
   hesitationFactor: number;
+  /** Hidden by the clock-driven roster; skipped by AI, collisions and the map. */
+  scheduledIdle: boolean;
+  /** Frontier lanes, elevated decks and wrecks stay present at every hour. */
+  scheduleProtected: boolean;
   visible: boolean;
   wreckedAt: number;
   frontier?: boolean;
@@ -416,6 +420,8 @@ export class Traffic {
         stop: 0,
         hesitation: 0,
         hesitationFactor: 1,
+        scheduledIdle: false,
+        scheduleProtected: Boolean(spec.frontier) || spawnLayer !== 'ground',
         visible: true,
         wreckedAt: -1,
         frontier: spec.frontier,
@@ -435,6 +441,45 @@ export class Traffic {
     this.buildStreetLights(scene);
   }
 
+  /**
+   * Quiet hours park part of the roster off-road. The vehicles are reused, not
+   * rebuilt: lanes, wrecks, elevated decks and the Android floor stay intact.
+   */
+  private applyDensity(hour: number, playerPos: THREE.Vector3 | null): void {
+    const roster = this.list.length;
+    if (roster === 0) return;
+    const floor = Math.min(roster, IS_ANDROID ? 6 : 14);
+    const target = Math.max(
+      floor,
+      Math.min(roster, Math.round(roster * trafficDensityScale(hour)))
+    );
+    const flexible = this.list.filter((v) => !v.scheduleProtected && !v.rig.wrecked);
+    const protectedCount = roster - flexible.length;
+    const keep = Math.max(0, target - protectedCount);
+
+    for (let i = 0; i < flexible.length; i += 1) {
+      const v = flexible[i];
+      const idle = i >= keep;
+      if (idle === v.scheduledIdle) continue;
+      v.scheduledIdle = idle;
+      if (idle) {
+        v.speed = 0;
+        v.stop = 0;
+        v.hesitation = 0;
+        v.hesitationFactor = 1;
+        v.turning = 0;
+        v.visible = false;
+        v.rig.group.visible = false;
+      } else {
+        if (playerPos) this.recycle(v, playerPos);
+        else this.place(v);
+        v.speed = v.cruise * 0.35;
+        v.visible = true;
+        v.rig.group.visible = true;
+      }
+    }
+  }
+
   update(
     dt: number,
     playerPos: THREE.Vector3 | null,
@@ -447,6 +492,7 @@ export class Traffic {
   ): void {
     this.elapsed += dt;
     this.crashCooldown = Math.max(0, this.crashCooldown - dt);
+    if (hour !== null) this.applyDensity(hour, playerPos);
     this.updateLightState();
     if (nightMode !== this.nightMode) this.setNightMode(nightMode);
     this.streetLightTimer -= dt;
@@ -456,6 +502,7 @@ export class Traffic {
     }
 
     for (const v of this.list) {
+      if (v.scheduledIdle) continue;
       if (playerPos) {
         const distance = Math.hypot(
           v.rig.group.position.x - playerPos.x,
@@ -485,7 +532,12 @@ export class Traffic {
 
       // Keep distance from the car directly ahead in the same lane.
       for (const other of this.list) {
-        if (other === v || other.axis !== v.axis || other.dir !== v.dir) continue;
+        if (
+          other === v ||
+          other.scheduledIdle ||
+          other.axis !== v.axis ||
+          other.dir !== v.dir
+        ) continue;
         if (Math.abs(other.fixed - v.fixed) > 2.1) continue;
         const gap = (other.along - v.along) * v.dir;
         if (gap > 0 && gap < 18) {
@@ -571,6 +623,7 @@ export class Traffic {
           const busy = this.list.some(
             (other) =>
               other !== v &&
+              !other.scheduledIdle &&
               other.axis !== v.axis &&
               Math.abs(other.along - junction) < CROSS_HALF + 4 &&
               other.speed > 1.2
@@ -692,7 +745,7 @@ export class Traffic {
     const playerVx = Math.sin(playerCarYaw) * playerCarSpeed;
     const playerVz = Math.cos(playerCarYaw) * playerCarSpeed;
     for (const traffic of this.list) {
-      if (traffic.rig.wrecked) continue;
+      if (traffic.scheduledIdle || traffic.rig.wrecked) continue;
       const car = traffic.rig.group.position;
       if (Math.abs(car.y - player.y) > 2.2) continue;
       const overlap = vehicleOverlap(
@@ -745,7 +798,7 @@ export class Traffic {
 
   private resolveParkedCollisions(parkedVehicles: readonly VehicleRig[]): void {
     for (const traffic of this.list) {
-      if (traffic.rig.wrecked) continue;
+      if (traffic.scheduledIdle || traffic.rig.wrecked) continue;
       for (const parked of parkedVehicles) {
         if (Math.abs(traffic.rig.group.position.y - parked.group.position.y) > 2.2) continue;
         const overlap = vehicleOverlap(
@@ -797,6 +850,8 @@ export class Traffic {
     if (rig.driver) rig.driver.visible = false;
     const entry = this.list.find((v) => v.rig === rig);
     if (entry) {
+      entry.scheduleProtected = true;
+      entry.scheduledIdle = false;
       entry.wreckedAt = this.elapsed;
       entry.speed = 0;
       entry.stop = 0;
@@ -913,7 +968,7 @@ export class Traffic {
 
   private laneBlocked(axis: Axis, fixed: number, along: number, self: TrafficVehicle): boolean {
     for (const other of this.list) {
-      if (other === self) continue;
+      if (other === self || other.scheduledIdle) continue;
       if (other.axis !== axis) continue;
       if (Math.abs(other.fixed - fixed) > 3.2) continue;
       if (Math.abs(other.along - along) < 17) return true;
@@ -933,6 +988,7 @@ export class Traffic {
       const az = a.axis === 'z' ? a.rig.length / 2 : a.rig.width / 2;
       for (let j = i + 1; j < list.length; j += 1) {
         const b = list[j];
+        if (a.scheduledIdle || b.scheduledIdle) continue;
         if (Math.abs(a.rig.group.position.y - b.rig.group.position.y) > 2.2) continue;
         const bx = b.axis === 'z' ? b.rig.width / 2 : b.rig.length / 2;
         const bz = b.axis === 'z' ? b.rig.length / 2 : b.rig.width / 2;
@@ -1333,7 +1389,7 @@ export class Traffic {
     let best: VehicleRig | null = null;
     let bestDistance = range;
     for (const v of this.list) {
-      if (v.rig.wrecked) continue;
+      if (v.scheduledIdle || v.rig.wrecked) continue;
       const distance = Math.hypot(
         v.rig.group.position.x - point.x,
         v.rig.group.position.z - point.z
@@ -1388,7 +1444,7 @@ export class Traffic {
     let best: VehicleRig | null = null;
     let bestDistance = range;
     for (const v of this.list) {
-      if (v.speed > 0.8 || v.rig.wrecked) continue;
+      if (v.scheduledIdle || v.speed > 0.8 || v.rig.wrecked) continue;
       const distance = Math.hypot(
         v.rig.group.position.x - point.x,
         v.rig.group.position.z - point.z
@@ -1419,6 +1475,7 @@ export class Traffic {
 
   stopNear(point: THREE.Vector3, range: number): void {
     for (const v of this.list) {
+      if (v.scheduledIdle) continue;
       const distance = Math.hypot(
         v.rig.group.position.x - point.x,
         v.rig.group.position.z - point.z
@@ -1437,7 +1494,7 @@ export class Traffic {
     const duration = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
     if (duration <= 0 || slowed >= 1) return;
     for (const v of this.list) {
-      if (v.rig.wrecked) continue;
+      if (v.scheduledIdle || v.rig.wrecked) continue;
       const distance = Math.hypot(
         v.rig.group.position.x - point.x,
         v.rig.group.position.z - point.z
@@ -1452,8 +1509,13 @@ export class Traffic {
     return this.list.length;
   }
 
+  /** Roster size after the clock has parked the quiet-hour overflow. */
+  get activeCount(): number {
+    return this.list.reduce((total, v) => total + (v.scheduledIdle ? 0 : 1), 0);
+  }
+
   get rigs(): VehicleRig[] {
-    return this.list.map((v) => v.rig);
+    return this.list.filter((v) => !v.scheduledIdle).map((v) => v.rig);
   }
 
   get cityRef(): City {

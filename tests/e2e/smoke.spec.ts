@@ -932,6 +932,37 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(schedule.endpointDwell).toBeGreaterThan(1.8);
   expect(schedule.count).toBeGreaterThanOrEqual(2);
 
+  const density = await test.step('traffic density follows the in-game clock', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const originalClock = g.gameClockMs;
+      const sample = (hour: number) => {
+        const date = new Date(originalClock);
+        date.setHours(hour, 0, 0, 0);
+        g.gameClockMs = date.getTime();
+        g.lightingMinute = -1;
+        for (let i = 0; i < 12; i += 1) g.update(1 / 60);
+        return {
+          active: g.traffic.activeCount,
+          roster: g.traffic.list.length,
+          idle: g.traffic.list.filter((v: any) => v.scheduledIdle).length
+        };
+      };
+      const rush = sample(18);
+      const late = sample(3);
+      g.gameClockMs = originalClock;
+      g.lightingMinute = -1;
+      g.update(1 / 60);
+      return { rush, late };
+    })
+  );
+
+  expect(density.rush.active).toBe(density.rush.roster);
+  expect(density.late.active).toBeLessThan(density.rush.active);
+  expect(density.late.idle).toBeGreaterThan(0);
+  expect(density.late.active).toBeGreaterThanOrEqual(14);
+  expect(density.late.roster).toBe(density.rush.roster);
+
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

@@ -6,6 +6,7 @@ import {
   pedEndpointDwell,
   pedLinePool,
   pedSpeedScale,
+  trafficDensityScale,
   trafficSpeedScale,
   wantedReaction
 } from '../src/game/systems/NpcSchedule.ts';
@@ -93,5 +94,19 @@ test('traffic pace follows the clock without changing cruise values', () => {
       const scale = trafficSpeedScale(hour, district);
       assert.ok(scale >= 0.82 && scale <= 1.08);
     }
+  }
+});
+
+test('traffic density thins after rush hour and late at night', () => {
+  assert.equal(trafficDensityScale(18), 1);
+  assert.equal(trafficDensityScale(8), 1);
+  assert.equal(trafficDensityScale(13), 0.86);
+  assert.equal(trafficDensityScale(20), 0.8);
+  assert.equal(trafficDensityScale(3), 0.55);
+  assert.equal(trafficDensityScale(23), 0.55);
+  assert.equal(trafficDensityScale(Number.NaN), 0.86);
+  for (const hour of [0, 5, 8, 13, 18, 20, 23]) {
+    const scale = trafficDensityScale(hour);
+    assert.ok(scale >= 0.55 && scale <= 1);
   }
 });

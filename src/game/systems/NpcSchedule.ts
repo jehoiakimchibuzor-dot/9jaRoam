@@ -149,6 +149,19 @@ export function trafficSpeedScale(hour: number, district: string): number {
   return 1;
 }
 
+/**
+ * Fraction of the existing traffic roster that should be on the road. The
+ * roster is never resized or rebuilt, so quiet hours only hide vehicles.
+ */
+export function trafficDensityScale(hour: number): number {
+  const h = normalizedHour(hour);
+  if (h >= 22 || h < 5) return 0.55;
+  if (h < 6.5) return 0.68;
+  if ((h >= 7 && h <= 9) || (h >= 16 && h <= 18.5)) return 1;
+  if (h >= 19 && h < 22) return 0.8;
+  return 0.86;
+}
+
 export interface WantedReaction {
   pedRadius: number;
   pedFleeSeconds: number;
