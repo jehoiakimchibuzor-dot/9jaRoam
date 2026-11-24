@@ -113,6 +113,23 @@ export function pedLinePool(activity: PedActivity, hour: number): readonly strin
   }
 }
 
+/** Dwell seconds when a scheduled pedestrian reaches the end of their lane. */
+export function pedEndpointDwell(activity: PedActivity, hour: number): number {
+  const h = normalizedHour(hour);
+  switch (activity) {
+    case 'market':
+      return 2.4;
+    case 'loiter':
+      return 3.2;
+    case 'nightlife':
+      return h >= 22 ? 2.6 : 1.4;
+    case 'rest':
+      return 4.2;
+    default:
+      return 0.5;
+  }
+}
+
 export interface WantedReaction {
   pedRadius: number;
   pedFleeSeconds: number;

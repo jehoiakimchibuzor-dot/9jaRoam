@@ -895,18 +895,41 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       };
 
       const day = sample(10);
+
+      // Still at 10:00, a market walker reaching the lane end should dwell.
+      const dweller = g.pedestrians.list[2];
+      dweller.dead = false;
+      dweller.flee = 0;
+      dweller.hitTimer = 0;
+      dweller.pause = 0;
+      dweller.axis = 'z';
+      dweller.fixed = player.x + 3;
+      dweller.along = player.z;
+      dweller.min = -400;
+      dweller.max = player.z + 0.01;
+      dweller.dir = 1;
+      dweller.baseSpeed = 8;
+      dweller.speed = 8;
+      dweller.district = 'Kurmi Market';
+      dweller.group.position.set(player.x + 3, g.city.groundHeightAt(player.x + 3, player.z), player.z);
+      dweller.visible = true;
+      dweller.group.visible = true;
+      g.update(1 / 60);
+      const endpointDwell = dweller.pause;
+
       const night = sample(3);
       g.gameClockMs = originalClock;
       g.lightingMinute = -1;
       g.mode = originalMode;
       g.update(1 / 60);
-      return { day, night, count: g.pedestrians.list.length };
+      return { day, night, endpointDwell, count: g.pedestrians.list.length };
     }));
 
   expect(schedule.day.visible).toBe(true);
   expect(schedule.night.visible).toBe(true);
   expect(schedule.day.line).not.toBe(schedule.night.line);
   expect(schedule.day.speed).toBeGreaterThan(schedule.night.speed);
+  expect(schedule.endpointDwell).toBeGreaterThan(1.8);
   expect(schedule.count).toBeGreaterThanOrEqual(2);
 
   const saved = await test.step('save is scoped to the profile', async () =>

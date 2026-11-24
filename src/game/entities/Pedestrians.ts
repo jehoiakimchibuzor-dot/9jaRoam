@@ -23,6 +23,7 @@ import { createHealth, damageHealth, Health } from '../systems/Health';
 import {
   pedActivityFor,
   pedDwellChance,
+  pedEndpointDwell,
   pedLinePool,
   pedSpeedScale
 } from '../systems/NpcSchedule';
@@ -765,12 +766,18 @@ export class Pedestrians {
       const activity = clockHour === null ? null : pedActivityFor(index, clockHour, p.district);
       if (activity) p.speed = p.baseSpeed * pedSpeedScale(activity, clockHour!);
 
-      this.advance(p, city, p.dir * p.speed * dt);
+      const bounced = this.advance(p, city, p.dir * p.speed * dt);
       p.animator.update(p.rig, dt, p.speed, 1.8);
       this.applyHitRecoil(p);
 
       const dwell = activity ? pedDwellChance(activity, clockHour!) : 0.035;
       if (Math.random() < dt * dwell) p.pause = 1.2 + Math.random() * 3.4;
+      if (bounced && activity) {
+        p.pause = Math.max(
+          p.pause,
+          pedEndpointDwell(activity, clockHour!) * (0.85 + Math.random() * 0.3)
+        );
+      }
     }
   }
 
@@ -837,16 +844,20 @@ export class Pedestrians {
     return Math.max(-limit, Math.min(limit, candidate));
   }
 
-  private advance(p: Pedestrian, city: City, delta: number): void {
+  /** Returns true when the walker bounced off a lane end (a schedule waypoint). */
+  private advance(p: Pedestrian, city: City, delta: number): boolean {
     p.along += delta;
+    let bounced = false;
     if (p.along > p.max) {
       p.dir = -1;
       p.along = p.max;
       p.group.rotation.y = this.yawFor(p);
+      bounced = true;
     } else if (p.along < p.min) {
       p.dir = 1;
       p.along = p.min;
       p.group.rotation.y = this.yawFor(p);
+      bounced = true;
     }
 
     const drift = Math.sin(p.along * 0.08 + p.drift) * 0.22;
@@ -855,6 +866,7 @@ export class Pedestrians {
     p.group.position.x = x;
     p.group.position.z = z;
     p.group.position.y = city.groundHeightAt(x, z, p.axis);
+    return bounced;
   }
 
   private yawFor(p: Pedestrian): number {

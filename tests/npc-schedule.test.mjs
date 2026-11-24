@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   pedActivityFor,
   pedDwellChance,
+  pedEndpointDwell,
   pedLinePool,
   pedSpeedScale,
   wantedReaction
@@ -65,4 +66,16 @@ test('wanted reactions scale with stars and stay bounded', () => {
   assert.deepEqual(wantedReaction(-4), wantedReaction(0));
   assert.ok(five.pedSpeed <= 4.4);
   assert.ok(five.trafficFactor >= 0.18);
+});
+
+test('scheduled pedestrians dwell longer at their lane endpoints', () => {
+  assert.ok(pedEndpointDwell('commute', 8) < pedEndpointDwell('nightlife', 21));
+  assert.ok(pedEndpointDwell('nightlife', 21) < pedEndpointDwell('market', 10));
+  assert.ok(pedEndpointDwell('market', 10) < pedEndpointDwell('loiter', 13));
+  assert.ok(pedEndpointDwell('loiter', 13) < pedEndpointDwell('rest', 2));
+  assert.ok(pedEndpointDwell('nightlife', 23) > pedEndpointDwell('nightlife', 21));
+  for (const activity of ['commute', 'market', 'loiter', 'nightlife', 'rest']) {
+    const dwell = pedEndpointDwell(activity, 13);
+    assert.ok(Number.isFinite(dwell) && dwell > 0 && dwell <= 4.2);
+  }
 });
