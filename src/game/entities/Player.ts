@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { CharacterRig, HumanoidAnimator, createCharacter } from './CharacterModel';
+import { type CharacterRig, HumanoidAnimator, createCharacter } from './CharacterModel.ts';
 import {
   copyPlayerAppearance,
   DEFAULT_CHARACTER_FEATURES,
   DEFAULT_PLAYER_APPEARANCE,
   normalizePlayerAppearance,
   type PlayerAppearance
-} from './PlayerAppearance';
-import type { WeaponId } from '../combat/Weapons';
+} from './PlayerAppearance.ts';
+import type { WeaponId } from '../combat/Weapons.ts';
 
 export interface PlayerMoveInput {
   x: number;
@@ -362,21 +362,26 @@ export class Player {
   }
 
   /**
-   * Seated riding pose: knees up and splayed around the tank, hands out to
-   * the bars. Called every frame while driving an okada (no walk animator).
+   * Seated riding pose: hips on the saddle, knees clamped around the tank,
+   * boots on the pegs and both hands reaching the bars. Called every frame
+   * while driving an okada (no walk animator). The Z signs splay the limbs
+   * outward; the old inverted signs crossed them into the bike's centreline.
    */
   ridePose(steer: number): void {
     const rig = this.rig;
+    const lean = steer * 0.1;
     rig.torso.position.y = 0.9;
-    rig.torso.rotation.set(0.5, steer * 0.1, 0);
-    rig.leftLeg.rotation.set(-0.62, 0, -0.2);
-    rig.rightLeg.rotation.set(-0.62, 0, 0.2);
-    rig.leftKnee.rotation.x = 1.18;
-    rig.rightKnee.rotation.x = 1.18;
-    rig.leftArm.rotation.set(-1.02, 0, -0.14);
-    rig.rightArm.rotation.set(-1.02, 0, 0.14);
-    rig.leftElbow.rotation.x = -0.34;
-    rig.rightElbow.rotation.x = -0.34;
+    rig.torso.rotation.set(0.55, lean, 0);
+    rig.leftLeg.rotation.set(-0.85, 0, 0.5);
+    rig.rightLeg.rotation.set(-0.85, 0, -0.5);
+    rig.leftKnee.rotation.x = -0.05;
+    rig.rightKnee.rotation.x = -0.05;
+    if (rig.leftFoot) rig.leftFoot.rotation.set(0, 0, 0);
+    if (rig.rightFoot) rig.rightFoot.rotation.set(0, 0, 0);
+    rig.leftArm.rotation.set(-1.4, 0, 0.35);
+    rig.rightArm.rotation.set(-1.4, 0, -0.35);
+    rig.leftElbow.rotation.x = -0.25;
+    rig.rightElbow.rotation.x = -0.25;
     rig.head.rotation.set(-0.16, 0, 0);
   }
 

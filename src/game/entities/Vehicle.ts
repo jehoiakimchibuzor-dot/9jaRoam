@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildLoftGeometryData, type LoftStation } from './LoftGeometry';
+import { buildLoftGeometryData, type LoftStation } from './LoftGeometry.ts';
 import { NPC_SKIN_TONES } from './CharacterSkin.ts';
-import { mergeDirectMeshes, mergeDriverGroup, mergeVehicleShell } from './MeshMerge';
+import { mergeDirectMeshes, mergeDriverGroup, mergeVehicleShell } from './MeshMerge.ts';
 
 export interface VehicleAccess {
   label: string;
@@ -698,7 +698,7 @@ export function setVehicleNightLighting(
   if (beams) beams.visible = enabled && !illuminateRoad;
 }
 
-function buildDriver(helmetColor?: number): THREE.Group {
+function buildDriver(helmetColor?: number, bike = false): THREE.Group {
   const driver = new THREE.Group();
   const shirts = [0x3a4a5c, 0x2f5d9e, 0x2f7f5b, 0x7a4a2a, 0xd4a12f];
   const skin = NPC_SKIN_TONES[Math.floor(Math.random() * NPC_SKIN_TONES.length)];
@@ -772,43 +772,46 @@ function buildDriver(helmetColor?: number): THREE.Group {
   }
 
   for (const side of [-1, 1]) {
-    // Upper arm, forearm and a hand on the wheel.
+    // Upper arm, forearm and a hand. Bike riders reach the bars out wide;
+    // car drivers keep their hands closer together on the wheel.
     const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.19, 5, 8), mat(shirt, 0.9));
-    upper.position.set(side * 0.205, 0.33, 0.06);
-    upper.rotation.x = -0.85;
+    upper.position.set(side * (bike ? 0.2 : 0.205), bike ? 0.38 : 0.33, bike ? 0.14 : 0.06);
+    upper.rotation.x = bike ? -1.05 : -0.85;
     driver.add(upper);
     const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.043, 8, 6), mat(skin, 0.85));
-    elbow.position.set(side * 0.205, 0.22, 0.16);
+    elbow.position.set(side * (bike ? 0.24 : 0.205), bike ? 0.3 : 0.22, bike ? 0.3 : 0.16);
     driver.add(elbow);
     const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.18, 5, 8), mat(skin, 0.85));
-    forearm.position.set(side * 0.19, 0.24, 0.28);
-    forearm.rotation.x = -1.15;
+    forearm.position.set(side * (bike ? 0.26 : 0.19), bike ? 0.29 : 0.24, bike ? 0.41 : 0.28);
+    forearm.rotation.x = bike ? -1.2 : -1.15;
     driver.add(forearm);
     const palm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.075), mat(skin, 0.85));
-    palm.position.set(side * 0.17, 0.29, 0.4);
+    palm.position.set(side * (bike ? 0.28 : 0.17), bike ? 0.28 : 0.29, bike ? 0.51 : 0.4);
     palm.rotation.x = -0.4;
     driver.add(palm);
     for (let f = 0; f < 3; f += 1) {
       const finger = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, 0.04), mat(skin, 0.85));
-      finger.position.set(side * (0.155 + f * 0.014), 0.305, 0.43);
+      const gripX = bike ? 0.265 + f * 0.014 : 0.155 + f * 0.014;
+      finger.position.set(side * gripX, bike ? 0.305 : 0.305, bike ? 0.545 : 0.43);
       finger.rotation.x = -0.5;
       driver.add(finger);
     }
 
-    // Thigh forward, knee, shin down and a shoe.
+    // Thigh, knee, shin and shoe. Bike legs straddle the tank with boots on
+    // the pegs; car legs tuck forward under the dashboard.
     const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.26, 5, 8), mat(pants, 0.9));
-    thigh.position.set(side * 0.09, 0.17, 0.14);
-    thigh.rotation.x = Math.PI / 2 - 0.12;
+    thigh.position.set(side * (bike ? 0.19 : 0.09), bike ? 0.12 : 0.17, bike ? 0.13 : 0.14);
+    thigh.rotation.x = Math.PI / 2 - (bike ? 0.3 : 0.12);
     driver.add(thigh);
     const knee = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), mat(pants, 0.9));
-    knee.position.set(side * 0.09, 0.175, 0.3);
+    knee.position.set(side * (bike ? 0.28 : 0.09), bike ? 0.02 : 0.175, bike ? 0.24 : 0.3);
     driver.add(knee);
     const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 5, 8), mat(pants, 0.9));
-    shin.position.set(side * 0.09, 0.075, 0.33);
-    shin.rotation.x = -0.1;
+    shin.position.set(side * (bike ? 0.31 : 0.09), bike ? -0.07 : 0.075, bike ? 0.32 : 0.33);
+    shin.rotation.x = bike ? -0.5 : -0.1;
     driver.add(shin);
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.19), mat(0x18191c, 0.75));
-    shoe.position.set(side * 0.09, 0.005, 0.38);
+    shoe.position.set(side * (bike ? 0.33 : 0.09), bike ? -0.16 : 0.005, bike ? 0.39 : 0.38);
     driver.add(shoe);
   }
 
@@ -1189,12 +1192,12 @@ export function createBike(color = 0xc23b2e): VehicleRig {
   rbox(group, 0.36, 0.13, 0.66, 0.05, 0x141519, 0, 0.94, -0.38, 0.9);
   rbox(group, 0.28, 0.16, 0.34, 0.05, color, 0, 0.86, -0.76, 0.5);
 
-  // Short wheelbase and the bars set back over the tank so a seated rider can
-  // actually reach the grips.
-  const fork = box(group, 0.07, 0.68, 0.07, 0x9aa0a6, 0, 0.64, 0.4, 0.4);
+  // Short wheelbase and the bars set back over the tank so a full-size rider
+  // can actually wrap their hands around the grips without stretching.
+  const fork = box(group, 0.07, 0.68, 0.07, 0x9aa0a6, 0, 0.64, 0.24, 0.4);
   fork.rotation.x = 0.3;
-  box(group, 0.56, 0.05, 0.05, dark, 0, 1.02, 0.38);
-  box(group, 0.05, 0.2, 0.05, dark, 0, 0.95, 0.37);
+  box(group, 0.56, 0.05, 0.05, dark, 0, 1.06, 0.13);
+  box(group, 0.05, 0.2, 0.05, dark, 0, 0.98, 0.13);
   rbox(group, 0.24, 0.16, 0.1, 0.04, 0xfdf8e8, 0, 0.92, 0.56, 0.9).material = glowMat(0xfdf8e8, 0xfff3c0, 1.3);
   emissive(group, 0.16, 0.1, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, 0, 0.76, -0.9);
 
@@ -1208,14 +1211,14 @@ export function createBike(color = 0xc23b2e): VehicleRig {
     0.12
   );
 
-  // Foot pegs so a seated rider's boots have something to stand on.
+  // Wide, raised pegs line up with the boots of a full-body seated rider.
   for (const side of [-1, 1]) {
-    box(group, 0.05, 0.05, 0.2, dark, side * 0.17, 0.38, 0.04);
-    box(group, 0.16, 0.04, 0.04, 0x6f747a, side * 0.25, 0.38, 0.04);
+    box(group, 0.05, 0.05, 0.2, dark, side * 0.26, 0.62, 0.01);
+    box(group, 0.16, 0.04, 0.04, 0x6f747a, side * 0.33, 0.62, 0.01);
   }
 
-  const rider = buildDriver(0x263e52);
-  rider.position.set(0, 0.78, -0.34);
+  const rider = buildDriver(0x263e52, true);
+  rider.position.set(0, 0.78, -0.38);
   rider.visible = true;
   group.add(rider);
 
@@ -1233,7 +1236,7 @@ export function createBike(color = 0xc23b2e): VehicleRig {
     access: {
       label: 'OKADA',
       entry: new THREE.Vector3(-0.95, 0, 0),
-      seat: new THREE.Vector3(0, 0.3, -0.34),
+      seat: new THREE.Vector3(0, 0.3, -0.38),
       interactionRange: 2.3,
       cameraHeight: 1.35
     }
