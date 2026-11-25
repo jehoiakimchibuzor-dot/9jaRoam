@@ -320,7 +320,7 @@ test('heist stays opt-in and restores mid-stage from a version:1 save', () => {
   assert.equal(missions.canStart(heist), false);
   assert.deepEqual(missions.availableHeists(), []);
 
-  missions.restore({ completedIds: storyDefIds(missions), activeId: null, respect: 300 });
+  missions.restore({ completedIds: storyDefIds(missions), activeId: null, respect: 200 });
   assert.equal(missions.nextMission(), null);
   assert.deepEqual(missions.availableHeists().map((def) => def.id), [heist.id]);
   assert.ok(missions.start(heist.id));
@@ -422,4 +422,87 @@ test('heist fails on time, wreck and bust and can be retried', () => {
     assert.equal(missions.active, null);
     assert.ok(missions.canStart(defById(missions, 'heist-depot-job')));
   }
+});
+
+test('plateau heist unlocks after the depot job and restores mid-stage', () => {
+  const missions = new Missions();
+  const plateau = defById(missions, 'heist-plateau-run');
+  assert.equal(missions.canStart(plateau), false);
+  assert.deepEqual(missions.availableHeists(), []);
+
+  missions.restore({ completedIds: ['heist-depot-job'], activeId: null, respect: 200 });
+  assert.equal(missions.canStart(plateau), false);
+  missions.restore({ completedIds: ['heist-depot-job'], activeId: null, respect: 260 });
+  assert.deepEqual(missions.availableHeists().map((def) => def.id), [plateau.id]);
+  assert.ok(missions.start(plateau.id));
+  assert.equal(missions.activeStageType(), 'goto');
+
+  const snapshot = missions.snapshot();
+  const restored = new Missions();
+  restored.restore({ ...snapshot, version: 1 });
+  assert.deepEqual(restored.snapshot(), snapshot);
+});
+
+test('plateau heist runs six gates over the pass and pays out', () => {
+  const missions = new Missions();
+  missions.restore({ completedIds: [], activeId: null, respect: 400 });
+  assert.ok(missions.start('heist-plateau-run'));
+
+  let result = step(missions, -15.25, 200);
+  assert.equal(result.stageChanged, true);
+  assert.equal(result.setWanted, 2);
+  for (let i = 0; i < 61; i += 1) result = step(missions, -15.25, 200);
+  assert.equal(result.stageChanged, true);
+  result = step(missions, -15.25, 208);
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Take the cash up the plateau pass');
+  assert.equal(missions.activeCheckpoints().length, 6);
+
+  result = step(missions, 64, 128, { driving: true, roadLayer: 'high-bridge' });
+  assert.equal(result.wrongLayer, true);
+  for (const [x, z] of [
+    [64, 128],
+    [372, -488],
+    [468, -520],
+    [822, -750],
+    [1014, -1050],
+    [1130, -1102]
+  ]) {
+    result = step(missions, x, z, { driving: true, roadLayer: 'ground' });
+  }
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Reach the getaway car');
+
+  result = step(missions, 1180, -1210, { driving: true, wanted: 4 });
+  assert.equal(result.stageChanged, true);
+  assert.equal(result.setWanted, 4);
+  for (let i = 0; i < 81; i += 1) {
+    step(missions, 1180, -1210, { driving: true, wanted: 4 });
+  }
+  assert.equal(missions.activeObjective(), 'Lose the police');
+  for (let i = 0; i < 101; i += 1) {
+    step(missions, 1180, -1210, { driving: true, wanted: 0 });
+  }
+  assert.equal(missions.activeObjective(), 'Deliver the cash to the plateau safehouse');
+
+  result = step(missions, 1090, -1080, { driving: true });
+  assert.equal(result.completed?.id, 'heist-plateau-run');
+  assert.equal(result.stats?.rating, 3);
+  assert.ok(missions.respect >= 380);
+  assert.ok(missions.snapshot().completedIds.includes('heist-plateau-run'));
+});
+
+test('plateau heist fails on the clock and can be retried', () => {
+  const missions = new Missions();
+  missions.restore({ completedIds: [], activeId: null, respect: 400 });
+  assert.ok(missions.start('heist-plateau-run'));
+  const result = missions.update({
+    position: new THREE.Vector3(-15.25, 0, 200),
+    driving: false,
+    wanted: 0,
+    dt: 331
+  });
+  assert.equal(result.failed?.id, 'heist-plateau-run');
+  assert.equal(result.reason, 'TIME UP');
+  assert.ok(missions.canStart(defById(missions, 'heist-plateau-run')));
 });

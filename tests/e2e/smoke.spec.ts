@@ -406,6 +406,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(board.title).toBe('HUSTLE BOARD');
     expect(board.body).toContain('FEATURED HEIST');
     expect(board.body).toContain('THE KANO DEPOT JOB');
+    expect(board.body).toContain('THE PLATEAU RUN');
     expect(board.body).toContain('GETAWAY DRIVER');
     expect(board.body).toContain('TURF WAR');
     expect(board.body).toContain('NIGHT DISPATCH');
@@ -1086,12 +1087,175 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(heist.respect).toBeGreaterThanOrEqual(560);
   expect(heist.restored).toBe(true);
 
+  const plateau = await test.step(
+    'plateau heist opens the long pass with police that follow the terrain',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = g.progression.snapshot();
+        const originalMoney = g.money;
+        const originalWanted = g.wanted;
+        const originalWantedDelay = g.wantedDelay;
+        const originalEscapeNotified = g.escapeNotified;
+        const originalWeapons = g.weapons.snapshot();
+        const car: any = g.activeVehicle ?? g.drivableVehicles[0];
+        const def: any = g.progression.heists.find(
+          (candidate: any) => candidate.id === 'heist-plateau-run'
+        );
+        if (!def) return { error: 'missing plateau heist' };
+
+        const tick = (dt = 1 / 60) => {
+          g.police.reset();
+          g.update(dt);
+        };
+        const placeFoot = (x: number, z: number) => {
+          g.placePlayerOutdoors({ x, y: g.city.groundHeightAt(x, z), z }, 0);
+        };
+        const placeCar = (x: number, z: number) => {
+          car.group.position.set(x, g.city.groundHeightAt(x, z), z);
+          car.group.rotation.y = 0;
+          car.group.userData.roadLayer = 'ground';
+          g.playerRoadLayer = 'ground';
+          g.carYaw = 0;
+          g.carSpeed = 0;
+          g.placePlayerInVehicle(car, 0);
+        };
+
+        // A cruiser dispatched onto the plateau must sit on the pass, not y=0.
+        placeFoot(822, -750);
+        g.police.reset();
+        g.police.spawnCar(g.player.group.position.clone(), false);
+        const policeCar = g.police.carGroup.position.clone();
+        const police = {
+          y: policeCar.y,
+          ground: g.city.groundHeightAt(policeCar.x, policeCar.z)
+        };
+        g.police.reset();
+
+        g.progression.restore({
+          missions: { ...original.missions, completedIds: [], activeId: null, respect: 400 },
+          occupationBonusKey: original.occupationBonusKey
+        });
+        g.money = 1000;
+        g.wanted = 0;
+        g.wantedDelay = 999;
+        g.escapeNotified = false;
+        g.police.reset();
+        const moneyBefore = g.money;
+
+        g.startMission(def);
+        document.getElementById('dialog-close')?.click();
+
+        placeFoot(-15.25, 200);
+        tick();
+        const approach = {
+          objective: g.progression.activeObjective(),
+          stage: g.progression.activeStageType()
+        };
+        tick();
+        for (let i = 0; i < 25; i += 1) tick(0.25);
+        const cashStage = {
+          objective: g.progression.activeObjective(),
+          prop: g.heistCashProp.visible
+        };
+
+        placeFoot(-15.25, 208);
+        tick();
+        const escapeStage = {
+          objective: g.progression.activeObjective(),
+          gates: g.mapSnapshot.raceCheckpoints.length
+        };
+        for (const [x, z] of [
+          [64, 128],
+          [372, -488],
+          [468, -520],
+          [822, -750],
+          [1014, -1050],
+          [1130, -1102]
+        ]) {
+          placeCar(x, z);
+          tick();
+        }
+        const gateDone = { objective: g.progression.activeObjective() };
+
+        placeCar(1180, -1210);
+        tick();
+        const heatStart = {
+          objective: g.progression.activeObjective(),
+          wanted: g.wanted
+        };
+        for (let i = 0; i < 33; i += 1) tick(0.25);
+        const shake = { objective: g.progression.activeObjective() };
+        g.wanted = 0;
+        for (let i = 0; i < 41; i += 1) tick(0.25);
+        const deliver = { objective: g.progression.activeObjective() };
+
+        placeCar(1090, -1080);
+        tick();
+        const result = {
+          police,
+          approach,
+          cashStage,
+          escapeStage,
+          gateDone,
+          heatStart,
+          shake,
+          deliver,
+          payout: g.money - moneyBefore,
+          completed: g.progression.snapshot().missions.completedIds.includes(def.id),
+          weapon: g.weapons.spec.id,
+          respect: g.progression.snapshot().missions.respect,
+          restored: false
+        };
+
+        g.progression.restore(original);
+        g.money = originalMoney;
+        g.wanted = originalWanted;
+        g.wantedDelay = originalWantedDelay;
+        g.escapeNotified = originalEscapeNotified;
+        g.weapons.restore(originalWeapons);
+        g.police.reset();
+        result.restored = g.progression.snapshot().missions.activeId === original.missions.activeId;
+        return result;
+      })
+  );
+
+  expect(plateau.error).toBeUndefined();
+  expect(plateau.police.y).toBeCloseTo(plateau.police.ground, 3);
+  expect(plateau.police.y).toBeGreaterThan(0);
+  expect(plateau.approach.objective).toBe('Crack the vault door');
+  expect(plateau.approach.stage).toBe('wait');
+  expect(plateau.cashStage.objective).toBe('Grab the cash bag');
+  expect(plateau.cashStage.prop).toBe(true);
+  expect(plateau.escapeStage.objective).toBe('Take the cash up the plateau pass');
+  expect(plateau.escapeStage.gates).toBe(6);
+  expect(plateau.gateDone.objective).toBe('Reach the getaway car');
+  expect(plateau.heatStart.objective).toBe('Hold four stars for 8 seconds');
+  expect(plateau.heatStart.wanted).toBeGreaterThanOrEqual(4);
+  expect(plateau.shake.objective).toBe('Lose the police');
+  expect(plateau.deliver.objective).toBe('Deliver the cash to the plateau safehouse');
+  expect(plateau.completed).toBe(true);
+  expect(plateau.payout).toBeGreaterThan(40000);
+  expect(plateau.weapon).toBe('rifle');
+  expect(plateau.respect).toBeGreaterThanOrEqual(780);
+  expect(plateau.restored).toBe(true);
+
   const schedule = await test.step('pedestrian schedules follow the in-game clock', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const originalClock = g.gameClockMs;
       const originalMode = g.mode;
+      const originalPlayerPos = g.player.group.position.clone();
+      const originalPlayerYaw = g.player.group.rotation.y;
       const p = g.pedestrians.list[1];
+      // Sample from a market district so the two hours select known, different
+      // activities. Stay well clear of the shop entrance, which auto-opens.
+      // Move the player directly so the active vehicle stays attached for the
+      // later save/reload assertions.
+      g.player.group.position.set(-14, g.city.groundHeightAt(-14, -40), -40);
+      g.player.faceYaw(0);
+      g.player.velocity.set(0, 0, 0);
+      g.siteSeq = null;
       const player = g.player.group.position;
       g.mode = 'foot';
       p.dead = false;
@@ -1113,6 +1277,12 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         date.setHours(hour, 0, 0, 0);
         g.gameClockMs = date.getTime();
         g.lightingMinute = -1;
+        // A leftover dwell skips the speed recalculation, making two hours
+        // look identical. Each sample starts from the same walking state.
+        p.pause = 0;
+        p.flee = 0;
+        p.hitTimer = 0;
+        p.speed = p.baseSpeed;
         g.update(1 / 60);
         return { speed: p.speed, line: p.line, visible: p.visible };
       };
@@ -1143,6 +1313,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const night = sample(3);
       g.gameClockMs = originalClock;
       g.lightingMinute = -1;
+      g.player.group.position.copy(originalPlayerPos);
+      g.player.faceYaw(originalPlayerYaw);
+      g.player.velocity.set(0, 0, 0);
       g.mode = originalMode;
       g.update(1 / 60);
       return { day, night, endpointDwell, count: g.pedestrians.list.length };
@@ -1159,6 +1332,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const originalClock = g.gameClockMs;
+      // A door transition from an earlier step would freeze the simulation.
+      g.siteSeq = null;
       const sample = (hour: number) => {
         const date = new Date(originalClock);
         date.setHours(hour, 0, 0, 0);

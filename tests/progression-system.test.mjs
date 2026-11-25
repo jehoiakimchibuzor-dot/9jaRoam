@@ -154,15 +154,35 @@ test('story finale unlocks from an old save and only pays a rating multiplier wh
 test('heists are exposed separately from contracts with rating-ready payout', () => {
   const progression = new ProgressionSystem();
   assert.equal(progression.contracts.some((def) => def.id === 'heist-depot-job'), false);
-  assert.deepEqual(progression.heists.map((def) => def.id), ['heist-depot-job']);
+  assert.deepEqual(progression.heists.map((def) => def.id), [
+    'heist-depot-job',
+    'heist-plateau-run'
+  ]);
   assert.deepEqual(progression.availableHeists(), []);
 
   progression.restore({
-    missions: { completedIds: [], activeId: null, respect: 300 },
+    missions: { completedIds: [], activeId: null, respect: 200 },
     occupationBonusKey: ''
   });
   assert.deepEqual(progression.availableHeists().map((def) => def.id), ['heist-depot-job']);
 
+  progression.restore({
+    missions: { completedIds: ['heist-depot-job'], activeId: null, respect: 400 },
+    occupationBonusKey: ''
+  });
+  assert.deepEqual(progression.availableHeists().map((def) => def.id), ['heist-plateau-run']);
+  const plateau = progression.heists.find((def) => def.id === 'heist-plateau-run');
+  assert.deepEqual(progression.payoutFor(plateau, 'Thief'), {
+    reward: 19600,
+    rewardWeapon: 'rifle',
+    rewardAmmo: 120
+  });
+  assert.equal(missionRatingMultiplier(3, plateau.ratingMoneyMultiplier), 3);
+
+  progression.restore({
+    missions: { completedIds: [], activeId: null, respect: 200 },
+    occupationBonusKey: ''
+  });
   const heist = progression.heists[0];
   assert.deepEqual(progression.payoutFor(heist, 'Thief'), {
     reward: 11900,

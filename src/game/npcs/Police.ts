@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
 import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { createPoliceCar, VehicleRig } from '../entities/Vehicle';
-import { City } from '../world/City';
+import { City, scenicRoadHeightAt } from '../world/City';
 import { CombatCallbacks, CombatHit } from '../systems/CombatTypes';
 import { clamp, hasLineOfSight, pushOutColliders } from '../systems/Physics';
 import { createHealth, damageHealth, Health } from '../systems/Health';
@@ -452,6 +452,11 @@ export class Police {
     this.nextId += 1;
   }
 
+  /** Roads the old city grid does not know about, e.g. the plateau pass. */
+  private isChaseRoad(x: number, z: number): boolean {
+    return this.city.isRoad(x, z) || scenicRoadHeightAt(x, z) !== null;
+  }
+
   private spawnOfficer(playerPosition: THREE.Vector3, wanted: number): void {
     let x = 0;
     let z = 0;
@@ -463,10 +468,16 @@ export class Police {
       z = playerPosition.z + Math.sin(angle) * distance;
       if (x < this.city.worldMinX + 4 || x > this.city.worldMaxX - 4) continue;
       if (z < this.city.worldMinZ + 8 || z > this.city.worldMaxZ - 8) continue;
-      if (!this.city.isRoad(x, z)) continue;
+      if (!this.isChaseRoad(x, z)) continue;
       // Only spawn where the officer can walk straight at the player without
       // a building in the way, otherwise they get stuck behind a wall.
-      if (!hasLineOfSight(this.city.colliders, new THREE.Vector3(x, 0, z), playerPosition)) continue;
+      if (
+        !hasLineOfSight(
+          this.city.colliders,
+          new THREE.Vector3(x, this.city.groundHeightAt(x, z), z),
+          playerPosition
+        )
+      ) continue;
       found = true;
       break;
     }
@@ -560,7 +571,10 @@ export class Police {
       pushOutColliders(this.city.colliders, this.car.group.position, 1.1);
       this.car.group.position.x = clamp(this.car.group.position.x, this.city.worldMinX + 2, this.city.worldMaxX - 2);
       this.car.group.position.z = clamp(this.car.group.position.z, this.city.worldMinZ + 8, this.city.worldMaxZ - 8);
-      this.car.group.position.y = 0;
+      this.car.group.position.y = this.city.groundHeightAt(
+        this.car.group.position.x,
+        this.car.group.position.z
+      );
       this.car.group.rotation.y = this.carYaw;
       for (const spinner of this.car.spinners) spinner.rotation.x += (this.carSpeed / this.car.wheelRadius) * dt;
       this.carPosition.copy(this.car.group.position);
@@ -581,14 +595,40 @@ export class Police {
     const offset = 64 + Math.random() * 30;
     let x = playerPosition.x;
     let z = playerPosition.z + direction * offset;
-    for (let i = 0; i < 12; i += 1) {
-      if (this.city.isRoad(x, z)) break;
-      x += (Math.random() - 0.5) * 16;
-      z += direction * 8;
+    if (
+      scenicRoadHeightAt(playerPosition.x, playerPosition.z) !== null ||
+      scenicRoadHeightAt(x, z) !== null
+    ) {
+      // Scenic roads curve, so a city-style z offset often lands off the ribbon.
+      // Search around the player and stay on the elevated route instead.
+      let found = false;
+      for (let i = 0; i < 32; i += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 48 + Math.random() * 42;
+        const sx = playerPosition.x + Math.cos(angle) * distance;
+        const sz = playerPosition.z + Math.sin(angle) * distance;
+        if (sx < this.city.worldMinX + 4 || sx > this.city.worldMaxX - 4) continue;
+        if (sz < this.city.worldMinZ + 10 || sz > this.city.worldMaxZ - 10) continue;
+        if (scenicRoadHeightAt(sx, sz) === null) continue;
+        x = sx;
+        z = sz;
+        found = true;
+        break;
+      }
+      if (!found) {
+        x = playerPosition.x;
+        z = playerPosition.z;
+      }
+    } else {
+      for (let i = 0; i < 16; i += 1) {
+        if (this.isChaseRoad(x, z)) break;
+        x += (Math.random() - 0.5) * 22;
+        z += direction * 8;
+      }
     }
     x = clamp(x, this.city.worldMinX + 4, this.city.worldMaxX - 4);
     z = clamp(z, this.city.worldMinZ + 10, this.city.worldMaxZ - 10);
-    this.carPosition.set(x, 0, z);
+    this.carPosition.set(x, this.city.groundHeightAt(x, z), z);
     this.car.group.position.copy(this.carPosition);
     this.carYaw = Math.atan2(playerPosition.x - x, playerPosition.z - z);
     this.car.group.rotation.y = this.carYaw;

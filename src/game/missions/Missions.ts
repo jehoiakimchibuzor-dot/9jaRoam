@@ -895,6 +895,115 @@ const DEFS: MissionDef[] = [
         targetLabel: 'SAFEHOUSE'
       }
     ]
+  },
+  {
+    id: 'heist-plateau-run',
+    title: 'The Plateau Run',
+    giverName: 'Big Tunde',
+    giverLine: 'Same crew, bigger roads. Move the depot cash out through the river crossing and over the plateau before the whole state wakes up.',
+    giverX: 13.5,
+    giverZ: 60,
+    objective: 'Run the cash over the plateau pass and lose the heat',
+    type: 'drive',
+    targetX: -15.25,
+    targetZ: 200,
+    targetRadius: 6,
+    targetLabel: 'KANO PAYROLL DEPOT',
+    rewardMoney: 14000,
+    rewardWeapon: 'rifle',
+    rewardAmmo: 120,
+    category: 'heist',
+    requiredRespect: 260,
+    respectReward: 380,
+    timeLimit: 330,
+    failOnWreck: true,
+    failOnBusted: true,
+    failPenaltyMoney: 2500,
+    bonusPerSecond: 12,
+    ratingMoneyMultiplier: true,
+    stages: [
+      {
+        id: 'approach',
+        objective: 'Reach the payroll depot',
+        type: 'goto',
+        targetX: -15.25,
+        targetZ: 200,
+        targetRadius: 6,
+        targetLabel: 'KANO PAYROLL DEPOT'
+      },
+      {
+        id: 'crack',
+        objective: 'Crack the vault door',
+        type: 'wait',
+        seconds: 6,
+        targetX: -15.25,
+        targetZ: 200,
+        targetRadius: 6,
+        holdRadius: 7,
+        targetLabel: 'VAULT DOOR',
+        setWanted: 2,
+        cues: [
+          { kind: 'ped-panic', x: -15.25, z: 200, radius: 24 },
+          { kind: 'traffic-stop', x: -15.25, z: 200, radius: 18 }
+        ]
+      },
+      {
+        id: 'cash',
+        objective: 'Grab the cash bag',
+        type: 'grab-cash',
+        targetX: -15.25,
+        targetZ: 208,
+        targetRadius: 4.5,
+        targetLabel: 'CASH BAG'
+      },
+      {
+        id: 'escape',
+        objective: 'Take the cash up the plateau pass',
+        type: 'checkpoint',
+        targetLabel: 'PLATEAU PASS',
+        checkpoints: [
+          { x: 64, z: 128, radius: 16, label: 'EAST JUNCTION', layer: 'ground' },
+          { x: 372, z: -488, radius: 18, label: 'RIVER CROSSING', layer: 'ground' },
+          { x: 468, z: -520, radius: 18, label: 'PASS FOOT', layer: 'ground' },
+          { x: 822, z: -750, radius: 20, label: 'FIRST SWITCHBACK', layer: 'ground' },
+          { x: 1014, z: -1050, radius: 20, label: 'SUMMIT', layer: 'ground' },
+          { x: 1130, z: -1102, radius: 20, label: 'PASS EXIT', layer: 'ground' }
+        ]
+      },
+      {
+        id: 'car',
+        objective: 'Reach the getaway car',
+        type: 'drive',
+        targetX: 1180,
+        targetZ: -1210,
+        targetRadius: 10,
+        targetLabel: 'PLATEAU GETAWAY CAR'
+      },
+      {
+        id: 'heat',
+        objective: 'Hold four stars for 8 seconds',
+        type: 'wanted',
+        wantedLevel: 4,
+        seconds: 8,
+        setWanted: 4
+      },
+      {
+        id: 'shake',
+        objective: 'Lose the police',
+        type: 'lose-wanted',
+        wantedLevel: 1,
+        seconds: 10
+      },
+      {
+        id: 'deliver',
+        objective: 'Deliver the cash to the plateau safehouse',
+        type: 'drive',
+        targetX: 1090,
+        targetZ: -1080,
+        targetRadius: 8,
+        targetLabel: 'PLATEAU SAFEHOUSE'
+      }
+    ]
   }
 ];
 

@@ -552,7 +552,7 @@ const SCENIC_ROADS: ScenicRoad[] = [
 ];
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
-function scenicRoadHeightAt(
+export function scenicRoadHeightAt(
   x: number,
   z: number,
   roads: readonly ScenicRoad[] = SCENIC_ROADS
