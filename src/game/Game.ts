@@ -491,6 +491,7 @@ export class Game {
 
   private giverMarker: THREE.Group;
   private objectiveMarker: THREE.Group;
+  private heistCashProp: THREE.Group;
   private markerTime = 0;
 
   private hudSpeed: HTMLElement | null;
@@ -824,6 +825,7 @@ export class Game {
 
     this.giverMarker = this.createBeacon(0x5ad45a);
     this.objectiveMarker = this.createBeacon(0xffd24a);
+    this.heistCashProp = this.createCashProp();
 
     for (const kind of ['police', 'fuel', 'garage'] as const) {
       const site = this.city.sites.find((s) => s.kind === kind);
@@ -5141,6 +5143,46 @@ export class Game {
     return group;
   }
 
+  /** One small cash bag shown only while a heist's grab stage is active. */
+  private createCashProp(): THREE.Group {
+    const group = new THREE.Group();
+    const bag = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.34, 0.44, 0.62, 10),
+      new THREE.MeshStandardMaterial({ color: 0xc8a23a, roughness: 0.8 })
+    );
+    bag.position.y = 0.62;
+    group.add(bag);
+    const tie = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13, 0.18, 0.16, 8),
+      new THREE.MeshStandardMaterial({ color: 0x7f6a24, roughness: 0.9 })
+    );
+    tie.position.y = 0.98;
+    group.add(tie);
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72, 0.12, 0.32),
+      new THREE.MeshStandardMaterial({ color: 0x2f7d4f, roughness: 0.7 })
+    );
+    band.position.y = 0.62;
+    group.add(band);
+    const glow = new THREE.Mesh(
+      new THREE.RingGeometry(0.62, 0.86, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd24a,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.y = 0.05;
+    group.add(glow);
+    group.userData.glow = glow;
+    group.visible = false;
+    this.scene.add(group);
+    return group;
+  }
+
   /** Floating first-initial tag above a mission beacon (A = Alhaji, etc.). */
   private setBeaconLetter(marker: THREE.Group, letter: string): void {
     const data = marker.userData as {
@@ -5276,13 +5318,15 @@ export class Game {
     const target = this.progression.objectivePosition();
 
     if (active && target) {
-      const raceCheckpoints = active.isRace ? this.progression.activeCheckpoints() : [];
-      const raceIndex = raceCheckpoints.findIndex((checkpoint) => checkpoint.active);
+      // Number every checkpoint stage, not just races: the heist escape
+      // route needs the same ordered guidance as the under-deck pursuit.
+      const missionCheckpoints = this.progression.activeCheckpoints();
+      const gateIndex = missionCheckpoints.findIndex((checkpoint) => checkpoint.active);
       this.objectiveMarker.visible = true;
       this.giverMarker.visible = false;
       this.setBeaconLetter(
         this.objectiveMarker,
-        raceIndex >= 0 ? String(raceIndex + 1) : labelInitial(this.progression.activeTargetLabel())
+        gateIndex >= 0 ? String(gateIndex + 1) : labelInitial(this.progression.activeTargetLabel())
       );
       const markerY = active.isRace
         ? this.city.roadSurfaceAt(target.x, target.z, 'x', 'high-bridge').height
@@ -5300,6 +5344,25 @@ export class Game {
     } else {
       this.objectiveMarker.visible = false;
       this.giverMarker.visible = false;
+    }
+
+    const showCash =
+      active?.category === 'heist' &&
+      this.progression.activeStageType() === 'grab-cash' &&
+      target !== null;
+    this.heistCashProp.visible = showCash;
+    if (showCash && target) {
+      this.heistCashProp.position.set(
+        target.x,
+        this.city.groundHeightAt(target.x, target.z),
+        target.z
+      );
+      this.heistCashProp.rotation.y += dt * 1.4;
+      const glow = this.heistCashProp.userData.glow as THREE.Mesh | undefined;
+      if (glow) {
+        (glow.material as THREE.MeshBasicMaterial).opacity =
+          0.35 + Math.sin(this.markerTime * 3.2) * 0.12;
+      }
     }
 
     for (const marker of [this.objectiveMarker, this.giverMarker]) {
@@ -5938,23 +6001,39 @@ export class Game {
     if (this.photoMode || this.dialogueOpen || this.dead) return;
     const active = this.progression.active;
     const respect = this.progression.respect;
+    const completed = new Set(this.progression.snapshot().missions.completedIds);
     const lines = [
       `RESPECT ${respect} \u00b7 finish jobs to unlock the bigger ones.`,
       active ? `ACTIVE JOB: ${active.title}` : 'Phone jobs. Pick one and get moving.'
     ];
     const options: DialogueOption[] = [];
+
+    for (const def of this.progression.heists) {
+      const locked = (def.requiredRespect ?? 0) > respect;
+      const done = completed.has(def.id);
+      const reward = this.progression.payoutFor(def, this.occupation).reward;
+      const detail = `${locked ? 'LOCKED \u00b7 ' : ''}${done ? 'DONE \u00b7 ' : ''}₦${reward.toLocaleString('en-NG')} BASE \u00b7 UP TO 3\u00d7 RATING \u00b7 ${def.timeLimit ?? 0}s`;
+      lines.push(`FEATURED HEIST \u00b7 ${def.title.toUpperCase()}`);
+      lines.push(detail);
+      if (locked || done || active) continue;
+      options.push({
+        label: `TAKE THE HEIST \u00b7 ${def.title.toUpperCase()}`,
+        action: () => {
+          this.closeDialogue();
+          this.startMission(def);
+        }
+      });
+    }
+
     for (const def of this.progression.contracts) {
       const locked = (def.requiredRespect ?? 0) > respect;
-      const done = this.progression.snapshot().missions.completedIds.includes(def.id);
+      const done = completed.has(def.id);
       const reward = this.progression.payoutFor(def, this.occupation).reward;
       const best = def.isRace ? this.progression.bestTimeFor(def.id) : null;
       const bestDetail = best ? ` \u00b7 BEST ${best.toFixed(1)}s` : '';
       const detail = `${locked ? 'LOCKED \u00b7 ' : ''}${done ? 'DONE \u00b7 ' : ''}₦${reward.toLocaleString('en-NG')} \u00b7 ${def.timeLimit ?? 0}s${bestDetail}`;
-      if (locked || done || active) {
-        lines.push(`${def.title.toUpperCase()} \u2014 ${detail}`);
-        continue;
-      }
       lines.push(`${def.title.toUpperCase()} \u2014 ${detail}`);
+      if (locked || done || active) continue;
       options.push({
         label: `ACCEPT \u00b7 ${def.title.toUpperCase()}`,
         action: () => {

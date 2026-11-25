@@ -150,3 +150,30 @@ test('story finale unlocks from an old save and only pays a rating multiplier wh
   assert.equal(missionRatingMultiplier(3, false), 1);
   assert.equal(missionRatingMultiplier(undefined, true), 1);
 });
+
+test('heists are exposed separately from contracts with rating-ready payout', () => {
+  const progression = new ProgressionSystem();
+  assert.equal(progression.contracts.some((def) => def.id === 'heist-depot-job'), false);
+  assert.deepEqual(progression.heists.map((def) => def.id), ['heist-depot-job']);
+  assert.deepEqual(progression.availableHeists(), []);
+
+  progression.restore({
+    missions: { completedIds: [], activeId: null, respect: 300 },
+    occupationBonusKey: ''
+  });
+  assert.deepEqual(progression.availableHeists().map((def) => def.id), ['heist-depot-job']);
+
+  const heist = progression.heists[0];
+  assert.deepEqual(progression.payoutFor(heist, 'Thief'), {
+    reward: 11900,
+    rewardWeapon: 'carbine',
+    rewardAmmo: 90
+  });
+  assert.equal(missionRatingMultiplier(3, heist.ratingMoneyMultiplier), 3);
+  assert.equal(missionRatingMultiplier(2, heist.ratingMoneyMultiplier), 2);
+
+  const snapshot = progression.snapshot();
+  const restored = new ProgressionSystem();
+  restored.restore({ ...snapshot, version: 1, savedAt: 1, money: 0 });
+  assert.deepEqual(restored.snapshot(), snapshot);
+});

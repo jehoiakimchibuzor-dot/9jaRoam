@@ -4,6 +4,7 @@ import {
   type MissionCheckpointView,
   type MissionDef,
   type MissionProgressSnapshot,
+  type MissionStageType,
   type RaceStatus,
   type MissionTransitMode,
   type MissionUpdateContext,
@@ -69,6 +70,10 @@ export class ProgressionSystem {
     return this.missions.defs.filter((def) => def.category === 'contract');
   }
 
+  get heists(): readonly MissionDef[] {
+    return this.missions.defs.filter((def) => def.category === 'heist');
+  }
+
   nextMission(): MissionDef | null {
     return this.missions.nextMission();
   }
@@ -105,8 +110,16 @@ export class ProgressionSystem {
     return this.missions.activeStats();
   }
 
+  activeStageType(): MissionStageType | null {
+    return this.missions.activeStageType();
+  }
+
   availableContracts(): MissionDef[] {
     return this.missions.availableContracts();
+  }
+
+  availableHeists(): MissionDef[] {
+    return this.missions.availableHeists();
   }
 
   activeCheckpoints(): MissionCheckpointView[] {

@@ -61,6 +61,19 @@ test('parseProgressSave accepts a current save and rejects malformed ones', () =
   );
 });
 
+test('parseProgressSave accepts a heist id in a version:1 save with no new fields', () => {
+  const save = minimalSave();
+  save.missions = {
+    completedIds: ['heist-depot-job'],
+    activeId: null,
+    respect: 300
+  };
+  const parsed = parseProgressSave(save);
+  assert.equal(parsed.version, 1);
+  assert.deepEqual(parsed.missions.completedIds, ['heist-depot-job']);
+  assert.equal('heistCashProp' in parsed, false);
+});
+
 test('parseSavedVehicleState keeps the vehicle identity and height fields', () => {
   const parsed = parseSavedVehicleState({
     saveId: 'starter-1',

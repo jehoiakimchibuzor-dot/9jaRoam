@@ -18,9 +18,16 @@ const step = (missions, x, z, overrides = {}) =>
     ...overrides
   });
 
+const storyDefIds = (missions) =>
+  missions.defs
+    .filter((def) => def.category !== 'contract' && def.category !== 'heist')
+    .map((def) => def.id);
+
 test('legacy story chain stays first and contracts are opt-in', () => {
   const missions = new Missions();
-  const firstStory = missions.defs.find((def) => def.category !== 'contract');
+  const firstStory = missions.defs.find(
+    (def) => def.category !== 'contract' && def.category !== 'heist'
+  );
   assert.ok(firstStory);
   assert.equal(missions.nextMission()?.id, firstStory.id);
 
@@ -232,9 +239,7 @@ test('hot pursuit raises heat, scatters the street and enforces the under-deck l
 
 test('final story handoff unlocks after the legacy chain and plays every stage', () => {
   const missions = new Missions();
-  const storyIds = missions.defs
-    .filter((def) => def.category !== 'contract')
-    .map((def) => def.id);
+  const storyIds = storyDefIds(missions);
   assert.equal(storyIds[0], 'market-run');
   assert.equal(storyIds[storyIds.length - 1], 'story-wambai-handoff');
   missions.restore({
@@ -286,9 +291,7 @@ test('final story handoff unlocks after the legacy chain and plays every stage',
 
 test('final story handoff times out cleanly and can be retried', () => {
   const missions = new Missions();
-  const storyIds = missions.defs
-    .filter((def) => def.category !== 'contract')
-    .map((def) => def.id);
+  const storyIds = storyDefIds(missions);
   missions.restore({
     completedIds: storyIds.filter((id) => id !== 'story-wambai-handoff'),
     activeId: null,
@@ -308,4 +311,115 @@ test('final story handoff times out cleanly and can be retried', () => {
   assert.equal(result.reason, 'TIME UP');
   assert.equal(missions.active, null);
   assert.ok(missions.canStart(def));
+});
+
+test('heist stays opt-in and restores mid-stage from a version:1 save', () => {
+  const missions = new Missions();
+  const heist = defById(missions, 'heist-depot-job');
+  assert.equal(missions.nextMission()?.id, 'market-run');
+  assert.equal(missions.canStart(heist), false);
+  assert.deepEqual(missions.availableHeists(), []);
+
+  missions.restore({ completedIds: storyDefIds(missions), activeId: null, respect: 300 });
+  assert.equal(missions.nextMission(), null);
+  assert.deepEqual(missions.availableHeists().map((def) => def.id), [heist.id]);
+  assert.ok(missions.start(heist.id));
+  assert.equal(missions.activeStageType(), 'goto');
+
+  const snapshot = missions.snapshot();
+  const restored = new Missions();
+  restored.restore({ ...snapshot, version: 1 });
+  assert.equal(restored.active?.id, heist.id);
+  assert.equal(restored.activeStageType(), 'goto');
+  assert.equal(restored.nextMission(), null);
+  assert.deepEqual(restored.snapshot(), snapshot);
+});
+
+test('heist runs vault, cash, escape, chase and delivers a rated payout', () => {
+  const missions = new Missions();
+  missions.restore({ completedIds: [], activeId: null, respect: 300 });
+  const heist = defById(missions, 'heist-depot-job');
+  assert.ok(missions.start(heist.id));
+  assert.equal(missions.activeObjective(), 'Reach the payroll depot');
+
+  let result = step(missions, -15.25, 200);
+  assert.equal(result.stageChanged, true);
+  assert.equal(result.setWanted, 2);
+  result = step(missions, -15.25, 200);
+  assert.deepEqual(result.cues?.map((cue) => cue.kind), ['ped-panic', 'traffic-stop']);
+
+  // Walking away pauses the vault timer; returning finishes the hold.
+  for (let i = 0; i < 10; i += 1) step(missions, 0, 0);
+  assert.equal(missions.activeObjective(), 'Crack the vault door');
+  for (let i = 0; i < 61; i += 1) result = step(missions, -15.25, 200);
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeStageType(), 'grab-cash');
+  assert.deepEqual(missions.objectivePosition()?.toArray(), [-15.25, 0, 208]);
+
+  result = step(missions, -15.25, 208, { driving: true });
+  assert.equal(result.stageChanged, undefined);
+  result = step(missions, -15.25, 208);
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Follow the side-street escape route');
+  assert.equal(missions.activeCheckpoints().length, 4);
+
+  result = step(missions, -64, 200, {
+    driving: true,
+    wanted: 2,
+    roadLayer: 'high-bridge'
+  });
+  assert.equal(result.wrongLayer, true);
+  for (const [x, z] of [
+    [-64, 200],
+    [-136, 128],
+    [-180, 128],
+    [-344, 128]
+  ]) {
+    result = step(missions, x, z, { driving: true, wanted: 2, roadLayer: 'ground' });
+  }
+  assert.equal(result.stageChanged, true);
+  assert.equal(missions.activeObjective(), 'Reach the getaway car');
+
+  result = step(missions, 13.5, 128, { driving: true, wanted: 2 });
+  assert.equal(result.stageChanged, true);
+  assert.equal(result.setWanted, 4);
+  for (let i = 0; i < 81; i += 1) {
+    result = step(missions, 13.5, 128, { driving: true, wanted: 4 });
+  }
+  assert.equal(missions.activeObjective(), 'Lose the police');
+  for (let i = 0; i < 101; i += 1) {
+    result = step(missions, 13.5, 128, { driving: true, wanted: 0 });
+  }
+  assert.equal(missions.activeObjective(), 'Deliver the cash to the safehouse');
+
+  result = step(missions, -13.5, -90, { driving: true, wanted: 0 });
+  assert.equal(result.completed?.id, 'heist-depot-job');
+  assert.equal(result.stats?.rating, 3);
+  assert.ok(missions.respect >= 260);
+  assert.equal(missions.active, null);
+  assert.ok(missions.snapshot().completedIds.includes('heist-depot-job'));
+});
+
+test('heist fails on time, wreck and bust and can be retried', () => {
+  const cases = [
+    { reason: 'TIME UP', overrides: { dt: 261 } },
+    { reason: 'VEHICLE DESTROYED', overrides: { vehicleWrecked: true } },
+    { reason: 'BUSTED', overrides: { busted: true } }
+  ];
+  for (const { reason, overrides } of cases) {
+    const missions = new Missions();
+    missions.restore({ completedIds: [], activeId: null, respect: 300 });
+    assert.ok(missions.start('heist-depot-job'));
+    const result = missions.update({
+      position: new THREE.Vector3(-15.25, 0, 200),
+      driving: false,
+      wanted: 0,
+      dt: 0.1,
+      ...overrides
+    });
+    assert.equal(result.failed?.id, 'heist-depot-job');
+    assert.equal(result.reason, reason);
+    assert.equal(missions.active, null);
+    assert.ok(missions.canStart(defById(missions, 'heist-depot-job')));
+  }
 });

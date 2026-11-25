@@ -404,6 +404,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(board.toggle).toBe(true);
     expect(board.opened).toBe(true);
     expect(board.title).toBe('HUSTLE BOARD');
+    expect(board.body).toContain('FEATURED HEIST');
+    expect(board.body).toContain('THE KANO DEPOT JOB');
     expect(board.body).toContain('GETAWAY DRIVER');
     expect(board.body).toContain('TURF WAR');
     expect(board.body).toContain('NIGHT DISPATCH');
@@ -912,6 +914,177 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(storyFinale.dialogue).toContain('CASH LOST');
   expect(storyFinale.dialogue).toContain('250');
   expect(storyFinale.restored).toBe(true);
+
+  const heist = await test.step(
+    'heist runs vault, cash, escape, chase and pays out',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = g.progression.snapshot();
+        const originalMoney = g.money;
+        const originalWanted = g.wanted;
+        const originalWantedDelay = g.wantedDelay;
+        const originalEscapeNotified = g.escapeNotified;
+        const car: any = g.activeVehicle ?? g.drivableVehicles[0];
+        const def: any = g.progression.heists.find(
+          (candidate: any) => candidate.id === 'heist-depot-job'
+        );
+        if (!def) return { error: 'missing heist' };
+
+        let panics = 0;
+        let stops = 0;
+        const panicFn = g.pedestrians.panic;
+        const stopFn = g.traffic.stopNear;
+        g.pedestrians.panic = (...args: any[]) => {
+          panics += 1;
+          return panicFn.apply(g.pedestrians, args);
+        };
+        g.traffic.stopNear = (...args: any[]) => {
+          stops += 1;
+          return stopFn.apply(g.traffic, args);
+        };
+
+        const tick = (dt = 1 / 60) => {
+          g.police.reset();
+          g.update(dt);
+        };
+        const placeFoot = (x: number, z: number) => {
+          g.placePlayerOutdoors({ x, y: g.city.groundHeightAt(x, z), z }, 0);
+        };
+        const placeCar = (x: number, z: number, layer = 'ground', yaw = -Math.PI / 2) => {
+          const y = g.city.roadSurfaceAt(x, z, 'x', 'ground').height;
+          car.group.position.set(x, y, z);
+          car.group.rotation.y = yaw;
+          car.group.userData.roadLayer = layer;
+          g.playerRoadLayer = layer;
+          g.carYaw = yaw;
+          g.carSpeed = 0;
+          g.placePlayerInVehicle(car, 0);
+        };
+
+        g.progression.restore({
+          missions: { ...original.missions, completedIds: [], activeId: null, respect: 300 },
+          occupationBonusKey: original.occupationBonusKey
+        });
+        g.money = 1000;
+        g.wanted = 0;
+        g.wantedDelay = 999;
+        g.escapeNotified = false;
+        g.police.reset();
+        const moneyBefore = g.money;
+
+        g.startMission(def);
+        document.getElementById('dialog-close')?.click();
+
+        placeFoot(-15.25, 200);
+        tick();
+        const approach = {
+          objective: g.progression.activeObjective(),
+          stage: g.progression.activeStageType()
+        };
+        tick();
+        const crack = {
+          objective: g.progression.activeObjective(),
+          wanted: g.wanted,
+          panics,
+          stops
+        };
+
+        placeFoot(0, 0);
+        for (let i = 0; i < 10; i += 1) tick(0.25);
+        const interrupted = g.progression.activeObjective();
+        placeFoot(-15.25, 200);
+        for (let i = 0; i < 25; i += 1) tick(0.25);
+        const cashStage = {
+          objective: g.progression.activeObjective(),
+          prop: g.heistCashProp.visible,
+          targetZ: g.progression.objectivePosition()?.z ?? null
+        };
+
+        placeFoot(-15.25, 208);
+        tick();
+        const escapeStage = {
+          objective: g.progression.activeObjective(),
+          gates: g.mapSnapshot.raceCheckpoints.length
+        };
+        for (const [x, z] of [
+          [-64, 200],
+          [-136, 128],
+          [-180, 128],
+          [-344, 128]
+        ]) {
+          placeCar(x, z);
+          tick();
+        }
+        const gateDone = { objective: g.progression.activeObjective() };
+
+        placeCar(13.5, 128);
+        tick();
+        const heatStart = {
+          objective: g.progression.activeObjective(),
+          wanted: g.wanted
+        };
+        for (let i = 0; i < 33; i += 1) tick(0.25);
+        const shake = { objective: g.progression.activeObjective() };
+        g.wanted = 0;
+        for (let i = 0; i < 41; i += 1) tick(0.25);
+        const deliver = { objective: g.progression.activeObjective() };
+
+        placeCar(-13.5, -90);
+        tick();
+        const result = {
+          approach,
+          crack,
+          interrupted,
+          cashStage,
+          escapeStage,
+          gateDone,
+          heatStart,
+          shake,
+          deliver,
+          payout: g.money - moneyBefore,
+          completed: g.progression.snapshot().missions.completedIds.includes(def.id),
+          weapon: g.weapons.spec.id,
+          respect: g.progression.snapshot().missions.respect,
+          restored: false
+        };
+
+        g.pedestrians.panic = panicFn;
+        g.traffic.stopNear = stopFn;
+        g.progression.restore(original);
+        g.money = originalMoney;
+        g.wanted = originalWanted;
+        g.wantedDelay = originalWantedDelay;
+        g.escapeNotified = originalEscapeNotified;
+        g.police.reset();
+        result.restored = g.progression.snapshot().missions.activeId === original.missions.activeId;
+        return result;
+      })
+  );
+
+  expect(heist.error).toBeUndefined();
+  expect(heist.approach.objective).toBe('Crack the vault door');
+  expect(heist.approach.stage).toBe('wait');
+  expect(heist.crack.objective).toBe('Crack the vault door');
+  expect(heist.crack.wanted).toBeGreaterThanOrEqual(2);
+  expect(heist.crack.panics).toBe(1);
+  expect(heist.crack.stops).toBe(1);
+  expect(heist.interrupted).toBe('Crack the vault door');
+  expect(heist.cashStage.objective).toBe('Grab the cash bag');
+  expect(heist.cashStage.prop).toBe(true);
+  expect(heist.cashStage.targetZ).toBe(208);
+  expect(heist.escapeStage.objective).toBe('Follow the side-street escape route');
+  expect(heist.escapeStage.gates).toBe(4);
+  expect(heist.gateDone.objective).toBe('Reach the getaway car');
+  expect(heist.heatStart.objective).toBe('Hold four stars for 8 seconds');
+  expect(heist.heatStart.wanted).toBeGreaterThanOrEqual(4);
+  expect(heist.shake.objective).toBe('Lose the police');
+  expect(heist.deliver.objective).toBe('Deliver the cash to the safehouse');
+  expect(heist.completed).toBe(true);
+  expect(heist.payout).toBeGreaterThan(25000);
+  expect(heist.weapon).toBe('carbine');
+  expect(heist.respect).toBeGreaterThanOrEqual(560);
+  expect(heist.restored).toBe(true);
 
   const schedule = await test.step('pedestrian schedules follow the in-game clock', async () =>
     page.evaluate(() => {

@@ -3,7 +3,7 @@ import type { RoadLayer } from '../world/City';
 
 export type MissionTransitMode = 'danfo' | 'train';
 export type MissionType = 'goto' | 'kill' | 'drive' | 'survive' | 'transit';
-export type MissionCategory = 'story' | 'contract';
+export type MissionCategory = 'story' | 'contract' | 'heist';
 export type RaceStatus = 'staging' | 'countdown' | 'running';
 export type MissionStageType =
   | 'goto'
@@ -13,7 +13,8 @@ export type MissionStageType =
   | 'survive'
   | 'wanted'
   | 'lose-wanted'
-  | 'checkpoint';
+  | 'checkpoint'
+  | 'grab-cash';
 
 export interface MissionCheckpoint {
   x: number;
@@ -52,6 +53,8 @@ export interface MissionStage {
   group?: string;
   count?: number;
   seconds?: number;
+  /** Optional radius that keeps a `wait` stage from ticking after walking away. */
+  holdRadius?: number;
   wantedLevel?: number;
   checkpoints?: MissionCheckpoint[];
   /** Applied once when the stage starts, e.g. raising heat for a chase. */
@@ -785,8 +788,119 @@ const DEFS: MissionDef[] = [
         ]
       }
     ]
+  },
+  {
+    id: 'heist-depot-job',
+    title: 'The Kano Depot Job',
+    giverName: 'Big Tunde',
+    giverLine: 'One vault, one bag, one chance. Crack the payroll depot, take the cash and lose the heat before the whole city knows your face.',
+    giverX: 13.5,
+    giverZ: 60,
+    objective: 'Crack the payroll depot, grab the bag and lose the heat',
+    type: 'drive',
+    targetX: -15.25,
+    targetZ: 200,
+    targetRadius: 6,
+    targetLabel: 'KANO PAYROLL DEPOT',
+    rewardMoney: 8500,
+    rewardWeapon: 'carbine',
+    rewardAmmo: 90,
+    category: 'heist',
+    requiredRespect: 150,
+    respectReward: 260,
+    timeLimit: 260,
+    failOnWreck: true,
+    failOnBusted: true,
+    failPenaltyMoney: 1500,
+    bonusPerSecond: 10,
+    ratingMoneyMultiplier: true,
+    stages: [
+      {
+        id: 'approach',
+        objective: 'Reach the payroll depot',
+        type: 'goto',
+        targetX: -15.25,
+        targetZ: 200,
+        targetRadius: 6,
+        targetLabel: 'KANO PAYROLL DEPOT'
+      },
+      {
+        id: 'crack',
+        objective: 'Crack the vault door',
+        type: 'wait',
+        seconds: 6,
+        targetX: -15.25,
+        targetZ: 200,
+        targetRadius: 6,
+        holdRadius: 7,
+        targetLabel: 'VAULT DOOR',
+        setWanted: 2,
+        cues: [
+          { kind: 'ped-panic', x: -15.25, z: 200, radius: 24 },
+          { kind: 'traffic-stop', x: -15.25, z: 200, radius: 18 }
+        ]
+      },
+      {
+        id: 'cash',
+        objective: 'Grab the cash bag',
+        type: 'grab-cash',
+        targetX: -15.25,
+        targetZ: 208,
+        targetRadius: 4.5,
+        targetLabel: 'CASH BAG'
+      },
+      {
+        id: 'escape',
+        objective: 'Follow the side-street escape route',
+        type: 'checkpoint',
+        targetLabel: 'ESCAPE ROUTE',
+        checkpoints: [
+          { x: -64, z: 200, radius: 11, label: 'SIDE STREET', layer: 'ground' },
+          { x: -136, z: 128, radius: 12, label: 'WEST JUNCTION', layer: 'ground' },
+          { x: -180, z: 128, radius: 12, label: 'UNDER WEST RAMP', layer: 'ground' },
+          { x: -344, z: 128, radius: 14, label: 'UNDER THE DECK', layer: 'ground' }
+        ]
+      },
+      {
+        id: 'car',
+        objective: 'Reach the getaway car',
+        type: 'drive',
+        targetX: 13.5,
+        targetZ: 128,
+        targetRadius: 8,
+        targetLabel: 'GETAWAY CAR'
+      },
+      {
+        id: 'heat',
+        objective: 'Hold four stars for 8 seconds',
+        type: 'wanted',
+        wantedLevel: 4,
+        seconds: 8,
+        setWanted: 4
+      },
+      {
+        id: 'shake',
+        objective: 'Lose the police',
+        type: 'lose-wanted',
+        wantedLevel: 1,
+        seconds: 10
+      },
+      {
+        id: 'deliver',
+        objective: 'Deliver the cash to the safehouse',
+        type: 'drive',
+        targetX: -13.5,
+        targetZ: -90,
+        targetRadius: 6,
+        targetLabel: 'SAFEHOUSE'
+      }
+    ]
   }
 ];
+
+/** Contracts and heists are opt-in jobs; neither belongs to the story chain. */
+const isOptIn = (def: MissionDef): boolean =>
+  def.category === 'contract' || def.category === 'heist';
 
 export interface MissionUpdateContext {
   position: THREE.Vector3;
@@ -863,6 +977,12 @@ export class Missions {
     return this.states.get(this.activeId) ?? null;
   }
 
+  activeStageType(): MissionStageType | null {
+    const state = this.activeState;
+    if (!state) return null;
+    return this.active?.stages?.[state.stageIndex]?.type ?? null;
+  }
+
   get completedCount(): number {
     return this.defs.filter((d) => this.states.get(d.id)?.status === 'complete').length;
   }
@@ -921,8 +1041,8 @@ export class Missions {
     if (typeof value.activeId !== 'string') return;
     const activeDef = this.defs.find((def) => def.id === value.activeId);
     if (!activeDef || this.states.get(activeDef.id)?.status === 'complete') return;
-    if (activeDef.category !== 'contract' && this.nextMission()?.id !== activeDef.id) return;
-    if (activeDef.category === 'contract' && !this.canStart(activeDef)) return;
+    if (!isOptIn(activeDef) && this.nextMission()?.id !== activeDef.id) return;
+    if (isOptIn(activeDef) && !this.canStart(activeDef)) return;
 
     const state = this.states.get(activeDef.id)!;
     state.status = 'active';
@@ -950,13 +1070,13 @@ export class Missions {
     this.activeId = activeDef.id;
   }
 
-  /** Story chain only; contracts are opt-in from the Contracts panel. */
+  /** Story chain only; contracts and heists are opt-in from the Hustle Board. */
   nextMission(): MissionDef | null {
     for (const def of this.defs) {
-      if (def.category === 'contract') continue;
+      if (isOptIn(def)) continue;
       const state = this.states.get(def.id);
       if (state?.status === 'complete') continue;
-      const storyDefs = this.defs.filter((candidate) => candidate.category !== 'contract');
+      const storyDefs = this.defs.filter((candidate) => !isOptIn(candidate));
       const index = storyDefs.indexOf(def);
       const previousComplete =
         index === 0 || this.states.get(storyDefs[index - 1].id)?.status === 'complete';
@@ -971,12 +1091,16 @@ export class Missions {
     if (this.states.get(def.id)?.status === 'complete') return false;
     if (this.activeId) return false;
     if ((def.requiredRespect ?? 0) > this.respectValue) return false;
-    if (def.category === 'contract') return true;
+    if (isOptIn(def)) return true;
     return this.nextMission()?.id === def.id;
   }
 
   availableContracts(): MissionDef[] {
     return this.defs.filter((def) => def.category === 'contract' && this.canStart(def));
+  }
+
+  availableHeists(): MissionDef[] {
+    return this.defs.filter((def) => def.category === 'heist' && this.canStart(def));
   }
 
   bestTimeFor(id: string): number | null {
@@ -1164,12 +1288,25 @@ export class Missions {
       case 'goto':
         advance = near(stage.targetX, stage.targetZ, stage.targetRadius ?? 5);
         break;
+      case 'grab-cash':
+        advance =
+          !ctx.driving && near(stage.targetX, stage.targetZ, stage.targetRadius ?? 5);
+        break;
       case 'drive':
         advance = ctx.driving && near(stage.targetX, stage.targetZ, stage.targetRadius ?? 6);
         break;
-      case 'wait':
-        advance = state.stageTime >= (stage.seconds ?? 3);
+      case 'wait': {
+        const inHold =
+          stage.holdRadius === undefined ||
+          (stage.targetX !== undefined &&
+            stage.targetZ !== undefined &&
+            near(stage.targetX, stage.targetZ, stage.holdRadius));
+        state.stageHold = inHold
+          ? state.stageHold + ctx.dt
+          : Math.max(0, state.stageHold - ctx.dt * 0.5);
+        advance = state.stageHold >= (stage.seconds ?? 3);
         break;
+      }
       case 'kill':
         advance = state.kills >= (stage.count ?? 1);
         break;
@@ -1326,7 +1463,13 @@ export class Missions {
     }
     const x = stage?.targetX ?? def.targetX;
     const z = stage?.targetZ ?? def.targetZ;
-    if (stage && stage.type !== 'goto' && stage.type !== 'drive' && stage.type !== 'wait') {
+    if (
+      stage &&
+      stage.type !== 'goto' &&
+      stage.type !== 'drive' &&
+      stage.type !== 'wait' &&
+      stage.type !== 'grab-cash'
+    ) {
       return null;
     }
     return new THREE.Vector3(x, 0, z);
@@ -1362,6 +1505,9 @@ export class Missions {
       }
       if (stage?.type === 'wanted' || stage?.type === 'survive') {
         parts.push(`${Math.ceil(state.stageHold || state.stageTime)}s`);
+      }
+      if (stage?.type === 'wait' && stage.holdRadius !== undefined) {
+        parts.push(`${Math.ceil((stage.seconds ?? 3) - state.stageHold)}s`);
       }
       return parts.join(' · ');
     }
