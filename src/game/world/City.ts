@@ -478,6 +478,38 @@ function lakeBridgeHeightAt(_x: number, z: number): number {
   return z >= LAKE_FLYOVER_START_Z && z <= LAKE_FLYOVER_END_Z ? LAKE_DECK_Y : 0;
 }
 
+// ───────────────────────────────── South Lake State (duplicate city across Lake Chad)
+// The new state keeps the Kano x-coordinates so every avenue, ring road, width
+// lookup and map projection still works. Only the z grid is translated, which
+// keeps behaviour identical while giving the south shore its own city.
+export const SOUTH_CITY_CENTER_Z = 2000;
+export const SOUTH_CITY_MIN_Z = SOUTH_CITY_CENTER_Z - ROAD_LENGTH / 2;
+export const SOUTH_CITY_MAX_Z = SOUTH_CITY_CENTER_Z + ROAD_LENGTH / 2;
+export const SOUTH_CROSS_ZS = CROSS_ZS.map((z) => z + SOUTH_CITY_CENTER_Z);
+export const SOUTH_STATE_MIN_X = -640;
+export const SOUTH_STATE_MAX_X = DESERT_HIGHWAY_END_X;
+export const SOUTH_STATE_MIN_Z = LAKE_MAX_Z;
+export const SOUTH_STATE_MAX_Z = SOUTH_CITY_MAX_Z + 120;
+export const SOUTH_CONNECTOR_HALF_WIDTH = 7;
+/** Flat shore road joining the Lake Chad crossing to the new city grid. */
+export const SOUTH_CONNECTOR_POINTS: Array<[number, number]> = [
+  [1120, 1390], [1040, 1452], [920, 1482], [760, 1512], [600, 1512], [468, 1512]
+];
+
+export function inSouthState(x: number, z: number): boolean {
+  return (
+    x >= SOUTH_STATE_MIN_X && x <= SOUTH_STATE_MAX_X &&
+    z >= SOUTH_STATE_MIN_Z && z <= SOUTH_STATE_MAX_Z
+  );
+}
+
+export function inSouthCity(x: number, z: number): boolean {
+  return (
+    x >= -WORLD_HALF_X && x <= WORLD_HALF_X &&
+    z >= SOUTH_CITY_MIN_Z && z <= SOUTH_CITY_MAX_Z
+  );
+}
+
 function scenicRoad(
   points: Array<[number, number]>,
   halfWidth: number,
@@ -494,6 +526,10 @@ function scenicRoad(
   };
 }
 
+const SOUTH_CONNECTOR_ROAD = scenicRoad(
+  SOUTH_CONNECTOR_POINTS, SOUTH_CONNECTOR_HALF_WIDTH, () => 0
+);
+
 const SCENIC_ROADS: ScenicRoad[] = [
   scenicRoad(MOUNTAIN_PASS_POINTS, 7, plateauHeightAt),
   scenicRoad([[1000, 412], [1000, 620]], 7, () => 0),
@@ -501,7 +537,9 @@ const SCENIC_ROADS: ScenicRoad[] = [
     [[1000, 620], [1000, 660], [1000, 780], [1000, 1000], [1000, 1220], [1000, 1340], [1000, 1380]],
     LAKE_FLYOVER_HALF_WIDTH, lakeBridgeHeightAt
   ),
-  scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], LAKE_FLYOVER_HALF_WIDTH, () => 0)
+  scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], LAKE_FLYOVER_HALF_WIDTH, () => 0),
+  // Appended last: buildLakeCrossing still reads the fixed indices 1-3.
+  SOUTH_CONNECTOR_ROAD
 ];
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
@@ -543,6 +581,11 @@ export function scenicRoadHeightAt(
     return road.heightAt(ax + (bx - ax) * bestT, az + (bz - az) * bestT) + 0.08;
   }
   return null;
+}
+
+/** True on the flat shore road between Lake Chad and the new city. */
+export function onSouthConnector(x: number, z: number): boolean {
+  return scenicRoadHeightAt(x, z, [SOUTH_CONNECTOR_ROAD]) !== null;
 }
 
 // Ocean beyond the city edges.
@@ -1366,6 +1409,8 @@ interface BuildingOptions {
   /** -1/1 = facade faces the boulevard; 0 = facade faces a cross street. */
   side: number;
   style?: number;
+  /** Cross streets used to orient side=0 facades; defaults to the Kano grid. */
+  crossZs?: readonly number[];
 }
 
 const WINDOW_LIGHT_COLORS = [
@@ -1487,8 +1532,9 @@ function addBuilding(
     facadeX = x - side * (width / 2 + 0.035);
     along = depth;
   } else {
-    let nearest = CROSS_ZS[0];
-    for (const cz of CROSS_ZS) {
+    const crossZs = options.crossZs ?? CROSS_ZS;
+    let nearest = crossZs[0];
+    for (const cz of crossZs) {
       if (Math.abs(z - cz) < Math.abs(z - nearest)) nearest = cz;
     }
     const dir = z > nearest ? -1 : 1;
@@ -2057,15 +2103,20 @@ function nearCross(z: number, margin: number): boolean {
 }
 
 /** Split a range into the stretches between cross streets. */
-function buildSegments(from: number, to: number): Array<[number, number]> {
+function buildSegments(
+  from: number,
+  to: number,
+  crossZs: readonly number[] = CROSS_ZS,
+  margin = 1.5
+): Array<[number, number]> {
   const segments: Array<[number, number]> = [];
   let start = from;
-  for (const cz of CROSS_ZS) {
-    if (cz + CROSS_HALF + 1.5 <= start) continue;
-    if (cz - CROSS_HALF - 1.5 >= to) break;
-    const end = Math.max(start, cz - CROSS_HALF - 1.5);
+  for (const cz of crossZs) {
+    if (cz + CROSS_HALF + margin <= start) continue;
+    if (cz - CROSS_HALF - margin >= to) break;
+    const end = Math.max(start, cz - CROSS_HALF - margin);
     if (end - start > 1) segments.push([start, end]);
-    start = Math.max(start, cz + CROSS_HALF + 1.5);
+    start = Math.max(start, cz + CROSS_HALF + margin);
   }
   if (to - start > 1) segments.push([start, to]);
   return segments;
@@ -2105,6 +2156,11 @@ function isRoadAt(x: number, z: number, includeCauseway = true): boolean {
   ) {
     return true;
   }
+  if (
+    inSouthCity(x, z) &&
+    SOUTH_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)
+  ) return true;
+  if (onSouthConnector(x, z)) return true;
   return includeCauseway && onCauseway(x, z);
 }
 
@@ -2450,18 +2506,21 @@ function buildLakeCrossing(group: THREE.Group): void {
   const approach = SCENIC_ROADS[1];
   const bridge = SCENIC_ROADS[2];
   const exit = SCENIC_ROADS[3];
+  const south = SOUTH_CONNECTOR_ROAD;
 
-  // Three continuous ribbons: desert-highway approach, flat lake crossing and
-  // the shore-town exit, so the route reads as one road from bank to bank.
+  // Four continuous ribbons: desert-highway approach, flat lake crossing, the
+  // shore-town exit and the south state connector, so the route reads as one
+  // road from the highway all the way into the duplicate city grid.
   buildRibbonRoad(group, approach.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
   buildRibbonRoad(group, bridge.points, LAKE_FLYOVER_HALF_WIDTH * 2, lakeBridgeHeightAt, 0x42474b);
   buildRibbonRoad(group, exit.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
+  buildRibbonRoad(group, south.points, SOUTH_CONNECTOR_HALF_WIDTH * 2, () => 0, 0x3f4246);
 
-  // Centre line dashes along the full route. The exit bends towards shore
-  // town, so walk each segment instead of assuming the road runs north-south.
+  // Centre line dashes along the full route. The shore roads bend towards the
+  // new city, so walk each segment instead of assuming the road runs straight.
   const dashes: number[] = [];
   let dashIndex = 0;
-  for (const road of [approach, bridge, exit]) {
+  for (const road of [approach, bridge, exit, south]) {
     for (let i = 0; i < road.points.length - 1; i += 1) {
       const [ax, az] = road.points[i];
       const [bx, bz] = road.points[i + 1];
@@ -2504,6 +2563,302 @@ function buildLakeCrossing(group: THREE.Group): void {
   addSign(group, 'LAKE CHAD CROSSING', '#123a4a', '#ffe08a', x, LAKE_DECK_Y + 3.4,
     LAKE_MIN_Z + 16, 0, 10);
   addSign(group, 'MALAFA LAKE RESORT', '#123a4a', '#ffe08a', 1120, 4, 1388, 0, 9);
+}
+
+/**
+ * A second full city grid on the south shore of Lake Chad. It deliberately
+ * reuses Kano's x-coordinates and the same instanced builders; only the z grid
+ * is shifted. That keeps roads, width lookups, collision indexing, minimap
+ * projection and save coordinates compatible with the original city.
+ */
+function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Collider[]): void {
+  const rnd = seededRandom(77200261);
+  const cityMinX = -WORLD_HALF_X;
+  const cityMaxX = WORLD_HALF_X;
+  const minZ = SOUTH_CITY_MIN_Z;
+  const maxZ = SOUTH_CITY_MAX_Z;
+  const centreZ = SOUTH_CITY_CENTER_Z;
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(
+      SOUTH_STATE_MAX_X - SOUTH_STATE_MIN_X,
+      SOUTH_STATE_MAX_Z - SOUTH_STATE_MIN_Z
+    ),
+    mat(0x71895b, 1)
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(
+    (SOUTH_STATE_MIN_X + SOUTH_STATE_MAX_X) / 2,
+    -0.04,
+    (SOUTH_STATE_MIN_Z + SOUTH_STATE_MAX_Z) / 2
+  );
+  ground.receiveShadow = true;
+  group.add(ground);
+
+  const nearSouthCross = (z: number, margin: number): boolean =>
+    SOUTH_CROSS_ZS.some((cz) => Math.abs(z - cz) < CROSS_HALF + margin);
+  const edgeZSegments: Array<[number, number]> = [];
+  {
+    let start = minZ;
+    for (const cz of SOUTH_CROSS_ZS) {
+      const end = Math.max(start, cz - CROSS_HALF - 6.5);
+      if (end - start > 1) edgeZSegments.push([start, end]);
+      start = Math.max(start, cz + CROSS_HALF + 6.5);
+    }
+    if (maxZ - start > 1) edgeZSegments.push([start, maxZ]);
+  }
+  const xSidewalkCuts = [
+    { at: 0, half: ROAD_HALF + 0.34 },
+    ...SIDE_ROADS.map((sx) => ({ at: sx, half: roadHalfFor(sx) + 1.5 }))
+  ].sort((a, b) => a.at - b.at);
+  const crossSidewalkSegments: Array<[number, number]> = [];
+  {
+    let start = cityMinX;
+    for (const cut of xSidewalkCuts) {
+      const end = Math.max(start, cut.at - cut.half);
+      if (end - start > 1) crossSidewalkSegments.push([start, end]);
+      start = Math.max(start, cut.at + cut.half);
+    }
+    if (cityMaxX - start > 1) crossSidewalkSegments.push([start, cityMaxX]);
+  }
+
+  // boulevard
+  box(0x3f4246, 1, ROAD_HALF * 2, 0.2, ROAD_LENGTH, 0, -0.1, centreZ);
+  for (const edgeX of [-(ROAD_HALF - 0.5), ROAD_HALF - 0.5]) {
+    for (const [z0, z1] of edgeZSegments) {
+      box(0xe8e2cf, 0.95, 0.16, 0.012, z1 - z0, edgeX, 0.013, (z0 + z1) / 2);
+    }
+  }
+  for (const cx of [-0.22, 0.22]) {
+    box(0xe6c445, 0.95, 0.12, 0.012, ROAD_LENGTH, cx, 0.013, centreZ);
+  }
+  for (const laneX of [-7.33, -3.67, 3.67, 7.33]) {
+    for (let z = minZ + 3; z < maxZ - 8; z += 12) {
+      if (nearSouthCross(z + 2, 9)) continue;
+      box(0xe8e2cf, 0.95, 0.14, 0.012, 4, laneX, 0.013, z + 2);
+    }
+  }
+
+  // parallel avenues and ring roads
+  for (const sx of SIDE_ROADS) {
+    const halfWidth = roadHalfFor(sx);
+    box(0x3f4246, 1, halfWidth * 2, 0.2, ROAD_LENGTH, sx, -0.1, centreZ);
+    for (const cx of [sx - 0.22, sx + 0.22]) {
+      box(0xe6c445, 0.95, 0.12, 0.012, ROAD_LENGTH, cx, 0.013, centreZ);
+    }
+    for (const laneOffset of [-halfWidth * 0.52, halfWidth * 0.52]) {
+      for (let z = minZ + 3; z < maxZ - 8; z += 12) {
+        if (nearSouthCross(z + 2, 9)) continue;
+        box(0xe8e2cf, 0.95, 0.14, 0.012, 4, sx + laneOffset, 0.013, z + 2);
+      }
+    }
+    for (const edgeX of [sx - halfWidth + 0.5, sx + halfWidth - 0.5]) {
+      for (const [z0, z1] of edgeZSegments) {
+        box(0xe8e2cf, 0.95, 0.16, 0.012, z1 - z0, edgeX, 0.013, (z0 + z1) / 2);
+      }
+    }
+  }
+
+  // cross streets
+  const crossSpan = cityMaxX - cityMinX;
+  const crossMidX = (cityMinX + cityMaxX) / 2;
+  for (const cz of SOUTH_CROSS_ZS) {
+    box(0x3f4246, 1, crossSpan, 0.2, CROSS_HALF * 2, crossMidX, -0.1, cz);
+    for (const dz of [-0.22, 0.22]) {
+      box(0xe6c445, 0.95, crossSpan, 0.012, 0.12, crossMidX, 0.013, cz + dz);
+    }
+    for (const laneOffset of [-CROSS_HALF * 0.52, CROSS_HALF * 0.52]) {
+      for (let x = cityMinX + 4; x < cityMaxX - 8; x += 12) {
+        if (Math.abs(x + 2) < ROAD_HALF + 10) continue;
+        if (SIDE_ROADS.some((sx) => Math.abs(x + 2 - sx) < roadHalfFor(sx) + 10)) continue;
+        box(0xe8e2cf, 0.95, 4, 0.012, 0.14, x + 2, 0.013, cz + laneOffset);
+      }
+    }
+    for (const edgeZ of [cz - CROSS_HALF + 0.5, cz + CROSS_HALF - 0.5]) {
+      for (const [x0, x1] of crossSidewalkSegments) {
+        if (x1 - x0 <= 1) continue;
+        box(0xe8e2cf, 0.95, x1 - x0, 0.012, 0.16, (x0 + x1) / 2, 0.013, edgeZ);
+      }
+    }
+
+    // Busy junction borders stay in the box batch instead of adding seven
+    // transparent planes per city.
+    for (const borderZ of [cz - CROSS_HALF + 0.4, cz + CROSS_HALF - 0.4]) {
+      box(0xd8ac32, 0.95, ROAD_HALF * 2 - 0.6, 0.012, 0.14, 0, 0.018, borderZ);
+    }
+    for (const borderX of [-(ROAD_HALF - 0.4), ROAD_HALF - 0.4]) {
+      box(0xd8ac32, 0.95, 0.14, 0.012, CROSS_HALF * 2 - 0.6, borderX, 0.018, cz);
+    }
+
+    // zebras and stop lines at the boulevard junction
+    for (const dir of [-1, 1]) {
+      box(0xe8e2cf, 0.95, ROAD_HALF - 1.4, 0.014, 0.34,
+        dir * (ROAD_HALF / 2 + 0.35), 0.014, cz + dir * (CROSS_HALF + 5.6));
+      for (let i = 0; i < 18; i += 1) {
+        box(0xece7d8, 0.95, 0.56, 0.015, 3.8, -9.8 + i * 1.12, 0.015,
+          cz + dir * (CROSS_HALF - 1.8));
+      }
+      box(0xe8e2cf, 0.95, 0.34, 0.014, CROSS_HALF - 1.4,
+        dir * (ROAD_HALF + 5.6), 0.014, cz - dir * (CROSS_HALF / 2 + 0.3));
+    }
+    for (const [x0, x1] of crossSidewalkSegments) {
+      const len = x1 - x0;
+      if (len <= 1) continue;
+      const cx = (x0 + x1) / 2;
+      for (const dz of [-(CROSS_HALF + 1.5), CROSS_HALF + 1.5]) {
+        box(0xaba494, 0.95, len, 0.18, 3, cx, 0.09, cz + dz);
+      }
+    }
+  }
+
+  // boulevard kerbs and paved footways
+  for (const side of [-1, 1]) {
+    box(0x928b7c, 0.95, 0.34, 0.18, ROAD_LENGTH, side * (ROAD_HALF + 0.17), 0.09, centreZ);
+  }
+  for (let z = minZ; z < maxZ; z += 12) {
+    const slabZ = z + 6;
+    if (nearSouthCross(slabZ, 5)) continue;
+    const shade = Math.abs(z / 12) % 2 === 0 ? 0xaba494 : 0xb2ab9b;
+    for (const side of [-1, 1]) {
+      box(shade, 0.95, 6, 0.18, 12, side * (ROAD_HALF + 3.3), 0.09, slabZ);
+    }
+    box(0x8f8879, 0.95, 0.4, 0.02, 12, -ROAD_HALF - 0.6, 0.185, slabZ);
+    box(0x8f8879, 0.95, 0.4, 0.02, 12, ROAD_HALF + 0.6, 0.185, slabZ);
+  }
+  const southZSegments = buildSegments(minZ, maxZ, SOUTH_CROSS_ZS);
+  for (const sx of SIDE_ROADS) {
+    const halfWidth = roadHalfFor(sx);
+    for (const [z0, z1] of southZSegments) {
+      const len = z1 - z0;
+      if (len <= 1) continue;
+      const cz = (z0 + z1) / 2;
+      const shade = Math.abs(Math.round(cz / 12)) % 2 === 0 ? 0xaba494 : 0xb2ab9b;
+      for (const dx of [-(halfWidth + 1.5), halfWidth + 1.5]) {
+        box(shade, 0.95, 3, 0.18, len, sx + dx, 0.09, cz);
+      }
+      box(0x8f8879, 0.95, 0.4, 0.02, len, sx - halfWidth - 0.55, 0.185, cz);
+      box(0x8f8879, 0.95, 0.4, 0.02, len, sx + halfWidth + 0.55, 0.185, cz);
+    }
+  }
+
+  // Buildings: the same six rows per side, plus shops along each cross street.
+  const palette = [
+    0xcdbb9e, 0xbfa58a, 0xa7b79f, 0x98a6b6, 0xd4c6ab, 0xb29b84, 0xa9b9b3,
+    0xc9a07a, 0x9db0a0, 0xc7b9d6, 0xe0cfa8, 0x8fa3b8, 0xb5836a, 0x7f9a8c
+  ];
+  const trims = [0xe4dcc9, 0xd9d0bd, 0xcbc2ae, 0xb8a88c, 0x8d7f6a];
+  const pickStyle = (): number => Math.floor(rnd() * 6);
+  const row = (
+    side: number,
+    baseX: number,
+    minDepth: number,
+    maxDepth: number,
+    minHeight: number,
+    maxHeight: number,
+    gap: number,
+    maxWidth = 14
+  ): void => {
+    for (const [from, to] of buildSegments(minZ, maxZ, SOUTH_CROSS_ZS, CROSS_HALF + 13)) {
+      let z = from + 0.8;
+      while (z < to - minDepth - 0.8) {
+        const depth = minDepth + rnd() * (maxDepth - minDepth);
+        if (z + depth > to - 0.8) break;
+        const width = 7 + rnd() * Math.max(0, maxWidth - 7);
+        const height = minHeight + rnd() * (maxHeight - minHeight);
+        const x = side * (baseX + width / 2 + rnd() * 1.4);
+        addBuilding(
+          colliders,
+          buildings,
+          x,
+          z + depth / 2,
+          {
+            width,
+            depth,
+            height,
+            color: palette[Math.floor(rnd() * palette.length)],
+            trim: trims[Math.floor(rnd() * trims.length)],
+            side,
+            style: pickStyle(),
+            crossZs: SOUTH_CROSS_ZS
+          },
+          rnd
+        );
+        z += depth + gap + rnd() * 2.5;
+      }
+    }
+  };
+
+  for (const side of [-1, 1]) {
+    row(side, BUILD_LINE + 0.9, 9, 15, 6, 22, 1.6, 14);
+    row(side, 37, 8, 12, 5, 16, 2, 16);
+    row(side, SIDE_ROAD_X + SIDE_HALF + 4, 8, 13, 5, 17, 2, 10);
+    row(side, OUTER_ROAD_X + OUTER_HALF + 3, 8, 12, 5, 15, 2, 11);
+    row(side, (OUTER_ROAD_X + FAR_ROAD_X) / 2 - 8, 8, 13, 5, 17, 2, 11);
+    row(side, FAR_ROAD_X + FAR_HALF + 4, 8, 12, 5, 16, 2, 12);
+  }
+
+  for (const cz of SOUTH_CROSS_ZS) {
+    for (const [x0, x1] of crossSidewalkSegments) {
+      let x = x0 + 2;
+      while (x < x1 - 2) {
+        const width = Math.min(7 + rnd() * 5, x1 - x - 2);
+        if (width < 5) break;
+        const depth = 7 + rnd() * 3;
+        const height = 4 + rnd() * 11;
+        for (const side of [-1, 1]) {
+          const centreZ = cz + side * (CROSS_HALF + 4 + depth / 2);
+          if (centreZ < minZ || centreZ > maxZ) continue;
+          addBuilding(
+            colliders,
+            buildings,
+            x + width / 2,
+            centreZ,
+            {
+              width,
+              depth,
+              height,
+              color: palette[Math.floor(rnd() * palette.length)],
+              trim: trims[Math.floor(rnd() * trims.length)],
+              side: 0,
+              style: pickStyle(),
+              crossZs: SOUTH_CROSS_ZS
+            },
+            rnd
+          );
+        }
+        x += width + 2 + rnd() * 2;
+      }
+    }
+  }
+
+  // Street furniture makes the duplicate read as a lived-in city, still inside
+  // the shared instanced batches and collider index.
+  let lampIndex = 0;
+  for (let z = minZ + 18; z < maxZ - 18; z += 28) {
+    if (nearSouthCross(z, 8)) continue;
+    for (const side of [-1, 1]) {
+      addStreetLight(colliders, side * (ROAD_HALF + 3.2), z, side > 0);
+      if (lampIndex % 3 === 0) {
+        addPalm(colliders, side * (ROAD_HALF + 5.2), z + 8, rnd);
+      }
+      if (lampIndex % 5 === 0) {
+        addKiosk(colliders, side * (ROAD_HALF + 4.6), z - 9,
+          [0xc94b33, 0x2f7f5b, 0x2d6fa8][lampIndex % 3], rnd);
+      }
+    }
+    lampIndex += 1;
+  }
+  for (const sx of SIDE_ROADS) {
+    const lightX = sx + roadHalfFor(sx) + 2.4;
+    for (let z = minZ + 42; z < maxZ - 42; z += 56) {
+      if (nearSouthCross(z, 8)) continue;
+      addStreetLight(colliders, lightX, z, sx > 0);
+    }
+  }
+
+  addWelcomeGantry(group, 'WELCOME TO SOUTH LAKE STATE', 'LAKE CITY · TWIN OF KANO',
+    468, 1512, Math.PI / 2, 22);
+  addSign(group, 'LAKE CITY', '#173a2b', '#9ff0bc', 0, 8, minZ + 18, 0, 10);
 }
 
 /** Small villages and waystations that give the new states a sense of place. */
@@ -5539,6 +5894,7 @@ export function createCity(): City {
   buildMountainPass(group, colliders);
   buildLakeChad(group, colliders);
   buildLakeCrossing(group);
+  buildSouthCity(group, colliders, buildings);
   // State border gantries. The wide spans straddle the highways so they read
   // as proper welcome structures rather than floating sign boards.
   addWelcomeGantry(group, 'WELCOME TO PLATEAU STATE', 'HIGHLANDS · WATCH THE BENDS',
@@ -5603,6 +5959,9 @@ export function createCity(): City {
     { name: 'Sahara Highway', x: 900, z: DESERT_HIGHWAY_Z, radius: 360 },
     { name: 'Plateau State', x: 900, z: -980, radius: 340 },
     { name: 'Lake Chad Basin', x: LAKE_CX, z: LAKE_CZ, radius: 360 },
+    { name: 'South Lake State', x: 0, z: SOUTH_CITY_CENTER_Z, radius: 420 },
+    { name: 'Lake City', x: 0, z: SOUTH_CITY_CENTER_Z + 40, radius: 160 },
+    { name: 'Malafo South', x: -300, z: SOUTH_CITY_CENTER_Z + 260, radius: 150 },
     { name: 'Kaduna State', x: -980, z: 0, radius: 340 },
     { name: 'Katsina State', x: -330, z: -1000, radius: 340 }
   ];
@@ -5665,6 +6024,7 @@ export function createCity(): City {
       Math.abs(z) <= half + GROUND_EXTRA
     ) return 0;
     if (onJettyDeck(x, z)) return 0.16;
+    if (inSouthState(x, z)) return isRoadAt(x, z) ? 0 : SIDEWALK_TOP;
     if (x < WEST_SHORE_X) {
       return x >= WEST_DISTRICT_MIN_X && x <= WEST_DISTRICT_MAX_X
         ? SIDEWALK_TOP
@@ -5690,7 +6050,7 @@ export function createCity(): City {
     worldMinX: SAVANNA_MIN_X - 60,
     worldMaxX: DESERT_HIGHWAY_END_X + 60,
     worldMinZ: PLATEAU_MIN_Z - 60,
-    worldMaxZ: LAKE_MAX_Z + 60,
+    worldMaxZ: SOUTH_STATE_MAX_Z + 20,
     landmarks,
     sites,
     properties,
@@ -5705,7 +6065,7 @@ export function createCity(): City {
     ],
     railStations,
     parkingSpaces,
-    crossZs: CROSS_ZS,
+    crossZs: [...CROSS_ZS, ...SOUTH_CROSS_ZS],
     sideRoads: SIDE_ROADS,
     airportGate,
     radarGroup,
@@ -5738,6 +6098,8 @@ export function createCity(): City {
         x <= DESERT_HIGHWAY_END_X + 60 &&
         Math.abs(z) <= half + GROUND_EXTRA
       ) return null;
+      // The duplicated city sits on its own dry landmass beyond the lake.
+      if (inSouthState(x, z)) return null;
       if (
         isRiverAt(x, z) &&
         !isRoadAt(x, z) &&

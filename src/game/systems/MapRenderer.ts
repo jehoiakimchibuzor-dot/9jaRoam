@@ -3,6 +3,7 @@ import {
   CAUSEWAY_HALF_W,
   CAUSEWAY_X,
   CROSS_HALF,
+  CROSS_ZS,
   DUNES_MAX_X,
   DUNES_MAX_Z,
   DUNES_MIN_X,
@@ -21,9 +22,15 @@ import {
   SAVANNA_MAX_Z,
   SAVANNA_MIN_X,
   SAVANNA_MIN_Z,
+  SOUTH_CROSS_ZS,
+  SOUTH_STATE_MAX_X,
+  SOUTH_STATE_MAX_Z,
+  SOUTH_STATE_MIN_X,
+  SOUTH_STATE_MIN_Z,
   WEST_DISTRICT_MAX_X,
   WEST_DISTRICT_MIN_X,
   WEST_SHORE_X,
+  WORLD_HALF_X,
   roadHalfFor,
   type City,
   type CitySite,
@@ -575,6 +582,11 @@ export class MapRenderer {
     rect(SAVANNA_MIN_X, SAVANNA_MAX_X, SAVANNA_MIN_Z, SAVANNA_MAX_Z, palette.savanna);
     rect(DUNES_MIN_X, DUNES_MAX_X, DUNES_MIN_Z, DUNES_MAX_Z, palette.dunes);
     rect(LAKE_MIN_X, LAKE_MAX_X, LAKE_MIN_Z, LAKE_MAX_Z, palette.lake);
+    rect(
+      SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
+      SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
+      palette.district
+    );
 
     for (const building of city.buildings) {
       rect(building.minX, building.maxX, building.minZ, building.maxZ, palette.building);
@@ -587,8 +599,11 @@ export class MapRenderer {
         : roadHalfFor(roadX);
       rect(roadX - half, roadX + half, city.worldMinZ, city.worldMaxZ, palette.road);
     }
-    for (const crossZ of city.crossZs) {
+    for (const crossZ of CROSS_ZS) {
       rect(city.worldMinX, city.worldMaxX, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
+    }
+    for (const crossZ of SOUTH_CROSS_ZS) {
+      rect(-WORLD_HALF_X, WORLD_HALF_X, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
     }
     const [railStartX, railStartY] = point(EAST_ROAD_X, city.worldMinZ);
     const [railEndX, railEndY] = point(EAST_ROAD_X, city.worldMaxZ);
@@ -848,6 +863,14 @@ export class MapRenderer {
       palette.miniRiver
     );
 
+    // The duplicated south-bank state has its own dry footprint, drawn before
+    // building footprints so its streets read on top of it.
+    poly(
+      SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
+      SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
+      palette.miniDistrict
+    );
+
     // Buildings give the map its real shape.
     for (const b of city.buildings) {
       const cx = (b.minX + b.maxX) / 2;
@@ -869,8 +892,11 @@ export class MapRenderer {
       city.worldMaxZ,
       palette.miniRoad
     );
-    for (const cz of city.crossZs) {
+    for (const cz of CROSS_ZS) {
       poly(city.worldMinX, city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
+    }
+    for (const cz of SOUTH_CROSS_ZS) {
+      poly(-WORLD_HALF_X, WORLD_HALF_X, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
     }
     poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, city.worldMinZ, city.worldMaxZ, palette.miniBridge);
 
@@ -891,8 +917,11 @@ export class MapRenderer {
 
     // Centre lines.
     poly(-0.25, 0.25, city.worldMinZ, city.worldMaxZ, palette.miniCentre);
-    for (const cz of city.crossZs) {
+    for (const cz of CROSS_ZS) {
       poly(city.worldMinX, city.worldMaxX, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
+    }
+    for (const cz of SOUTH_CROSS_ZS) {
+      poly(-WORLD_HALF_X, WORLD_HALF_X, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
     }
 
     const propertySiteIds = new Set(city.properties.map((property) => property.siteId));

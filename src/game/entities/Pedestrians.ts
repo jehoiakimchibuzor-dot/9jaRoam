@@ -16,6 +16,9 @@ import {
   airportWestLimitX,
   roadHalfFor,
   SIDE_ROADS,
+  SOUTH_CITY_MAX_Z,
+  SOUTH_CITY_MIN_Z,
+  SOUTH_CROSS_ZS,
   WEST_DISTRICT_MIN_X,
   WORLD_HALF_X
 } from '../world/City';
@@ -792,7 +795,12 @@ export class Pedestrians {
 
   /** Move a far-away pedestrian to a road just outside the view distance. */
   private recycle(p: Pedestrian, player: THREE.Vector3, city: City): void {
+    // The same roster serves both cities: walkers follow the player into the
+    // south-bank state instead of being recycled back to the original grid.
+    const south = player.z > SOUTH_CITY_MIN_Z - 160;
     const zLimit = city.maxZ - 16;
+    const zMin = south ? SOUTH_CITY_MIN_Z + 14 : -zLimit;
+    const zMax = south ? SOUTH_CITY_MAX_Z - 14 : zLimit;
     const xLimit = WORLD_HALF_X - 12;
     const roll = Math.random();
 
@@ -806,20 +814,21 @@ export class Pedestrians {
         const side = Math.random() < 0.5 ? -1 : 1;
         p.fixed = road + side * (roadHalfFor(road) + 2.2 + Math.random());
       }
-      p.min = -zLimit;
-      p.max = zLimit;
-      p.along = this.nearbyCoordinate(player.z, zLimit, 70, 125);
+      p.min = zMin;
+      p.max = zMax;
+      p.along = this.nearbyCoordinate(player.z, zMin, zMax, 70, 125);
     } else {
       p.axis = 'x';
-      let nearest = CROSS_ZS[0];
-      for (const cz of CROSS_ZS) {
+      const crossings = south ? SOUTH_CROSS_ZS : CROSS_ZS;
+      let nearest = crossings[0];
+      for (const cz of crossings) {
         if (Math.abs(cz - player.z) < Math.abs(nearest - player.z)) nearest = cz;
       }
       const side = Math.random() < 0.5 ? -1 : 1;
       p.fixed = nearest + side * (CROSS_HALF + 1 + Math.random() * 0.8);
-      p.min = WEST_DISTRICT_MIN_X + 2;
-      p.max = Math.min(xLimit, airportWestLimitX(p.fixed));
-      p.along = Math.max(p.min, this.nearbyCoordinate(player.x, xLimit, 70, 125));
+      p.min = south ? -xLimit : WEST_DISTRICT_MIN_X + 2;
+      p.max = south ? xLimit : Math.min(xLimit, airportWestLimitX(p.fixed));
+      p.along = this.nearbyCoordinate(player.x, p.min, p.max, 70, 125);
     }
 
     p.dir = Math.random() < 0.5 ? 1 : -1;
@@ -836,12 +845,19 @@ export class Pedestrians {
     p.animator.phase = Math.random() * Math.PI * 2;
   }
 
-  private nearbyCoordinate(centre: number, limit: number, minGap: number, maxGap: number): number {
+  private nearbyCoordinate(
+    centre: number,
+    min: number,
+    max: number,
+    minGap: number,
+    maxGap: number
+  ): number {
+    if (max <= min) return (min + max) / 2;
     const dir = Math.random() < 0.5 ? 1 : -1;
     const gap = minGap + Math.random() * (maxGap - minGap);
     let candidate = centre + dir * gap;
-    if (candidate > limit || candidate < -limit) candidate = centre - dir * gap;
-    return Math.max(-limit, Math.min(limit, candidate));
+    if (candidate > max || candidate < min) candidate = centre - dir * gap;
+    return Math.max(min, Math.min(max, candidate));
   }
 
   /** Returns true when the walker bounced off a lane end (a schedule waypoint). */

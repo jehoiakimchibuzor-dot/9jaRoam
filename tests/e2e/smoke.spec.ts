@@ -144,6 +144,35 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(lakeCrossing.highBlocks).toBe(0);
   expect(lakeCrossing.rails).toBeGreaterThan(2);
 
+  const southState = await test.step('a second full city sits dry south of Lake Chad', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const city = g.city;
+      const southBuildings = city.buildings.filter((b: any) => b.minZ > 1480 && b.maxZ < 2520);
+      return {
+        worldMaxZ: city.worldMaxZ,
+        district: city.districtAt(0, 2000),
+        roadHeight: city.groundHeightAt(0, 2000),
+        pavementHeight: city.groundHeightAt(20, 2000),
+        water: city.waterAt(0, 2000),
+        connectorRoad: city.isRoad(468, 1512),
+        connectorDry: city.waterAt(1120, 1390),
+        crossZs: city.crossZs.filter((z: number) => z > 1480 && z < 2520),
+        buildings: southBuildings.length
+      };
+    })
+  );
+
+  expect(southState.worldMaxZ).toBeGreaterThan(2520);
+  expect(southState.district).toBe('South Lake State');
+  expect(southState.roadHeight).toBeLessThan(0.1);
+  expect(southState.pavementHeight).toBeGreaterThan(0.1);
+  expect(southState.water).toBeNull();
+  expect(southState.connectorRoad).toBe(true);
+  expect(southState.connectorDry).toBeNull();
+  expect(southState.crossZs.length).toBe(7);
+  expect(southState.buildings).toBeGreaterThan(50);
+
   await test.step('desert and former elevated lanes carry fast traffic at street level', async () => {
     const roads = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;

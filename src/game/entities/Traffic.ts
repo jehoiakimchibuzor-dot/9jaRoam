@@ -15,6 +15,9 @@ import {
   ROAD_HALF,
   ROAD_LENGTH,
   roadHalfFor,
+  SOUTH_CITY_MAX_Z,
+  SOUTH_CITY_MIN_Z,
+  SOUTH_CROSS_ZS,
   DESERT_FRONTAGE_END_X,
   DESERT_FRONTAGE_HALF_WIDTH,
   DESERT_FRONTAGE_START_X,
@@ -87,6 +90,8 @@ interface TrafficVehicle {
   frontier?: boolean;
   /** Flat bridge route that used to be an elevated deck. */
   bridge?: boolean;
+  /** Recycles onto the duplicated city grid south of Lake Chad. */
+  south?: boolean;
   /** Centre line of this road, used to mirror into the opposite lane on a U-turn. */
   center: number;
   /** Current heading; normally derived from dir, but animated during a U-turn. */
@@ -116,6 +121,8 @@ interface SpawnSpec {
 
 // --- Road geometry -------------------------------------------------------
 const Z_LIMIT = ROAD_LENGTH / 2 - 12;
+const SOUTH_Z_MIN = SOUTH_CITY_MIN_Z + 12;
+const SOUTH_Z_MAX = SOUTH_CITY_MAX_Z - 12;
 const X_LIMIT = WORLD_HALF_X - 8;
 // Cross-street traffic turns back at the west shoreline, where the land ends.
 const X_MIN = WEST_DISTRICT_MIN_X + CROSS_HALF;
@@ -159,14 +166,14 @@ function nearestNumber(values: readonly number[], target: number): number {
 }
 
 /** Centre line of the road a spawn lane belongs to. */
-function laneCenterFor(axis: Axis, fixed: number, frontier: boolean): number {
+function laneCenterFor(axis: Axis, fixed: number, frontier: boolean, south = false): number {
   if (axis === 'x') {
     if (frontier) {
       return Math.abs(fixed - DESERT_HIGHWAY_Z) <= Math.abs(fixed - DESERT_FRONTAGE_Z)
         ? DESERT_HIGHWAY_Z
         : DESERT_FRONTAGE_Z;
     }
-    return nearestNumber(CROSS_ZS, fixed);
+    return nearestNumber(south ? SOUTH_CROSS_ZS : CROSS_ZS, fixed);
   }
   return nearestNumber([0, CAUSEWAY_X, ...SIDE_ROADS], fixed);
 }
@@ -293,26 +300,46 @@ interface LaneSpec {
   axis: Axis;
   fixed: number;
   dir: 1 | -1;
+  /** Lane belongs to the duplicate city south of Lake Chad. */
+  south?: boolean;
 }
 
-const LANES: LaneSpec[] = [];
+/**
+ * Recycling pools. Both grids use the same x coordinates, but keeping the pools
+ * separate means a driver entering the new state gets traffic on its streets
+ * instead of cars teleporting back to Kano.
+ */
+const NORTH_LANES: LaneSpec[] = [];
+const SOUTH_LANES: LaneSpec[] = [];
 {
   // Boulevard: left half northbound, right half southbound.
-  for (const fixed of [-MAIN_OUTER, -MAIN_INNER]) LANES.push({ axis: 'z', fixed, dir: 1 });
-  for (const fixed of [MAIN_INNER, MAIN_OUTER]) LANES.push({ axis: 'z', fixed, dir: -1 });
+  for (const fixed of [-MAIN_OUTER, -MAIN_INNER]) NORTH_LANES.push({ axis: 'z', fixed, dir: 1 });
+  for (const fixed of [MAIN_INNER, MAIN_OUTER]) NORTH_LANES.push({ axis: 'z', fixed, dir: -1 });
   // Every avenue and ring road, both carriageways. Lanes that would slice
   // straight through the airport perimeter are dropped: AI cars never test
   // static colliders, so a lane through the fence would drive through it.
   for (const road of SIDE_ROADS) {
     const lane = roadHalfFor(road) * 0.5;
     if (airportBlocksZLane(road - lane)) continue;
-    LANES.push({ axis: 'z', fixed: road - lane, dir: 1 });
-    LANES.push({ axis: 'z', fixed: road + lane, dir: -1 });
+    NORTH_LANES.push({ axis: 'z', fixed: road - lane, dir: 1 });
+    NORTH_LANES.push({ axis: 'z', fixed: road + lane, dir: -1 });
   }
   // Cross streets: both directions in both lanes.
   for (const crossZ of CROSS_ZS) {
-    LANES.push({ axis: 'x', fixed: crossZ + CROSS_LANE, dir: 1 });
-    LANES.push({ axis: 'x', fixed: crossZ - CROSS_LANE, dir: -1 });
+    NORTH_LANES.push({ axis: 'x', fixed: crossZ + CROSS_LANE, dir: 1 });
+    NORTH_LANES.push({ axis: 'x', fixed: crossZ - CROSS_LANE, dir: -1 });
+  }
+  // The south state is a clean copy of the same grid, with no airport to avoid.
+  for (const fixed of [-MAIN_OUTER, -MAIN_INNER]) SOUTH_LANES.push({ axis: 'z', fixed, dir: 1, south: true });
+  for (const fixed of [MAIN_INNER, MAIN_OUTER]) SOUTH_LANES.push({ axis: 'z', fixed, dir: -1, south: true });
+  for (const road of SIDE_ROADS) {
+    const lane = roadHalfFor(road) * 0.5;
+    SOUTH_LANES.push({ axis: 'z', fixed: road - lane, dir: 1, south: true });
+    SOUTH_LANES.push({ axis: 'z', fixed: road + lane, dir: -1, south: true });
+  }
+  for (const crossZ of SOUTH_CROSS_ZS) {
+    SOUTH_LANES.push({ axis: 'x', fixed: crossZ + CROSS_LANE, dir: 1, south: true });
+    SOUTH_LANES.push({ axis: 'x', fixed: crossZ - CROSS_LANE, dir: -1, south: true });
   }
 }
 
@@ -426,6 +453,7 @@ export class Traffic {
         wreckedAt: -1,
         frontier: spec.frontier,
         bridge: spec.bridge,
+        south: false,
         center: laneCenterFor(spec.axis, spec.fixed, Boolean(spec.frontier)),
         yaw,
         turning: 0,
@@ -910,7 +938,7 @@ export class Traffic {
     v.turnBaseYaw = v.yaw;
     v.turnFromFixed = v.fixed;
     v.turnToFixed = v.fixed;
-    v.center = laneCenterFor(v.axis, v.fixed, Boolean(v.frontier));
+    v.center = laneCenterFor(v.axis, v.fixed, Boolean(v.frontier), Boolean(v.south));
     if (v.axis === 'z') {
       const surface = this.city.roadSurfaceAt(v.fixed, v.along, 'z', v.roadLayer);
       v.rig.group.position.set(v.fixed, surface.height, v.along);
@@ -929,23 +957,28 @@ export class Traffic {
   private recycle(v: TrafficVehicle, player: THREE.Vector3): void {
     this.repairRig(v.rig);
     v.wreckedAt = -1;
+    // Follow the player into the duplicated state. The original roster is
+    // reused, so the new grid gets traffic without another rig or draw call.
+    const south = player.z > SOUTH_CITY_MIN_Z - 160;
+    const lanes = south ? SOUTH_LANES : NORTH_LANES;
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const lane = LANES[Math.floor(Math.random() * LANES.length)];
-      const limit = lane.axis === 'z' ? Z_LIMIT : laneMaxX(lane.fixed);
+      const lane = lanes[Math.floor(Math.random() * lanes.length)];
+      const min = lane.axis === 'z'
+        ? (south ? SOUTH_Z_MIN : -Z_LIMIT)
+        : (south ? -X_LIMIT : X_MIN);
+      const max = lane.axis === 'z'
+        ? (south ? SOUTH_Z_MAX : Z_LIMIT)
+        : laneMaxX(lane.fixed);
       const centre = lane.axis === 'z' ? player.z : player.x;
-      const along = this.nearbyCoordinate(
-        centre,
-        limit,
-        VIEW_DISTANCE + 28,
-        VIEW_DISTANCE + 125
-      );
+      const along = this.nearbyCoordinate(centre, min, max, VIEW_DISTANCE + 28, VIEW_DISTANCE + 125);
       if (this.laneBlocked(lane.axis, lane.fixed, along, v)) continue;
       v.axis = lane.axis;
       v.fixed = lane.fixed;
       v.dir = lane.dir;
-      v.along = lane.axis === 'x' ? Math.max(X_MIN, along) : along;
-      v.min = lane.axis === 'z' ? -limit : X_MIN;
-      v.max = limit;
+      v.south = south;
+      v.along = along;
+      v.min = min;
+      v.max = max;
       v.speed = v.cruise;
       v.stop = 0;
       v.hesitation = 0;
@@ -957,12 +990,19 @@ export class Traffic {
     }
   }
 
-  private nearbyCoordinate(centre: number, limit: number, minGap: number, maxGap: number): number {
+  private nearbyCoordinate(
+    centre: number,
+    min: number,
+    max: number,
+    minGap: number,
+    maxGap: number
+  ): number {
+    if (max <= min) return (min + max) / 2;
     const dir = Math.random() < 0.5 ? 1 : -1;
     const gap = minGap + Math.random() * (maxGap - minGap);
     let candidate = centre + dir * gap;
-    if (candidate > limit || candidate < -limit) candidate = centre - dir * gap;
-    return Math.max(-limit, Math.min(limit, candidate));
+    if (candidate > max || candidate < min) candidate = centre - dir * gap;
+    return Math.max(min, Math.min(max, candidate));
   }
 
   private laneBlocked(axis: Axis, fixed: number, along: number, self: TrafficVehicle): boolean {
@@ -1345,8 +1385,9 @@ export class Traffic {
   /** True when avenue/boulevard traffic is inside or closing on a junction. */
   private avenueTrafficNear(x: number, v: TrafficVehicle): boolean {
     const half = x === 0 ? ROAD_HALF : roadHalfFor(x);
-    let crossZ = CROSS_ZS[0];
-    for (const cz of CROSS_ZS) {
+    const crossings = v.south ? SOUTH_CROSS_ZS : CROSS_ZS;
+    let crossZ = crossings[0];
+    for (const cz of crossings) {
       if (Math.abs(cz - v.fixed) < Math.abs(crossZ - v.fixed)) crossZ = cz;
     }
     for (const other of this.list) {
@@ -1360,14 +1401,15 @@ export class Traffic {
     return false;
   }
 
-  /** Only boulevard lanes have signal heads; avenue and ring traffic keeps moving. */
+  /** Only the original boulevard has signal heads; the south grid uses priority junctions. */
   private obeysSignals(v: TrafficVehicle): boolean {
-    return v.axis === 'z' && Math.abs(v.fixed) < 20;
+    return !v.south && v.axis === 'z' && Math.abs(v.fixed) < 20;
   }
 
   /** Next junction on this vehicle's path (signals on the boulevard, priority elsewhere). */
   private junctionAhead(v: TrafficVehicle): number | null {
-    const points = v.axis === 'z' ? CROSS_ZS : [0, ...SIDE_ROADS];
+    const crossings = v.south ? SOUTH_CROSS_ZS : CROSS_ZS;
+    const points = v.axis === 'z' ? crossings : [0, ...SIDE_ROADS];
     let best: number | null = null;
     let bestGap = Infinity;
     for (const point of points) {
