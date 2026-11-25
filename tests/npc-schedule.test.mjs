@@ -6,6 +6,7 @@ import {
   pedEndpointDwell,
   pedLinePool,
   pedSpeedScale,
+  stationPatrolCount,
   trafficDensityScale,
   trafficSpeedScale,
   wantedReaction
@@ -108,5 +109,21 @@ test('traffic density thins after rush hour and late at night', () => {
   for (const hour of [0, 5, 8, 13, 18, 20, 23]) {
     const scale = trafficDensityScale(hour);
     assert.ok(scale >= 0.55 && scale <= 1);
+  }
+});
+
+test('station patrols double on the day shift and thin out at night', () => {
+  assert.equal(stationPatrolCount(10), 2);
+  assert.equal(stationPatrolCount(6.9), 1);
+  assert.equal(stationPatrolCount(7), 2);
+  assert.equal(stationPatrolCount(17.9), 2);
+  assert.equal(stationPatrolCount(18), 1);
+  assert.equal(stationPatrolCount(22), 1);
+  assert.equal(stationPatrolCount(3), 1);
+  assert.equal(stationPatrolCount(34), 2);
+  assert.equal(stationPatrolCount(Number.NaN), 2);
+  for (const hour of [0, 5, 7, 13, 18, 23]) {
+    const count = stationPatrolCount(hour);
+    assert.ok(count >= 1 && count <= 2);
   }
 });

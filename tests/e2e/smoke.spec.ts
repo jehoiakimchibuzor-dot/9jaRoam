@@ -1013,6 +1013,102 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(density.late.active).toBeGreaterThanOrEqual(14);
   expect(density.late.roster).toBe(density.rush.roster);
 
+  const stationPatrols = await test.step(
+    'station patrols follow the clock and join nearby heat',
+    async () =>
+      page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const site = g.city.sites.find((candidate: any) => candidate.kind === 'police');
+        const original = {
+          clock: g.gameClockMs,
+          wanted: g.wanted,
+          wantedDelay: g.wantedDelay,
+          escapeNotified: g.escapeNotified,
+          playerPos: g.player.group.position.clone(),
+          playerLayer: g.playerRoadLayer,
+          carPos: g.activeVehicle ? g.activeVehicle.group.position.clone() : null,
+          carLayer: g.activeVehicle?.group.userData.roadLayer ?? null
+        };
+        const setHour = (hour: number) => {
+          const date = new Date(original.clock);
+          date.setHours(hour, 0, 0, 0);
+          g.gameClockMs = date.getTime();
+          g.lightingMinute = -1;
+        };
+        const sample = (hour: number) => {
+          setHour(hour);
+          g.police.reset();
+          g.update(1 / 60);
+          const patrols = g.police.activeOfficers.filter((o: any) => o.state === 'patrol');
+          return {
+            count: patrols.length,
+            maxStationDistance: patrols.length
+              ? Math.max(
+                  ...patrols.map((o: any) =>
+                    Math.hypot(o.position.x - site.entranceX, o.position.z - site.entranceZ)
+                  )
+                )
+              : Infinity,
+            withWaypoint: patrols.every((o: any) => !!o.patrolWaypoint)
+          };
+        };
+
+        const day = sample(10);
+        const night = sample(3);
+
+        setHour(10);
+        g.police.reset();
+        g.update(1 / 60);
+        const before = g.police.patrolCount;
+
+        g.player.group.position.set(site.entranceX, g.city.groundHeightAt(site.entranceX, site.entranceZ), site.entranceZ);
+        if (g.activeVehicle) {
+          g.activeVehicle.group.position.set(site.entranceX, 0, site.entranceZ);
+          g.activeVehicle.group.userData.roadLayer = 'ground';
+          g.playerRoadLayer = 'ground';
+          g.carSpeed = 0;
+        }
+        g.wanted = 0;
+        g.wantedDelay = 0;
+        g.addWanted(3);
+        g.update(1 / 60);
+        const chasing = g.police.activeOfficers.filter(
+          (o: any) => o.state === 'chase' || o.state === 'engage'
+        ).length;
+        const remainingPatrols = g.police.patrolCount;
+        const lead = Math.hypot(
+          g.police.lastKnownPosition.x - site.entranceX,
+          g.police.lastKnownPosition.z - site.entranceZ
+        );
+
+        g.wanted = original.wanted;
+        g.wantedDelay = original.wantedDelay;
+        g.escapeNotified = original.escapeNotified;
+        g.player.group.position.copy(original.playerPos);
+        g.playerRoadLayer = original.playerLayer;
+        if (g.activeVehicle && original.carPos) {
+          g.activeVehicle.group.position.copy(original.carPos);
+          g.activeVehicle.group.userData.roadLayer = original.carLayer;
+        }
+        g.gameClockMs = original.clock;
+        g.lightingMinute = -1;
+        g.police.reset();
+        g.update(1 / 60);
+        return { day, night, before, chasing, remainingPatrols, lead };
+      })
+  );
+
+  expect(stationPatrols.day.count).toBe(2);
+  expect(stationPatrols.day.withWaypoint).toBe(true);
+  expect(stationPatrols.day.maxStationDistance).toBeLessThan(20);
+  expect(stationPatrols.night.count).toBe(1);
+  expect(stationPatrols.night.withWaypoint).toBe(true);
+  expect(stationPatrols.before).toBe(2);
+  expect(stationPatrols.chasing).toBeGreaterThanOrEqual(stationPatrols.before);
+  // A crime on the station doorstep pulls the whole standing beat into chase.
+  expect(stationPatrols.remainingPatrols).toBe(0);
+  expect(stationPatrols.lead).toBeLessThan(2);
+
   const saved = await test.step('save is scoped to the profile', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;

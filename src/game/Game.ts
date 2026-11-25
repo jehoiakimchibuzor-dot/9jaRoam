@@ -1233,6 +1233,11 @@ export class Game {
     this.moonGlow.visible = moonVisible;
   }
 
+  private currentGameHour(): number {
+    const date = new Date(this.gameClockMs);
+    return date.getHours() + date.getMinutes() / 60;
+  }
+
   private updateTimeOfDay(): void {
     const date = new Date(this.gameClockMs);
     const minute = date.getHours() * 60 + date.getMinutes();
@@ -1419,8 +1424,7 @@ export class Game {
       const playerPosition = this.player.group.position;
       const activeVehicle = this.mode === 'drive' ? this.activeVehicle : null;
       const vehiclePosition = activeVehicle?.group.position ?? null;
-      const clock = new Date(this.gameClockMs);
-      const gameHour = clock.getHours() + clock.getMinutes() / 60;
+      const gameHour = this.currentGameHour();
       this.traffic.update(
         dt,
         playerPosition,
@@ -1461,7 +1465,8 @@ export class Game {
         playerAlive: !this.dead,
         playerDriving: this.mode === 'drive',
         playerVehiclePosition: vehiclePosition,
-        wanted: this.wanted
+        wanted: this.wanted,
+        hour: gameHour
       };
       this.police.update(dt, policeContext);
 
@@ -1548,7 +1553,8 @@ export class Game {
           playerAlive: false,
           playerDriving: false,
           playerVehiclePosition: null,
-          wanted: this.wanted
+          wanted: this.wanted,
+          hour: this.currentGameHour()
         });
         this.updateWanted(dt);
       }
@@ -6257,7 +6263,7 @@ export class Game {
     if (this.hudDiag) {
       const position =
         this.mode === 'drive' && this.activeVehicle ? this.activeVehicle.group.position : this.player.group.position;
-      this.hudDiag.textContent = `mode ${this.mode}${this.inside ? ' (interior)' : ''}\nfps ${Math.round(this.fps)}\npos ${position.x.toFixed(1)}, ${position.z.toFixed(1)}\nalive ${this.dead ? 'no' : 'yes'} \u00b7 hp ${Math.round(this.health.hp)} \u00b7 ap ${Math.round(this.armour)}\nwanted ${this.wanted.toFixed(1)} \u00b7 money \u20a6${this.money}\ntraffic ${this.traffic.activeCount} \u00b7 peds ${this.pedestrians.aliveCount}\nthugs ${this.thugs.aliveCount} \u00b7 police ${this.police.officerCount}\nt ${this.elapsed.toFixed(1)}s\ndpr ${this.renderer.getPixelRatio().toFixed(2)} \u00b7 calls ${this.renderer.info.render.calls} \u00b7 tris ${(this.renderer.info.render.triangles / 1000).toFixed(0)}k`;
+      this.hudDiag.textContent = `mode ${this.mode}${this.inside ? ' (interior)' : ''}\nfps ${Math.round(this.fps)}\npos ${position.x.toFixed(1)}, ${position.z.toFixed(1)}\nalive ${this.dead ? 'no' : 'yes'} \u00b7 hp ${Math.round(this.health.hp)} \u00b7 ap ${Math.round(this.armour)}\nwanted ${this.wanted.toFixed(1)} \u00b7 money \u20a6${this.money}\ntraffic ${this.traffic.activeCount} \u00b7 peds ${this.pedestrians.aliveCount}\nthugs ${this.thugs.aliveCount} \u00b7 police ${this.police.officerCount} \u00b7 patrol ${this.police.patrolCount}\nt ${this.elapsed.toFixed(1)}s\ndpr ${this.renderer.getPixelRatio().toFixed(2)} \u00b7 calls ${this.renderer.info.render.calls} \u00b7 tris ${(this.renderer.info.render.triangles / 1000).toFixed(0)}k`;
     }
 
     if (this.ui.healthFill) {

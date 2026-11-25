@@ -162,6 +162,16 @@ export function trafficDensityScale(hour: number): number {
   return 0.86;
 }
 
+/**
+ * Number of officers standing watch outside the police station. Day shift
+ * doubles the team; evenings and the small hours keep a single desk officer.
+ * The count is pure so it can be tested without a scene and costs no meshes.
+ */
+export function stationPatrolCount(hour: number): number {
+  const h = normalizedHour(hour);
+  return h >= 7 && h < 18 ? 2 : 1;
+}
+
 export interface WantedReaction {
   pedRadius: number;
   pedFleeSeconds: number;

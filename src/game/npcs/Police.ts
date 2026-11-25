@@ -5,8 +5,9 @@ import { City } from '../world/City';
 import { CombatCallbacks, CombatHit } from '../systems/CombatTypes';
 import { clamp, hasLineOfSight, pushOutColliders } from '../systems/Physics';
 import { createHealth, damageHealth, Health } from '../systems/Health';
+import { stationPatrolCount } from '../systems/NpcSchedule';
 
-type OfficerState = 'idle' | 'chase' | 'engage' | 'down' | 'dead';
+type OfficerState = 'idle' | 'patrol' | 'chase' | 'engage' | 'down' | 'dead';
 
 interface Officer {
   id: number;
@@ -23,6 +24,8 @@ interface Officer {
   downTimer: number;
   spawnAge: number;
   visible: boolean;
+  patrolIndex: number;
+  patrolWaypoint: THREE.Vector3 | null;
 }
 
 export interface PoliceContext {
@@ -31,9 +34,15 @@ export interface PoliceContext {
   playerDriving: boolean;
   playerVehiclePosition: THREE.Vector3 | null;
   wanted: number;
+  hour: number;
 }
 
 const SKINS = [0x7a4a28, 0x8a5a36, 0x6b3f22, 0x9a6a45];
+/** Two standing patrols plus the five-star dispatch ceiling. */
+const MAX_OFFICERS = 7;
+/** A crime this close to the station pulls the standing patrol into the chase. */
+const STATION_JOIN_RADIUS = 74;
+const PATROL_SPEED = 1.6;
 
 export class Police {
   private officers: Officer[] = [];
@@ -55,6 +64,9 @@ export class Police {
   private carHealth = 165;
   private carWrecked = false;
   private carWreckTimer = 0;
+  private stationAvailable = false;
+  private stationAnchor = new THREE.Vector3();
+  private stationWaypoints: THREE.Vector3[] = [];
 
   constructor(
     private scene: THREE.Scene,
@@ -65,10 +77,30 @@ export class Police {
     this.car.group.visible = false;
     this.scene.add(this.car.group);
     this.car.group.position.set(0, 0, 200);
+
+    const station = this.city.sites.find((site) => site.kind === 'police');
+    if (station) {
+      // Walk out from the station entrance until we reach the boulevard, then
+      // pace a short beat along the curb instead of standing in the doorway.
+      let roadX = station.entranceX;
+      for (let i = 0; i < 10 && !this.city.isRoad(roadX, station.entranceZ); i += 1) {
+        roadX -= station.side * 1;
+      }
+      this.stationAnchor.set(roadX, 0, station.entranceZ);
+      this.stationWaypoints = [
+        new THREE.Vector3(roadX, 0, station.entranceZ - 7),
+        new THREE.Vector3(roadX, 0, station.entranceZ + 7)
+      ];
+      this.stationAvailable = true;
+    }
   }
 
   get officerCount(): number {
     return this.officers.filter((o) => o.state !== 'dead').length;
+  }
+
+  get patrolCount(): number {
+    return this.officers.filter((o) => o.state === 'patrol').length;
   }
 
   get activeOfficers(): readonly Officer[] {
@@ -103,6 +135,14 @@ export class Police {
     this.spawnTimer = -1.5;
     this.carSpawnTimer = -1.5;
     this.contactMade = false;
+
+    // A crime on the station's doorstep sends the standing beat straight into
+    // the chase; distant crimes leave them on patrol while dispatch responds.
+    if (this.stationAvailable && this.stationAnchor.distanceTo(at) < STATION_JOIN_RADIUS) {
+      for (const officer of this.officers) {
+        if (officer.state === 'patrol') this.promotePatrol(officer, at);
+      }
+    }
   }
 
   get carEngaged(): boolean {
@@ -125,18 +165,24 @@ export class Police {
     this.spawnTimer += dt;
     this.carSpawnTimer += dt;
     this.responseTimer += dt;
+    this.syncStationPatrol(ctx.hour);
 
     // Response is deliberately gradual: one or two officers first, then more
     // only if the player is still in contact. Running away now actually works.
+    // Station patrols are a separate beat, so they never satisfy dispatch.
     const targetOfficers = [0, 1, 2, 3, 4, 5][Math.min(5, wanted)];
     const spawnInterval = [0, 4.8, 3.9, 3.1, 2.5, 1.9][Math.min(5, wanted)];
     const responseWindow = 8 + wanted * 2;
+    const responding = this.officers.filter(
+      (o) => o.state !== 'dead' && o.state !== 'patrol'
+    ).length;
     const mayReinforce =
       wanted > 0 && (this.responseTimer < responseWindow || this.lostTimer < 4.5);
     if (
       mayReinforce &&
-      this.officers.filter((o) => o.state !== 'dead').length < targetOfficers &&
-      this.spawnTimer > spawnInterval
+      responding < targetOfficers &&
+      this.spawnTimer > spawnInterval &&
+      this.officers.length < MAX_OFFICERS
     ) {
       this.spawnTimer = 0;
       const lead = this.hasLastKnown ? this.lastKnown : ctx.playerPosition;
@@ -156,7 +202,9 @@ export class Police {
       const dx = ctx.playerPosition.x - officer.position.x;
       const dz = ctx.playerPosition.z - officer.position.z;
       const distance = Math.hypot(dx, dz);
-      officer.visible = distance < 120;
+      const isPatrol = officer.state === 'patrol';
+      // Patrols keep walking their beat even when the player is across town.
+      officer.visible = isPatrol || distance < 120;
       officer.rig.group.visible = officer.visible;
       if (!officer.visible) continue;
 
@@ -173,12 +221,24 @@ export class Police {
       }
 
       const canSee =
-        ctx.playerAlive && distance < 34 && hasLineOfSight(this.city.colliders, officer.position, ctx.playerPosition);
+        ctx.playerAlive &&
+        distance < 34 &&
+        (!isPatrol || wanted > 0) &&
+        hasLineOfSight(this.city.colliders, officer.position, ctx.playerPosition);
       if (canSee) {
         this.seen = true;
         this.contactMade = true;
         this.lastKnown.copy(ctx.playerPosition);
         this.hasLastKnown = true;
+      }
+
+      if (isPatrol) {
+        if (wanted > 0 && (canSee || distance < 12)) {
+          this.promotePatrol(officer, ctx.playerPosition);
+        } else {
+          this.movePatrol(officer, dt);
+          continue;
+        }
       }
 
       // When sight is lost, officers converge on the last place they saw the
@@ -248,7 +308,9 @@ export class Police {
     }
 
     this.officers = this.officers.filter((o) => {
-      if (o.state !== 'dead' && wanted === 0 && o.spawnAge > 12) {
+      // Station patrols are on shift, not dispatched searchers; never retire
+      // them for being far from the player or for a cold trail.
+      if (o.state !== 'patrol' && o.state !== 'dead' && wanted === 0 && o.spawnAge > 12) {
         const d = o.position.distanceTo(ctx.playerPosition);
         if (d > 58 || (o.spawnAge > 26 && d > 30)) {
           this.removeOfficer(o);
@@ -256,7 +318,7 @@ export class Police {
         }
       }
       // Once the trail goes cold, distant searchers give up and go home.
-      if (o.state !== 'dead' && wanted > 0 && this.lostTimer > 10 && o.position.distanceTo(ctx.playerPosition) > 55) {
+      if (o.state !== 'patrol' && o.state !== 'dead' && wanted > 0 && this.lostTimer > 10 && o.position.distanceTo(ctx.playerPosition) > 55) {
         this.removeOfficer(o);
         return false;
       }
@@ -274,30 +336,74 @@ export class Police {
     }
   }
 
-  private spawnOfficer(playerPosition: THREE.Vector3, wanted: number): void {
-    let x = 0;
-    let z = 0;
-    let found = false;
-    for (let i = 0; i < 16; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const distance = 44 + Math.random() * 24;
-      x = playerPosition.x + Math.cos(angle) * distance;
-      z = playerPosition.z + Math.sin(angle) * distance;
-      if (x < this.city.worldMinX + 4 || x > this.city.worldMaxX - 4) continue;
-      if (z < this.city.worldMinZ + 8 || z > this.city.worldMaxZ - 8) continue;
-      if (!this.city.isRoad(x, z)) continue;
-      // Only spawn where the officer can walk straight at the player without
-      // a building in the way, otherwise they get stuck behind a wall.
-      if (!hasLineOfSight(this.city.colliders, new THREE.Vector3(x, 0, z), playerPosition)) continue;
-      found = true;
-      break;
+  /** Keep the clock-driven station beat staffed without touching dispatch. */
+  private syncStationPatrol(hour: number): void {
+    if (!this.stationAvailable) return;
+    const desired = stationPatrolCount(hour);
+    let standing = this.officers.filter((o) => o.state === 'patrol').length;
+    while (standing < desired && this.officers.length < MAX_OFFICERS) {
+      this.spawnStationPatrol(standing);
+      standing += 1;
     }
-    if (!found) {
-      x = playerPosition.x;
-      z = playerPosition.z + (Math.random() < 0.5 ? -1 : 1) * 46;
-      z = clamp(z, this.city.worldMinZ + 8, this.city.worldMaxZ - 8);
+    while (standing > desired) {
+      const officer = this.officers.find((o) => o.state === 'patrol');
+      if (!officer) break;
+      this.removeOfficer(officer);
+      this.officers.splice(this.officers.indexOf(officer), 1);
+      standing -= 1;
     }
+  }
 
+  private spawnStationPatrol(slot: number): void {
+    const beat = this.stationWaypoints[slot % this.stationWaypoints.length] ?? this.stationAnchor;
+    const x = beat.x + (Math.random() - 0.5) * 1.4;
+    const z = beat.z + (Math.random() - 0.5) * 2.2;
+    this.addOfficer(x, z, 0, 'patrol', slot % this.stationWaypoints.length);
+  }
+
+  private promotePatrol(officer: Officer, at: THREE.Vector3): void {
+    if (officer.state !== 'patrol') return;
+    officer.state = 'chase';
+    officer.patrolWaypoint = null;
+    this.lastKnown.copy(at);
+    this.hasLastKnown = true;
+    officer.attackCooldown = Math.max(officer.attackCooldown, 0.6);
+  }
+
+  /** Slow curb pacing between the two station waypoints. */
+  private movePatrol(officer: Officer, dt: number): void {
+    if (this.stationWaypoints.length === 0) return;
+    if (!officer.patrolWaypoint || officer.position.distanceTo(officer.patrolWaypoint) < 1.2) {
+      officer.patrolIndex = (officer.patrolIndex + 1) % this.stationWaypoints.length;
+      officer.patrolWaypoint = this.stationWaypoints[officer.patrolIndex];
+    }
+    const target = officer.patrolWaypoint;
+    const dx = target.x - officer.position.x;
+    const dz = target.z - officer.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 0.2) {
+      officer.yaw = Math.atan2(dx, dz);
+      officer.speed = PATROL_SPEED;
+      officer.position.x += (dx / distance) * officer.speed * dt;
+      officer.position.z += (dz / distance) * officer.speed * dt;
+      pushOutColliders(this.city.colliders, officer.position, 0.4);
+      officer.position.x = clamp(officer.position.x, this.city.worldMinX + 2, this.city.worldMaxX - 2);
+      officer.position.z = clamp(officer.position.z, this.city.worldMinZ + 6, this.city.worldMaxZ - 6);
+    } else {
+      officer.speed = 0;
+    }
+    officer.rig.group.rotation.y = officer.yaw;
+    officer.position.y = this.city.groundHeightAt(officer.position.x, officer.position.z);
+    officer.animator.update(officer.rig, dt, officer.speed, 4.4);
+  }
+
+  private addOfficer(
+    x: number,
+    z: number,
+    wanted: number,
+    state: OfficerState,
+    patrolIndex = 0
+  ): void {
     const colors = {
       skin: pick(SKINS),
       shirt: 0x1d2f52,
@@ -328,7 +434,7 @@ export class Police {
       animator: new HumanoidAnimator(Math.random() * Math.PI * 2),
       position: rig.group.position,
       health: createHealth(100 + wanted * 10),
-      state: 'chase',
+      state,
       yaw: 0,
       speed: 0,
       attackCooldown: 0.5 + Math.random(),
@@ -336,9 +442,41 @@ export class Police {
       deadTimer: 0,
       downTimer: 0,
       spawnAge: 0,
-      visible: true
+      visible: true,
+      patrolIndex,
+      patrolWaypoint:
+        state === 'patrol'
+          ? (this.stationWaypoints[patrolIndex]?.clone() ?? this.stationAnchor.clone())
+          : null
     });
     this.nextId += 1;
+  }
+
+  private spawnOfficer(playerPosition: THREE.Vector3, wanted: number): void {
+    let x = 0;
+    let z = 0;
+    let found = false;
+    for (let i = 0; i < 16; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 44 + Math.random() * 24;
+      x = playerPosition.x + Math.cos(angle) * distance;
+      z = playerPosition.z + Math.sin(angle) * distance;
+      if (x < this.city.worldMinX + 4 || x > this.city.worldMaxX - 4) continue;
+      if (z < this.city.worldMinZ + 8 || z > this.city.worldMaxZ - 8) continue;
+      if (!this.city.isRoad(x, z)) continue;
+      // Only spawn where the officer can walk straight at the player without
+      // a building in the way, otherwise they get stuck behind a wall.
+      if (!hasLineOfSight(this.city.colliders, new THREE.Vector3(x, 0, z), playerPosition)) continue;
+      found = true;
+      break;
+    }
+    if (!found) {
+      x = playerPosition.x;
+      z = playerPosition.z + (Math.random() < 0.5 ? -1 : 1) * 46;
+      z = clamp(z, this.city.worldMinZ + 8, this.city.worldMaxZ - 8);
+    }
+
+    this.addOfficer(x, z, wanted, 'chase');
   }
 
   private removeOfficer(officer: Officer): void {
