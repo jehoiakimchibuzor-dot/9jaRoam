@@ -584,10 +584,15 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
 
   const label = rig.access?.label ?? '';
   const isAircraft = rig.kind === 'plane' || rig.kind === 'helicopter';
+  // The airliner is a 35-40 m wide-body, not a business jet. Its footprint,
+  // wheel size, boarding point and camera height all scale with the shell so
+  // the runway, hangar and player entry still line up.
+  const isAirliner = rig.kind === 'plane' && label === 'JET';
   // Deliberately generous this time: the previous 1.08-1.3 bump was too subtle
   // on a phone. Cars now read as full-sized, and the biker is clearly a rider
   // instead of a doll. Danfo stays smallest because it already overflows bays.
   const factor =
+    isAirliner ? 2.25 :
     isAircraft ? 1.08 :
     label === 'OKADA' ? 1.5 :
     label === 'KEKE' ? 1.25 :

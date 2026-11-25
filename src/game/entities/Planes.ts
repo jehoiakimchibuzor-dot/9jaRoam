@@ -379,9 +379,10 @@ export class Planes {
 
     specs.forEach((spec, index) => {
       const { group, beacon } = buildAirliner(spec.color);
-      // The passenger airliners are real wide-bodies, not business jets:
-      // scale the model up so they read much larger than the player's jet.
-      group.scale.setScalar(1.9);
+      // The passenger airliners are full wide-bodies: a ~64 m wingspan and a
+      // ~55 m fuselage, so they tower over the streets and read as airliners
+      // even from the ground.
+      group.scale.setScalar(2.55);
       group.position.y = spec.height;
       scene.add(group);
       this.list.push({

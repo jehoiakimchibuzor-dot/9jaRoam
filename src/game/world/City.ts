@@ -5182,10 +5182,11 @@ export function createCity(): City {
     // ------------------------------------------------------------------ Jet Garage (Hangar) with Catwalk
     // A large arcade-style hangar where aircraft are parked on a rotating carousel.
     {
-      const gW = 120, gD = 90, gH = 24;
+      const gW = 150, gD = 130, gH = 30;
       // North-west apron: the old spot (apz - 280) fell outside the enlarged
       // perimeter. This one clears the runway, the gate road and the fence.
-      const gX = apx - 110;
+      // Pulled west so the wider shell never overlaps the x=apx±40 runway strip.
+      const gX = apx - 125;
       const gZ = apz + 40;
 
       // Garage roof and walls
@@ -5198,13 +5199,13 @@ export function createCity(): City {
       box(0x1a1c1e, 0.9, gW - 4, 4.6, 0.2, gX, gH + 2.6, gZ, { cast: false });
 
       // Interior catwalks (walkways for inspection)
-      box(0x3a3d42, 0.9, 12, 0.4, 1.2, gX + 10, 2, gZ - 10);
-      box(0x3a3d42, 0.9, 12, 0.4, 1.2, gX - 10, 2, gZ + 10);
-      box(0x3a3d42, 0.9, 12, 0.4, 1.2, gX + 30, 2, gZ + 30);
-      box(0x3a3d42, 0.9, 12, 0.4, 1.2, gX - 30, 2, gZ - 30);
+      box(0x3a3d42, 0.9, 14, 0.4, 1.2, gX + 14, 2, gZ - 14);
+      box(0x3a3d42, 0.9, 14, 0.4, 1.2, gX - 14, 2, gZ + 14);
+      box(0x3a3d42, 0.9, 14, 0.4, 1.2, gX + 42, 2, gZ + 42);
+      box(0x3a3d42, 0.9, 14, 0.4, 1.2, gX - 42, 2, gZ - 42);
 
       // Rotating aircraft carousel
-      const carouselRadius = 20;
+      const carouselRadius = 32;
       const carouselCenterX = gX;
       const carouselCenterZ = gZ + 10;
       const numAircraft = 4;
@@ -5213,17 +5214,19 @@ export function createCity(): City {
         const cx = carouselCenterX + Math.cos(angle) * carouselRadius;
         const cz = carouselCenterZ + Math.sin(angle) * carouselRadius;
 
-        // Aircraft body
-        box(0x2c3540, 0.9, 34, 2.4, 6.6, cx, 1.3, cz, { ry: 0 });
-        box(0x2c3540, 0.9, 32, 0.6, 6.2, cx, 2.4, cz, { ry: 0 });
-        box(0x3a7bd5, 0.4, 6, 0.4, 1.4, cx - 12, 3.0, cz + 2.2, { ry: 0 });
-        box(0x3a7bd5, 0.4, 6, 0.4, 1.4, cx - 12, 3.0, cz - 2.2, { ry: 0 });
-        box(0xd4a12f, 0.8, 3.4, 2.0, 1.4, cx - 25, 1.6, cz, { ry: 0 });
+        // Full-size regional jets on the carousel: a 48 m fuselage and a 30 m
+        // wingspan, still instanced so the hangar stays in the box draw batch.
+        box(0x2c3540, 0.9, 48, 3.2, 9.6, cx, 1.75, cz, { ry: 0 });
+        box(0x2c3540, 0.9, 45, 0.8, 9.0, cx, 3.4, cz, { ry: 0 });
+        box(0x3a7bd5, 0.4, 13, 0.5, 30, cx + 2, 2.05, cz, { ry: 0, cast: false });
+        box(0x3a7bd5, 0.4, 10, 0.4, 17, cx + 20, 2.4, cz, { ry: 0, cast: false });
+        box(0x8a929a, 0.8, 8, 7, 0.7, cx + 20, 6.2, cz, { ry: 0 });
+        box(0xd4a12f, 0.8, 4, 2.4, 3, cx - 25, 1.8, cz, { ry: 0 });
+        box(0x16202a, 0.3, 5, 0.5, 2.2, cx - 17, 3.6, cz, { ry: 0 });
 
-        // Add to colliders if needed
         colliders.push({
-          minX: cx - 17, maxX: cx + 17,
-          minZ: cz - 3.4, maxZ: cz + 3.4
+          minX: cx - 24, maxX: cx + 24,
+          minZ: cz - 15, maxZ: cz + 15
         });
       }
 
@@ -5232,11 +5235,11 @@ export function createCity(): City {
 
       // Catwalk railings
       for (const offset of [-6, 6]) {
-        box(0x1a232a, 0.9, 2, 0.05, 0.8, gX + offset * 4, 2.1, gZ - 10 + offset * 0.8, { cast: false });
+        box(0x1a232a, 0.9, 2, 0.05, 0.8, gX + offset * 5, 2.1, gZ - 14 + offset * 0.8, { cast: false });
       }
 
       // Aircraft turntable (the rotating platform)
-      box(0x4a525a, 0.9, carouselRadius * 2 + 6, 0.2, 14, gX, 0.1, gZ + 10, { cast: false });
+      box(0x4a525a, 0.9, carouselRadius * 2 + 8, 0.2, 18, gX, 0.1, gZ + 10, { cast: false });
     }
 
     // ------------------------------------------------------------------ Control Tower with Rotating Radar

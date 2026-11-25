@@ -22,6 +22,7 @@ export interface CameraVehicle {
   group: THREE.Group;
   access?: { cameraHeight: number };
   kind?: 'car' | 'bike' | 'plane' | 'helicopter';
+  length?: number;
 }
 
 export interface CameraUpdateContext {
@@ -94,8 +95,12 @@ export class CameraController {
         : 0;
     // A fixed flight boom keeps the chase camera steady. The old altitude-based
     // boom added up to 8 m of distance as the aircraft climbed, which read as
-    // the camera zooming in and out.
-    const flightBoom = isPlane ? 7.5 : isHelicopter ? 5 : 0;
+    // the camera zooming in and out. Bigger airliners need a longer boom so the
+    // camera sits behind the tail instead of inside the wing.
+    const planeLength = isPlane ? Math.max(vehicle?.length ?? 16, 16) : 16;
+    const flightBoom = isPlane ? clamp(planeLength * 0.55, 7.5, 20) : isHelicopter ? 5 : 0;
+    const planeMin = Math.max(13, planeLength * 0.85);
+    const planeMax = Math.max(26, planeLength * 1.4);
     const pitch = clamp(this.pitch + bridgeBlend * 0.3, -0.35, 1.35);
     // Looking further down on foot eases the camera back as it rises, so a
     // single downward drag can clear a tall billboard instead of stopping at
@@ -105,8 +110,8 @@ export class CameraController {
     const dist = driving
       ? clamp(
           this.distance + bridgeBlend * 4.5 + (isBike ? 3.2 : 5) + flightBoom,
-          isPlane ? 13 : isBike ? 4.5 : 7,
-          bridgeBlend > 0.95 ? 26 : isPlane ? 26 : 16
+          isPlane ? planeMin : isBike ? 4.5 : 7,
+          bridgeBlend > 0.95 ? 26 : isPlane ? planeMax : 16
         )
       : inside
         ? clamp(this.distance, 2.2, 3.0)
