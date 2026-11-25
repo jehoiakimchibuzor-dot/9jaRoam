@@ -130,7 +130,7 @@ export function pedEndpointDwell(activity: PedActivity, hour: number): number {
   }
 }
 
-const FAST_ROADS = /highway|desert|sahara|express|flyover|bridge|bypass/i;
+const FAST_ROADS = /highway|desert|sahara|express|bridge|bypass/i;
 
 /**
  * Clock/district multiplier for the traffic target speed. Cruise values stay

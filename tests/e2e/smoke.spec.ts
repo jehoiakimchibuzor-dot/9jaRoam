@@ -52,28 +52,38 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(stats.cameraIndexed).toBeGreaterThan(0);
   });
 
-  await test.step('high bridge deck is clear of ground colliders', async () => {
+  await test.step('no elevated deck geometry survives over the west-bay crossings', async () => {
     const deck = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
-      const blockers = g.city.colliders.filter((c: any) => {
+      const crossings = [g.city.crossZs[2], g.city.crossZs[4]];
+      const raisedColliders = g.city.colliders.filter((c: any) => {
         if (c.maxX < -480 || c.minX > -136) return false;
-        const low = Number.isFinite(c.minY) ? c.minY : -Infinity;
-        const high = Number.isFinite(c.maxY) ? c.maxY : Infinity;
-        if (low >= 11.3 || high <= 8.8) return false;
-        return [-180, 128].some((cz) => c.maxZ >= cz - 12.6 && c.minZ <= cz + 12.6);
+        if (!Number.isFinite(c.minY) || c.minY < 2) return false;
+        return crossings.some((cz: number) => c.maxZ >= cz - 12.6 && c.minZ <= cz + 12.6);
       });
-      return {
-        blockers: blockers.length,
-        sample: blockers.slice(0, 3).map((c: any) => ({
-          x: [c.minX, c.maxX],
-          z: [c.minZ, c.maxZ]
-        }))
-      };
+      let raisedSlabs = 0;
+      g.city.group.traverse((object: any) => {
+        if (!object.isInstancedMesh || !object.instanceMatrix) return;
+        const values = object.instanceMatrix.array as Float32Array;
+        for (let i = 0; i < values.length; i += 16) {
+          const x = values[i + 12];
+          const y = values[i + 13];
+          const z = values[i + 14];
+          const sx = Math.abs(values[i]);
+          const sz = Math.abs(values[i + 10]);
+          if (
+            y > 7 && y < 11 && sx > 150 && sz > 15 &&
+            crossings.some((cz: number) => Math.abs(z - cz) < 1)
+          ) raisedSlabs += 1;
+        }
+      });
+      return { raisedColliders: raisedColliders.length, raisedSlabs };
     });
-    expect(deck.blockers).toBe(0);
+    expect(deck.raisedColliders).toBe(0);
+    expect(deck.raisedSlabs).toBe(0);
   });
 
-  const underpass = await test.step('high bridges keep a visible lower bay deck for ground lanes', async () =>
+  const underpass = await test.step('flat bay decks stay visible under every cross street', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const crossings = [g.city.crossZs[2], g.city.crossZs[4]];
@@ -100,47 +110,61 @@ test('boot → walk → run → air pose → fire → drive → save → restore
 
   expect(underpass.slabs).toBeGreaterThanOrEqual(2);
 
-  const lakeRails = await test.step('lake flyover parapets keep committed cars on the deck', async () =>
+  const lakeCrossing = await test.step('Lake Chad crossing is flat with street-level parapets', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
-      const car = g.traffic.list[0].rig;
-      const before = {
-        x: car.group.position.x,
-        y: car.group.position.y,
-        z: car.group.position.z,
-        layer: car.group.userData.roadLayer
+      const surfaces = {
+        ground: g.city.roadSurfaceAt(1000, 1000, 'z', 'ground'),
+        legacy: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover')
       };
-      car.group.position.set(1020, 7.5, 1000);
-      car.group.userData.roadLayer = 'lake-flyover';
-      g.constrainCarToBridge(car);
-      const clamped = car.group.position.x;
-      car.group.position.set(before.x, before.y, before.z);
-      car.group.userData.roadLayer = before.layer;
-      return { clamped };
+      let highBlocks = 0;
+      let rails = 0;
+      g.city.group.traverse((object: any) => {
+        if (!object.isInstancedMesh || !object.instanceMatrix) return;
+        const values = object.instanceMatrix.array as Float32Array;
+        for (let i = 0; i < values.length; i += 16) {
+          const x = values[i + 12];
+          const y = values[i + 13];
+          const z = values[i + 14];
+          const sx = Math.abs(values[i]);
+          const sz = Math.abs(values[i + 10]);
+          if (x <= 985 || x >= 1015 || z <= 900 || z >= 1100) continue;
+          if (y > 7) highBlocks += 1;
+          if (Math.abs(y - 0.7) < 0.01 && sx < 0.3 && sz < 0.3) rails += 1;
+        }
+      });
+      return { surfaces, highBlocks, rails };
     })
   );
 
-  expect(lakeRails.clamped).toBeGreaterThan(1000);
-  expect(lakeRails.clamped).toBeLessThanOrEqual(1006);
+  expect(lakeCrossing.surfaces.ground.layer).toBe('ground');
+  expect(lakeCrossing.surfaces.ground.height).toBeLessThan(1);
+  expect(lakeCrossing.surfaces.legacy.layer).toBe('ground');
+  expect(lakeCrossing.surfaces.legacy.height).toBeLessThan(1);
+  expect(lakeCrossing.highBlocks).toBe(0);
+  expect(lakeCrossing.rails).toBeGreaterThan(2);
 
-  await test.step('desert and elevated roads carry faster traffic on wider lanes', async () => {
+  await test.step('desert and former elevated lanes carry fast traffic at street level', async () => {
     const roads = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const list = g.traffic.list as any[];
       const desertHighway = list.filter((v) => v.frontier && v.fixed > 405 && v.fixed < 419);
       const desertFrontage = list.filter((v) => v.frontier && v.fixed > 350 && v.fixed < 370);
-      const elevated = list.filter((v) => v.roadLayer === 'high-bridge' || v.roadLayer === 'lake-flyover');
+      const bridgeLanes = list.filter((v) => v.bridge);
       return {
         desertHighway: desertHighway.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
         desertFrontage: desertFrontage.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
-        elevated: elevated.map((v) => ({ layer: v.roadLayer, cruise: v.cruise }))
+        allGround: list.every((v) => v.roadLayer === 'ground'),
+        bridgeLanes: bridgeLanes.map((v) => ({ layer: v.roadLayer, cruise: v.cruise, y: v.rig.group.position.y }))
       };
     });
     expect(roads.desertHighway.length).toBeGreaterThanOrEqual(3);
     expect(roads.desertHighway.every((v) => v.cruise >= 24)).toBe(true);
     expect(roads.desertFrontage.every((v) => v.cruise >= 16)).toBe(true);
-    expect(roads.elevated.length).toBeGreaterThanOrEqual(1);
-    expect(roads.elevated.every((v) => v.cruise >= 23)).toBe(true);
+    expect(roads.allGround).toBe(true);
+    expect(roads.bridgeLanes.length).toBeGreaterThanOrEqual(6);
+    expect(roads.bridgeLanes.every((v) => v.layer === 'ground')).toBe(true);
+    expect(roads.bridgeLanes.every((v) => v.y < 1)).toBe(true);
   });
 
   await test.step('online badge keeps its real DOM identity', async () => {
@@ -411,7 +435,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(board.body).toContain('TURF WAR');
     expect(board.body).toContain('NIGHT DISPATCH');
     expect(board.body).toContain('STREET KING');
-    expect(board.body).toContain('FLYOVER RUN');
+    expect(board.body).toContain('BAY SPRINT');
     expect(board.body).toContain('HOT PURSUIT');
     expect(board.options).toBeGreaterThan(1);
     expect(board.closed).toBe(true);
@@ -535,13 +559,12 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(drive.mode).toBe('drive');
   expect(drive.active).toBe(true);
 
-  await test.step('nitro sits beside gas and lasts longer than a second', async () => {
+  await test.step('nitro sits above the steering pad and lasts longer than a second', async () => {
     const nitro = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       g.paused = true;
-      const gasButton = document.getElementById('act-primary')!;
       const nitroButton = document.getElementById('act-a1')!;
-      const gasBox = gasButton.getBoundingClientRect();
+      const steerBox = document.getElementById('steer-pad')!.getBoundingClientRect();
       const nitroBox = nitroButton.getBoundingClientRect();
       const car = g.activeVehicle as any;
       car.nitro = car.nitroMax ?? 1;
@@ -561,26 +584,57 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       return {
         label: nitroButton.getAttribute('aria-label') ?? '',
         reverseLabel: document.getElementById('act-a4')?.getAttribute('aria-label') ?? '',
-        gap: Math.abs(nitroBox.left - gasBox.right),
+        classes: nitroButton.className,
+        centreOffset: Math.abs(
+          (nitroBox.left + nitroBox.right) / 2 - (steerBox.left + steerBox.right) / 2
+        ),
+        aboveSteer: steerBox.top - nitroBox.bottom,
         afterBoost,
         afterRefill
       };
     });
     expect(nitro.label).toContain('Nitro');
     expect(nitro.reverseLabel).toContain('Reverse');
-    expect(nitro.gap).toBeLessThan(16);
+    expect(nitro.classes).toContain('nitro-above-steer');
+    expect(nitro.centreOffset).toBeLessThan(40);
+    expect(nitro.aboveSteer).toBeGreaterThan(-10);
+    expect(nitro.aboveSteer).toBeLessThan(70);
     expect(nitro.afterBoost).toBeGreaterThan(0.45);
     expect(nitro.afterBoost).toBeLessThan(0.75);
     expect(nitro.afterRefill).toBeGreaterThan(nitro.afterBoost + 0.04);
   });
 
-  const race = await test.step('flyover race stages at the gate, runs the lights and exits the deck', async () =>
+  await test.step('top utility icons clear the location card', async () => {
+    const hud = await page.evaluate(() => {
+      const rect = (id: string) => {
+        const box = document.getElementById(id)!.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      };
+      const overlaps = (a: ReturnType<typeof rect>, b: ReturnType<typeof rect>) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const location = rect('location');
+      const photo = rect('photo-toggle');
+      const contracts = rect('contracts-toggle');
+      return {
+        overlapsPhoto: overlaps(location, photo),
+        overlapsContracts: overlaps(location, contracts),
+        photoGap: photo.left - location.right,
+        contractsGap: contracts.left - location.right
+      };
+    });
+    expect(hud.overlapsPhoto).toBe(false);
+    expect(hud.overlapsContracts).toBe(false);
+    expect(hud.photoGap).toBeGreaterThan(0);
+    expect(hud.contractsGap).toBeGreaterThan(hud.photoGap);
+  });
+
+  const race = await test.step('flat bay sprint stages at the gate and runs the lights on the ground road', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const raceDef = g.progression.contracts.find((def: any) => def.id === 'contract-flyover-run');
       const car = g.activeVehicle as any;
-      const place = (x: number, y: number, layer: string, yaw = Math.PI / 2) => {
-        car.group.position.set(x, y, 132.5);
+      const place = (x: number, layer = 'ground', yaw = Math.PI / 2) => {
+        car.group.position.set(x, 0, 132.5);
         car.group.userData.roadLayer = layer;
         g.playerRoadLayer = layer;
         g.carYaw = yaw;
@@ -588,22 +642,18 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       };
       const tick = () => g.update(1 / 60);
 
-      // The resolver must ignore deck proximity and follow committed layers.
-      const layers = {
-        underBoth: g.city.roadSurfaceAt(-344, 132.5, 'x', 'ground').layer,
-        highFoot: g.city.roadSurfaceAt(-480, 132.5, 'x', 'ground').layer,
-        highMid: g.city.roadSurfaceAt(-326, 132.5, 'x', 'high-bridge'),
-        highExit: g.city.roadSurfaceAt(-136, 132.5, 'x', 'high-bridge').layer,
-        causewayFoot: g.city.roadSurfaceAt(-413, -488, 'x', 'ground').layer,
-        causewayDeck: g.city.roadSurfaceAt(-344, -488, 'x', 'causeway'),
-        lakeDeck: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover'),
-        lakeGround: g.city.roadSurfaceAt(1000, 1000, 'z', 'ground').layer
+      // Legacy layer names still resolve to the same street-level surface.
+      const surfaces = {
+        westBank: g.city.roadSurfaceAt(-480, 132.5, 'x', 'ground'),
+        legacyBridge: g.city.roadSurfaceAt(-326, 132.5, 'x', 'high-bridge'),
+        legacyCauseway: g.city.roadSurfaceAt(-344, -488, 'x', 'causeway'),
+        legacyLake: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover')
       };
 
       g.startMission(raceDef);
       // Stay outside gate 1's radius so the lights are armed by the next
       // crossing, not by simply being placed on the grid.
-      place(-492, 0, 'ground');
+      place(-492);
       tick();
       const staged = {
         hudVisible: document.getElementById('race-hud')!.hidden === false,
@@ -613,11 +663,11 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         mapGates: g.mapSnapshot.raceCheckpoints.length
       };
 
-      place(-480, 0, 'ground', -Math.PI / 2);
+      place(-480, 'ground', -Math.PI / 2);
       tick();
       const wrongWayStatus = g.progression.activeRaceStatus();
 
-      place(-480, 0, 'ground');
+      place(-480);
       tick();
       const started = {
         status: g.progression.activeRaceStatus(),
@@ -631,16 +681,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         elapsed: g.progression.activeStats().elapsed
       };
 
-      place(-413, 9.28, 'high-bridge');
-      tick();
-      const onDeckY = car.group.position.y;
-      place(-326, 9.28, 'high-bridge');
-      tick();
-      const midDeckY = car.group.position.y;
-      place(-180, 3.9, 'high-bridge');
-      tick();
-      place(-136, 0, 'high-bridge');
-      tick();
+      // A legacy layer on the car must not lift it back onto a removed deck.
+      const roadY: number[] = [];
+      for (const x of [-413, -326, -180, -136]) {
+        place(x, 'high-bridge');
+        tick();
+        roadY.push(car.group.position.y);
+      }
       const finished = {
         active: g.progression.active?.id ?? null,
         best: g.progression.bestTimeFor(raceDef.id),
@@ -649,20 +696,17 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         y: car.group.position.y
       };
 
-      return { layers, staged, wrongWayStatus, started, lit, onDeckY, midDeckY, finished };
+      return { surfaces, staged, wrongWayStatus, started, lit, roadY, finished };
     }));
 
-  expect(race.layers.underBoth).toBe('ground');
-  expect(race.layers.highFoot).toBe('high-bridge');
-  expect(race.layers.highMid.layer).toBe('high-bridge');
-  expect(race.layers.highMid.height).toBeGreaterThan(9);
-  expect(race.layers.highExit).toBe('ground');
-  expect(race.layers.causewayFoot).toBe('causeway');
-  expect(race.layers.causewayDeck.layer).toBe('causeway');
-  expect(race.layers.causewayDeck.height).toBeGreaterThan(4);
-  expect(race.layers.lakeDeck.layer).toBe('lake-flyover');
-  expect(race.layers.lakeDeck.height).toBeGreaterThan(7);
-  expect(race.layers.lakeGround).toBe('ground');
+  expect(race.surfaces.westBank.layer).toBe('ground');
+  expect(race.surfaces.westBank.height).toBeLessThan(1);
+  expect(race.surfaces.legacyBridge.layer).toBe('ground');
+  expect(race.surfaces.legacyBridge.height).toBeLessThan(1);
+  expect(race.surfaces.legacyCauseway.layer).toBe('ground');
+  expect(race.surfaces.legacyCauseway.height).toBeLessThan(1);
+  expect(race.surfaces.legacyLake.layer).toBe('ground');
+  expect(race.surfaces.legacyLake.height).toBeLessThan(1);
 
   expect(race.staged.hudVisible).toBe(true);
   expect(race.staged.countdown).toBe('START');
@@ -671,21 +715,20 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(race.staged.mapGates).toBe(5);
   expect(race.wrongWayStatus).toBe('staging');
   expect(race.started.status).toBe('countdown');
-  expect(race.started.layer).toBe('high-bridge');
+  expect(race.started.layer).toBe('ground');
   expect(race.lit.status).toBe('running');
   // 190 frames cover the 3-second countdown plus a few frames of racing.
   expect(race.lit.elapsed).toBeGreaterThan(0);
   expect(race.lit.elapsed).toBeLessThan(0.3);
-  expect(race.onDeckY).toBeGreaterThan(9);
-  expect(race.midDeckY).toBeGreaterThan(9);
+  expect(race.roadY.every((y: number) => y < 1)).toBe(true);
   expect(race.finished.active).toBe(null);
   expect(race.finished.best).toBeGreaterThan(0);
   expect(race.finished.hudHidden).toBe(true);
   expect(race.finished.layer).toBe('ground');
-  expect(race.finished.y).toBeCloseTo(0, 1);
+  expect(race.finished.y).toBeLessThan(1);
 
   const pursuit = await test.step(
-    'hot pursuit scatters the street, raises heat and enforces under-deck gates',
+    'hot pursuit scatters the street, raises heat and follows the flat west-bay gates',
     async () =>
       page.evaluate(() => {
         const g: any = (window as any).__roam.game;
@@ -748,9 +791,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         // so a random spawn near the final checkpoint cannot cause a fake bust.
         g.police.reset();
 
-        place(-180, 128, 'high-bridge', 9.28, -Math.PI / 2);
+        place(-180, 128, 'high-bridge', 0, -Math.PI / 2);
         tick();
-        const wrongLevel = g.progression.activeCheckpoints()[0]?.cleared === true;
+        const legacyLayerClearsGate = g.progression.activeCheckpoints()[0]?.cleared === true;
 
         place(-180, 128, 'ground', 0, -Math.PI / 2);
         tick();
@@ -758,7 +801,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
 
         g.pedestrians.panic = panicFn;
         g.traffic.stopNear = stopFn;
-        return { getaway, cues, heat, gates, wrongLevel, firstGate };
+        return { getaway, cues, heat, gates, legacyLayerClearsGate, firstGate };
       })
   );
 
@@ -768,11 +811,11 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(pursuit.heat.objective).toBe('Hold four stars for 8 seconds');
   expect(pursuit.heat.wanted).toBeGreaterThanOrEqual(4);
   expect(pursuit.heat.policeLead).toBeLessThan(2);
-  expect(pursuit.gates.objective).toBe('Stay under the decks and follow the west gates');
+  expect(pursuit.gates.objective).toBe('Follow the west-bay gates out of the city');
   expect(pursuit.gates.marks).toBe(3);
-  expect(pursuit.gates.layer).toBe('ground');
+  expect(pursuit.gates.layer).toBe(null);
   expect(pursuit.gates.police).toBeGreaterThan(0);
-  expect(pursuit.wrongLevel).toBe(false);
+  expect(pursuit.legacyLayerClearsGate).toBe(true);
   expect(pursuit.firstGate).toBe(true);
 
   const wantedReaction = await test.step(

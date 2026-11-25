@@ -24,8 +24,6 @@ export interface MissionCheckpoint {
   /** Optional travel direction; a car approaching backwards will not count. */
   dirX?: number;
   dirZ?: number;
-  /** Optional road layer; a car on an elevated deck above the gate will not count. */
-  layer?: RoadLayer;
 }
 
 export interface MissionCheckpointView extends MissionCheckpoint {
@@ -524,10 +522,10 @@ const DEFS: MissionDef[] = [
     id: 'contract-hot-pursuit',
     title: 'Hot Pursuit',
     giverName: 'Big Tunde',
-    giverLine: 'We light up the west run, dive under the bridge, then dump the heat before the cops box us in.',
+    giverLine: 'We light up the west run, hold the flat bay road, then dump the heat before the cops box us in.',
     giverX: 13.5,
     giverZ: 60,
-    objective: 'Spark the heat, run the under-bridge route and lose the police',
+    objective: 'Spark the heat, run the west-bay road and lose the police',
     type: 'drive',
     targetX: -13.5,
     targetZ: 6,
@@ -575,13 +573,13 @@ const DEFS: MissionDef[] = [
       },
       {
         id: 'underpass',
-        objective: 'Stay under the decks and follow the west gates',
+        objective: 'Follow the west-bay gates out of the city',
         type: 'checkpoint',
-        targetLabel: 'UNDER THE DECK',
+        targetLabel: 'WEST BAY ROUTE',
         checkpoints: [
-          { x: -180, z: 128, radius: 12, label: 'UNDER WEST RAMP', dirX: -1, dirZ: 0, layer: 'ground' },
-          { x: -344, z: 128, radius: 14, label: 'UNDER THE DECK', dirX: -1, dirZ: 0, layer: 'ground' },
-          { x: -460, z: 128, radius: 12, label: 'WEST SHORE', dirX: -1, dirZ: 0, layer: 'ground' }
+          { x: -180, z: 128, radius: 12, label: 'WEST LINK', dirX: -1, dirZ: 0 },
+          { x: -344, z: 128, radius: 14, label: 'BAY CROSSING', dirX: -1, dirZ: 0 },
+          { x: -460, z: 128, radius: 12, label: 'WEST SHORE', dirX: -1, dirZ: 0 }
         ]
       },
       {
@@ -750,18 +748,19 @@ const DEFS: MissionDef[] = [
     ]
   },
   {
+    // Id is kept for save compatibility with the old elevated version.
     id: 'contract-flyover-run',
-    title: 'Flyover Run',
+    title: 'Bay Sprint',
     giverName: 'Emeka Motors',
-    giverLine: 'The high bridge is open. Start at the west ramp, hold the deck, and bring the car down clean at the other end. No shortcuts.',
+    giverLine: 'The west-bay road is open. Start at the bridge foot, hold your lane across the water, and finish clean on the other bank. No shortcuts.',
     giverX: -480,
     giverZ: 132.5,
-    objective: 'Race the western high bridge from ramp to ramp',
+    objective: 'Sprint the flat west-bay crossing end to end',
     type: 'drive',
     targetX: -136,
     targetZ: 132.5,
     targetRadius: 11,
-    targetLabel: 'FLYOVER FINISH',
+    targetLabel: 'BAY SPRINT FINISH',
     rewardMoney: 1500,
     rewardAmmo: 50,
     category: 'contract',
@@ -775,15 +774,15 @@ const DEFS: MissionDef[] = [
     isRace: true,
     stages: [
       {
-        id: 'flyover',
-        objective: 'Climb the west ramp and cross the high bridge',
+        id: 'bay-sprint',
+        objective: 'Cross the flat west-bay bridge',
         type: 'checkpoint',
-        targetLabel: 'FLYOVER RUN',
+        targetLabel: 'BAY SPRINT',
         checkpoints: [
           { x: -480, z: 132.5, radius: 9, label: 'START', dirX: 1, dirZ: 0 },
-          { x: -413, z: 132.5, radius: 10, label: 'RAMP TOP', dirX: 1, dirZ: 0 },
+          { x: -413, z: 132.5, radius: 10, label: 'WEST BANK', dirX: 1, dirZ: 0 },
           { x: -326, z: 132.5, radius: 11, label: 'BRIDGE MID', dirX: 1, dirZ: 0 },
-          { x: -180, z: 132.5, radius: 10, label: 'EXIT RAMP', dirX: 1, dirZ: 0 },
+          { x: -180, z: 132.5, radius: 10, label: 'EAST BANK', dirX: 1, dirZ: 0 },
           { x: -136, z: 132.5, radius: 11, label: 'FINISH', dirX: 1, dirZ: 0 }
         ]
       }
@@ -855,10 +854,10 @@ const DEFS: MissionDef[] = [
         type: 'checkpoint',
         targetLabel: 'ESCAPE ROUTE',
         checkpoints: [
-          { x: -64, z: 200, radius: 11, label: 'SIDE STREET', layer: 'ground' },
-          { x: -136, z: 128, radius: 12, label: 'WEST JUNCTION', layer: 'ground' },
-          { x: -180, z: 128, radius: 12, label: 'UNDER WEST RAMP', layer: 'ground' },
-          { x: -344, z: 128, radius: 14, label: 'UNDER THE DECK', layer: 'ground' }
+          { x: -64, z: 200, radius: 11, label: 'SIDE STREET' },
+          { x: -136, z: 128, radius: 12, label: 'WEST JUNCTION' },
+          { x: -180, z: 128, radius: 12, label: 'WEST LINK' },
+          { x: -344, z: 128, radius: 14, label: 'BAY CROSSING' }
         ]
       },
       {
@@ -962,12 +961,12 @@ const DEFS: MissionDef[] = [
         type: 'checkpoint',
         targetLabel: 'PLATEAU PASS',
         checkpoints: [
-          { x: 64, z: 128, radius: 16, label: 'EAST JUNCTION', layer: 'ground' },
-          { x: 372, z: -488, radius: 18, label: 'RIVER CROSSING', layer: 'ground' },
-          { x: 468, z: -520, radius: 18, label: 'PASS FOOT', layer: 'ground' },
-          { x: 822, z: -750, radius: 20, label: 'FIRST SWITCHBACK', layer: 'ground' },
-          { x: 1014, z: -1050, radius: 20, label: 'SUMMIT', layer: 'ground' },
-          { x: 1130, z: -1102, radius: 20, label: 'PASS EXIT', layer: 'ground' }
+          { x: 64, z: 128, radius: 16, label: 'EAST JUNCTION' },
+          { x: 372, z: -488, radius: 18, label: 'RIVER CROSSING' },
+          { x: 468, z: -520, radius: 18, label: 'PASS FOOT' },
+          { x: 822, z: -750, radius: 20, label: 'FIRST SWITCHBACK' },
+          { x: 1014, z: -1050, radius: 20, label: 'SUMMIT' },
+          { x: 1130, z: -1102, radius: 20, label: 'PASS EXIT' }
         ]
       },
       {
@@ -1021,7 +1020,7 @@ export interface MissionUpdateContext {
   /** Vehicle forward vector, used to reject backwards race checkpoints. */
   headingX?: number;
   headingZ?: number;
-  /** Committed road layer, used to reject gates taken from an elevated deck. */
+  /** Accepted for save compatibility; every drivable gate is street level. */
   roadLayer?: RoadLayer;
 }
 
@@ -1041,6 +1040,7 @@ export interface MissionUpdateResult {
   setWanted?: number;
   cues?: readonly MissionStageCue[];
   wrongWay?: boolean;
+  /** Deprecated: no elevated layers remain, but older callers still read it. */
   wrongLayer?: boolean;
   raceStarted?: boolean;
   countdownFinished?: boolean;
@@ -1442,10 +1442,6 @@ export class Missions {
         if (checkpoint && ctx.driving && near(checkpoint.x, checkpoint.z, checkpoint.radius)) {
           if (!checkpointHeadingOk(checkpoint, ctx)) {
             result.wrongWay = true;
-            break;
-          }
-          if (checkpoint.layer && ctx.roadLayer && checkpoint.layer !== ctx.roadLayer) {
-            result.wrongLayer = true;
             break;
           }
           state.checkpointIndex += 1;

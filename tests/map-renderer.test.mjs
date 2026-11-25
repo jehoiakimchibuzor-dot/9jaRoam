@@ -15,9 +15,11 @@ test('themes only select map colours', () => {
   assert.equal(paletteForTheme('light'), LIGHT_MAP_PALETTE);
   assert.notEqual(DARK_MAP_PALETTE.miniBase, LIGHT_MAP_PALETTE.miniBase);
   assert.notEqual(DARK_MAP_PALETTE.labelFg, LIGHT_MAP_PALETTE.labelFg);
-  assert.notEqual(DARK_MAP_PALETTE.elevatedRoad, LIGHT_MAP_PALETTE.elevatedRoad);
+  assert.notEqual(DARK_MAP_PALETTE.road, LIGHT_MAP_PALETTE.road);
   assert.notEqual(DARK_MAP_PALETTE.raceGateActive, LIGHT_MAP_PALETTE.raceGateActive);
-  assert.notEqual(DARK_MAP_PALETTE.miniElevatedRoad, LIGHT_MAP_PALETTE.miniElevatedRoad);
+  assert.notEqual(DARK_MAP_PALETTE.miniRoad, LIGHT_MAP_PALETTE.miniRoad);
+  assert.equal('elevatedRoad' in DARK_MAP_PALETTE, false);
+  assert.equal('miniElevatedRoad' in LIGHT_MAP_PALETTE, false);
 });
 
 test('world map transform fits the city with padding and honours zoom and pan', () => {

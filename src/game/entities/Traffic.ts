@@ -80,11 +80,13 @@ interface TrafficVehicle {
   hesitationFactor: number;
   /** Hidden by the clock-driven roster; skipped by AI, collisions and the map. */
   scheduledIdle: boolean;
-  /** Frontier lanes, elevated decks and wrecks stay present at every hour. */
+  /** Frontier lanes and wrecks stay present at every hour. */
   scheduleProtected: boolean;
   visible: boolean;
   wreckedAt: number;
   frontier?: boolean;
+  /** Flat bridge route that used to be an elevated deck. */
+  bridge?: boolean;
   /** Centre line of this road, used to mirror into the opposite lane on a U-turn. */
   center: number;
   /** Current heading; normally derived from dir, but animated during a U-turn. */
@@ -108,8 +110,8 @@ interface SpawnSpec {
   min?: number;
   max?: number;
   frontier?: boolean;
-  /** Spawns already committed to an elevated road layer. */
-  layer?: RoadLayer;
+  /** Flat bridge lanes formerly carried an elevated layer; keep their traffic. */
+  bridge?: boolean;
 }
 
 // --- Road geometry -------------------------------------------------------
@@ -264,17 +266,15 @@ const SPAWNS: SpawnSpec[] = [
   { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[3] + CROSS_LANE, dir: 1, along: -20, cruise: 9 },
   { kind: 'sedan', color: SEDAN_COLORS[0], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: 180, cruise: 12.2 },
 
-  // Grade-separated lanes. These start on a ramp foot and keep an explicit
-  // elevated layer; ordinary cross-street traffic below never climbs with them.
-  { kind: 'sport', color: SPORT_COLORS[4], axis: 'x', fixed: CROSS_ZS[4] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 26, layer: 'high-bridge' },
-  { kind: 'sedan', color: SEDAN_COLORS[6], axis: 'x', fixed: CROSS_ZS[4] - CROSS_LANE, dir: -1, along: HIGH_BRIDGE_EAST_END_X - 3, cruise: 23, layer: 'high-bridge' },
-  { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 25, layer: 'high-bridge' },
-  { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 16, layer: 'causeway' },
-  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 20, layer: 'causeway' },
-  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 30, min: LAKE_FLYOVER_START_Z + 2, max: 1378, layer: 'lake-flyover' },
+  // Fast lanes on the flat west-bay crossings and Lake Chad road.
+  { kind: 'sport', color: SPORT_COLORS[4], axis: 'x', fixed: CROSS_ZS[4] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 26, bridge: true },
+  { kind: 'sedan', color: SEDAN_COLORS[6], axis: 'x', fixed: CROSS_ZS[4] - CROSS_LANE, dir: -1, along: HIGH_BRIDGE_EAST_END_X - 3, cruise: 23, bridge: true },
+  { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 25, bridge: true },
+  { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 16, bridge: true },
+  { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 20, bridge: true },
+  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 30, min: LAKE_FLYOVER_START_Z + 2, max: 1378, bridge: true },
 
-  // West-bay causeway: traffic climbs the approaches and runs the length of
-  // the bridge over open water.
+  // West-bay causeway: traffic runs the flat length of the bridge over water.
   { kind: 'danfo', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: -260, cruise: 15 },
   { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'z', fixed: CAUSEWAY_X + 3.4, dir: -1, along: 140, cruise: 20 },
   { kind: 'keke', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: 300, cruise: 14 },
@@ -373,10 +373,10 @@ export class Traffic {
     if (chosen.length > 0 && mainBridgeLane && !chosen.includes(mainBridgeLane)) {
       chosen[chosen.length - 1] = mainBridgeLane;
     }
-    // Frontier lanes and grade-separated decks must keep their traffic even on
-    // reduced rosters: they are the routes players actually follow on long drives.
+    // Frontier and flat bridge lanes must keep their traffic even on reduced
+    // rosters: they are the routes players actually follow on long drives.
     for (const spec of SPAWNS) {
-      if ((spec.frontier || spec.layer) && !chosen.includes(spec)) chosen.push(spec);
+      if ((spec.frontier || spec.bridge) && !chosen.includes(spec)) chosen.push(spec);
     }
     for (const spec of chosen) {
       let rig: VehicleRig;
@@ -392,7 +392,7 @@ export class Traffic {
 
       const axisLength = spec.axis === 'z' ? Z_LIMIT : X_LIMIT;
       const yaw = yawForHeading(spec.axis, spec.dir);
-      const spawnLayer = spec.layer ?? 'ground';
+      const spawnLayer: RoadLayer = 'ground';
       if (spec.axis === 'z') {
         const surface = this.city.roadSurfaceAt(spec.fixed, spec.along, 'z', spawnLayer);
         rig.group.position.set(spec.fixed, surface.height, spec.along);
@@ -421,10 +421,11 @@ export class Traffic {
         hesitation: 0,
         hesitationFactor: 1,
         scheduledIdle: false,
-        scheduleProtected: Boolean(spec.frontier) || spawnLayer !== 'ground',
+        scheduleProtected: Boolean(spec.frontier) || Boolean(spec.bridge),
         visible: true,
         wreckedAt: -1,
         frontier: spec.frontier,
+        bridge: spec.bridge,
         center: laneCenterFor(spec.axis, spec.fixed, Boolean(spec.frontier)),
         yaw,
         turning: 0,
@@ -443,7 +444,7 @@ export class Traffic {
 
   /**
    * Quiet hours park part of the roster off-road. The vehicles are reused, not
-   * rebuilt: lanes, wrecks, elevated decks and the Android floor stay intact.
+   * rebuilt: lanes, wrecks, flat bridge routes and the Android floor stay intact.
    */
   private applyDensity(hour: number, playerPos: THREE.Vector3 | null): void {
     const roster = this.list.length;
@@ -600,9 +601,7 @@ export class Traffic {
       }
 
       let hardCap = Infinity;
-      const elevatedCrossing =
-        v.axis === 'x' && this.city.deckHeightAt(0, v.fixed, 'x') > 2.2;
-      const junction = elevatedCrossing ? null : this.junctionAhead(v);
+      const junction = this.junctionAhead(v);
       if (junction !== null && this.obeysSignals(v)) {
         const halfLength = v.rig.length / 2;
         const stopCentre = junction - v.dir * (CROSS_HALF + 1.9 + halfLength);
@@ -1487,7 +1486,7 @@ export class Traffic {
   /**
    * Wanted-driven hesitation: cars slow but keep rolling, and cruise speed is
    * never changed. This is separate from stopNear() so mission cue counts stay
-   * exact and elevated/desert lane assertions remain stable.
+   * exact and bridge/desert lane assertions remain stable.
    */
   hesitateNear(point: THREE.Vector3, range: number, factor: number, seconds: number): void {
     const slowed = clamp01(Number.isFinite(factor) ? factor : 1);

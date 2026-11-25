@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {
-  CAUSEWAY_APPROACH_ZS,
   CAUSEWAY_HALF_W,
   CAUSEWAY_X,
   CROSS_HALF,
@@ -9,9 +8,6 @@ import {
   DUNES_MIN_X,
   DUNES_MIN_Z,
   EAST_ROAD_X,
-  HIGH_BRIDGE_CROSSINGS,
-  HIGH_BRIDGE_EAST_END_X,
-  HIGH_BRIDGE_WEST_END_X,
   LAKE_MAX_X,
   LAKE_MAX_Z,
   LAKE_MIN_X,
@@ -132,66 +128,6 @@ export function drawRaceRoute(
     ctx.textBaseline = 'middle';
     ctx.fillText(String(checkpoint.index + 1), x, y + 0.5);
   }
-  ctx.restore();
-}
-
-/** Separates drivable decks and their ramps from the flat street grid. */
-export function drawElevatedRoads(
-  ctx: CanvasRenderingContext2D,
-  map: MapPoint,
-  bounds: { minZ: number; maxZ: number },
-  scale: number,
-  deckColor: string,
-  rampColor: string,
-  deckWidth: number
-): void {
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = deckColor;
-  ctx.lineWidth = deckWidth;
-  // Use the road grid's z bounds, not the full world bounds: the lake and
-  // plateau extend far beyond the drivable city grid.
-  const [causewayTopX, causewayTopY] = map(CAUSEWAY_X, bounds.maxZ);
-  const [causewayBottomX, causewayBottomY] = map(CAUSEWAY_X, bounds.minZ);
-  ctx.beginPath();
-  ctx.moveTo(causewayTopX, causewayTopY);
-  ctx.lineTo(causewayBottomX, causewayBottomY);
-  for (const crossing of HIGH_BRIDGE_CROSSINGS) {
-    const [westX, y] = map(HIGH_BRIDGE_WEST_END_X, crossing);
-    const [eastX] = map(HIGH_BRIDGE_EAST_END_X, crossing);
-    ctx.moveTo(westX, y);
-    ctx.lineTo(eastX, y);
-  }
-  ctx.stroke();
-
-  ctx.setLineDash([Math.max(3, scale * 2), Math.max(2, scale * 1.2)]);
-  ctx.strokeStyle = rampColor;
-  ctx.lineWidth = Math.max(1, deckWidth * 0.5);
-  ctx.beginPath();
-  for (const crossing of HIGH_BRIDGE_CROSSINGS) {
-    let [x, y] = map(HIGH_BRIDGE_WEST_END_X, crossing);
-    let [endX, endY] = map(WEST_DISTRICT_MAX_X, crossing);
-    ctx.moveTo(x, y);
-    ctx.lineTo(endX, endY);
-    [x, y] = map(WEST_SHORE_X, crossing);
-    [endX, endY] = map(HIGH_BRIDGE_EAST_END_X, crossing);
-    ctx.moveTo(x, y);
-    ctx.lineTo(endX, endY);
-  }
-  // The causeway joins the western grid at its two cross streets. Without
-  // these dashes the deck looks like a floating wall with no way on or off.
-  for (const approachZ of CAUSEWAY_APPROACH_ZS) {
-    let [x, y] = map(WEST_DISTRICT_MAX_X, approachZ);
-    let [endX, endY] = map(CAUSEWAY_X - CAUSEWAY_HALF_W, approachZ);
-    ctx.moveTo(x, y);
-    ctx.lineTo(endX, endY);
-    [x, y] = map(CAUSEWAY_X + CAUSEWAY_HALF_W, approachZ);
-    [endX, endY] = map(WEST_SHORE_X, approachZ);
-    ctx.moveTo(x, y);
-    ctx.lineTo(endX, endY);
-  }
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -666,19 +602,7 @@ export class MapRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Elevated decks get their own ink so the layer change is legible at a
-    // glance: solid = deck, dashed = the ramp that actually joins the grid.
-    drawElevatedRoads(
-      ctx,
-      point,
-      city,
-      scale,
-      palette.elevatedRoad,
-      palette.rampRoad,
-      Math.max(2, 18 * scale)
-    );
-
-    // Mountain pass and Lake Chad flyover are real road centrelines, so they
+    // Mountain pass and Lake Chad crossing are real road centrelines, so they
     // belong on the map instead of disappearing behind the terrain rectangle.
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -949,17 +873,8 @@ export class MapRenderer {
       poly(city.worldMinX, city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
     }
     poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, city.worldMinZ, city.worldMaxZ, palette.miniBridge);
-    drawElevatedRoads(
-      ctx,
-      map,
-      city,
-      scale,
-      palette.miniElevatedRoad,
-      palette.miniRampRoad,
-      Math.max(2, 12 * scale)
-    );
 
-    // Scenic highways: the mountain pass and the Lake Chad flyover.
+    // Scenic highways: the mountain pass and the Lake Chad crossing.
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const road of city.scenicRoads) {

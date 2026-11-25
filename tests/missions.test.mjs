@@ -111,12 +111,13 @@ test('stage-aware kill objective uses the current stage group', () => {
   assert.equal(missions.activeObjective(), 'Hold the market for 45 seconds');
 });
 
-test('flyover race stages at the gate, freezes the clock for lights and keeps a best time', () => {
+test('flat bay sprint stages at the gate, freezes the clock for lights and keeps a best time', () => {
   const missions = new Missions();
   const race = defById(missions, 'contract-flyover-run');
   assert.ok(missions.start(race.id));
   assert.equal(missions.activeRaceStatus(), 'staging');
   assert.equal(missions.activeStats().elapsed, 0);
+  assert.equal(missions.activeCheckpoints().every((gate) => gate.layer === undefined), true);
 
   // Neither standing at the grid nor crossing it backwards arms the lights.
   let result = step(missions, -480, 132.5, { headingX: 1, headingZ: 0 });
@@ -175,7 +176,7 @@ test('flyover race stages at the gate, freezes the clock for lights and keeps a 
   assert.equal(restored.bestTimeFor(race.id), result.stats?.elapsed);
 });
 
-test('hot pursuit raises heat, scatters the street and enforces the under-deck layer', () => {
+test('hot pursuit raises heat, scatters the street and follows the flat west-bay gates', () => {
   const missions = new Missions();
   const def = defById(missions, 'contract-hot-pursuit');
   assert.ok(missions.canStart(def));
@@ -199,10 +200,10 @@ test('hot pursuit raises heat, scatters the street and enforces the under-deck l
     result = step(missions, -136, 128, { wanted: 4 });
   }
   assert.equal(result.stageChanged, true);
-  assert.equal(missions.activeObjective(), 'Stay under the decks and follow the west gates');
-  assert.equal(missions.activeCheckpoints()[0].layer, 'ground');
+  assert.equal(missions.activeObjective(), 'Follow the west-bay gates out of the city');
+  assert.equal(missions.activeCheckpoints()[0].layer, undefined);
 
-  // Taking the gate from the flyover above it must not count.
+  // A legacy elevated layer from an old save no longer blocks a flat gate.
   result = step(missions, -180, 128, {
     driving: true,
     headingX: -1,
@@ -210,10 +211,10 @@ test('hot pursuit raises heat, scatters the street and enforces the under-deck l
     wanted: 2,
     roadLayer: 'high-bridge'
   });
-  assert.equal(result.wrongLayer, true);
-  assert.equal(missions.activeCheckpoints()[0].cleared, false);
+  assert.equal(result.wrongLayer, undefined);
+  assert.equal(missions.activeCheckpoints()[0].cleared, true);
 
-  for (const x of [-180, -344, -460]) {
+  for (const x of [-344, -460]) {
     result = step(missions, x, 128, {
       driving: true,
       headingX: -1,
@@ -368,9 +369,9 @@ test('heist runs vault, cash, escape, chase and delivers a rated payout', () => 
     wanted: 2,
     roadLayer: 'high-bridge'
   });
-  assert.equal(result.wrongLayer, true);
+  assert.equal(result.wrongLayer, undefined);
+  assert.equal(missions.activeCheckpoints()[0].cleared, true);
   for (const [x, z] of [
-    [-64, 200],
     [-136, 128],
     [-180, 128],
     [-344, 128]
@@ -459,9 +460,9 @@ test('plateau heist runs six gates over the pass and pays out', () => {
   assert.equal(missions.activeCheckpoints().length, 6);
 
   result = step(missions, 64, 128, { driving: true, roadLayer: 'high-bridge' });
-  assert.equal(result.wrongLayer, true);
+  assert.equal(result.wrongLayer, undefined);
+  assert.equal(missions.activeCheckpoints()[0].cleared, true);
   for (const [x, z] of [
-    [64, 128],
     [372, -488],
     [468, -520],
     [822, -750],

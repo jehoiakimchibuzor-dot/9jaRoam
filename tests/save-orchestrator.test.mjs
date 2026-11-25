@@ -96,7 +96,17 @@ test('parseSavedVehicleState keeps the vehicle identity and height fields', () =
     yaw: 0,
     roadLayer: 'high-bridge'
   });
-  assert.equal(elevated?.roadLayer, 'high-bridge');
+  assert.equal(elevated?.roadLayer, 'ground');
+  for (const legacy of ['ground', 'causeway', 'high-bridge', 'lake-flyover']) {
+    assert.equal(
+      parseSavedVehicleState({
+        position: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        roadLayer: legacy
+      })?.roadLayer,
+      'ground'
+    );
+  }
   assert.equal(
     parseSavedVehicleState({
       position: { x: 0, y: 0, z: 0 },
@@ -129,7 +139,7 @@ test('vehicleStateFromRig rounds transforms and records the current speed', () =
   assert.equal(state.speed, 6.79);
 
   group.userData.roadLayer = 'causeway';
-  assert.equal(vehicleStateFromRig(rig, 0).roadLayer, 'causeway');
+  assert.equal(vehicleStateFromRig(rig, 0).roadLayer, 'ground');
   group.userData.roadLayer = 'on-roof';
   assert.equal(vehicleStateFromRig(rig, 0).roadLayer, undefined);
 });

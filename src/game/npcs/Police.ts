@@ -600,7 +600,7 @@ export class Police {
       scenicRoadHeightAt(x, z) !== null
     ) {
       // Scenic roads curve, so a city-style z offset often lands off the ribbon.
-      // Search around the player and stay on the elevated route instead.
+      // Search around the player and stay on the flat scenic route instead.
       let found = false;
       for (let i = 0; i < 32; i += 1) {
         const angle = Math.random() * Math.PI * 2;

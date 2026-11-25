@@ -479,9 +479,11 @@ export class Input {
     const stick = this.mode === 'foot' || this.mode === 'heli' || this.mode === 'plane' || this.mode === 'fall';
     this.moveZone.classList.toggle('is-hidden', !stick);
     this.steerPad.classList.toggle('is-hidden', this.mode !== 'car');
+    this.root.classList.toggle('is-car', this.mode === 'car');
     for (const slot of ['primary', 'a1', 'a2', 'a3', 'a4'] as Slot[]) {
       this.actionSpecs[slot] = null;
       this.actionButtons[slot].classList.add('is-hidden');
+      this.actionButtons[slot].classList.remove('nitro-above-steer');
     }
     if (this.mode !== 'car') {
       this.touchNitro = false;
@@ -548,8 +550,8 @@ export class Input {
             this.refreshHeldFlags();
           }
         });
-        // Nitro shares the corner slot with GAS so both can be held with one
-        // thumb. Reverse moves to the upper rim, where it is less urgent.
+        // Nitro sits above the steering pad so the left thumb can steer and
+        // boost without crossing the screen. Reverse moves to the upper rim.
         this.setAction('a1', {
           icon: 'flame',
           label: 'Nitro boost',
@@ -563,6 +565,7 @@ export class Input {
             this.refreshHeldFlags();
           }
         });
+        this.actionButtons.a1.classList.add('nitro-above-steer');
         this.setAction('a2', {
           icon: 'handbrake',
           label: 'Handbrake',

@@ -751,7 +751,7 @@ export class Interiors {
 
   private buildEntranceDoor(site: CitySite): void {
     // The terminal already has its own glass frontage; a side-hinged roadside
-    // door would sit at the wrong wall and float beside the elevated ramp.
+    // door would sit at the wrong wall and float beside the approach road.
     if (site.id === 'airport-terminal') return;
     const cfg = siteConfig(site);
     const frontX = site.buildShell

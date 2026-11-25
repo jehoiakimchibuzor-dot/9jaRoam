@@ -24,7 +24,7 @@ export interface SavedVehicleState {
   kind?: VehicleRig['kind'];
   label?: string;
   speed?: number;
-  /** Committed road level, so a restored car cannot snap through a flyover. */
+  /** Kept so version 1 saves stay readable; all cars now restore at ground level. */
   roadLayer?: RoadLayer;
   fuel?: number;
   maxFuel?: number;
@@ -100,12 +100,16 @@ export function vehicleSignature(vehicle: VehicleRig): string {
   return vehicle.kind ?? vehicle.access?.label ?? 'vehicle';
 }
 
+/**
+ * Version 1 saves may still name an old elevated layer. Accept every known
+ * value but restore it as ground, because the decks no longer exist.
+ */
 function parseRoadLayer(value: unknown): RoadLayer | undefined {
   return value === 'ground' ||
     value === 'causeway' ||
     value === 'high-bridge' ||
     value === 'lake-flyover'
-    ? value
+    ? 'ground'
     : undefined;
 }
 

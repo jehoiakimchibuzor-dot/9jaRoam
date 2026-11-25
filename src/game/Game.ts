@@ -1507,7 +1507,7 @@ export class Game {
       if (missionResult.raceStarted) {
         this.raceGoUntil = -Infinity;
         this.showToast('RACE START · WAIT FOR GO');
-        this.setHint('Hold the high bridge · the clock starts on GO');
+        this.setHint('Hold the west-bay road · the clock starts on GO');
         this.audio.ui();
       }
       if (missionResult.countdownFinished) {
@@ -1518,11 +1518,6 @@ export class Game {
         this.lastWrongWayToast = this.elapsed;
         this.showToast('WRONG WAY \u00b7 TURN AROUND');
         this.setHint('That gate is one-way. Line the car up with the arrows.');
-      }
-      if (missionResult.wrongLayer && this.elapsed - this.lastWrongWayToast > 2.5) {
-        this.lastWrongWayToast = this.elapsed;
-        this.showToast('WRONG LEVEL \u00b7 STAY UNDER THE DECK');
-        this.setHint('These gates are on the ground road. Do not climb the ramp.');
       }
       if (missionResult.stageChanged) {
         this.saveProgress();
@@ -5328,9 +5323,7 @@ export class Game {
         this.objectiveMarker,
         gateIndex >= 0 ? String(gateIndex + 1) : labelInitial(this.progression.activeTargetLabel())
       );
-      const markerY = active.isRace
-        ? this.city.roadSurfaceAt(target.x, target.z, 'x', 'high-bridge').height
-        : this.city.groundHeightAt(target.x, target.z);
+      const markerY = this.city.groundHeightAt(target.x, target.z);
       this.objectiveMarker.position.set(target.x, markerY, target.z);
     } else if (!active && next) {
       this.giverMarker.visible = true;
@@ -5538,16 +5531,9 @@ export class Game {
     this.resolveCruiserCollision();
   }
 
-  /** Reads a vehicle's committed road layer without trusting stale userData. */
-  private vehicleRoadLayer(car: VehicleRig): RoadLayer {
-    const raw = car.group.userData.roadLayer as RoadLayer | undefined;
-    if (raw === 'ground' || raw === 'causeway' || raw === 'high-bridge' || raw === 'lake-flyover') {
-      return raw;
-    }
-    if (this.activeVehicle === car && this.playerRoadLayer !== 'ground') {
-      return this.playerRoadLayer;
-    }
-    return inferRoadLayer(car.group.position.x, car.group.position.z, car.group.position.y);
+  /** Accepts legacy layer values from old saves, but every car is street level. */
+  private vehicleRoadLayer(_car: VehicleRig): RoadLayer {
+    return 'ground';
   }
 
   /** Keeps a car on its chosen level and resets the layer after an exit ramp. */

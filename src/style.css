@@ -125,12 +125,13 @@ body {
   left: calc(96px + env(safe-area-inset-left));
 }
 
+/* Keep the utility discs beside the location card instead of over its label. */
 #photo-toggle {
-  left: calc(134px + env(safe-area-inset-left));
+  left: calc(326px + env(safe-area-inset-left));
 }
 
 #contracts-toggle {
-  left: calc(172px + env(safe-area-inset-left));
+  left: calc(364px + env(safe-area-inset-left));
 }
 
 #fullscreen-toggle[hidden],
@@ -875,6 +876,13 @@ body {
   height: 62px;
 }
 
+/* In car mode Nitro belongs directly above the steering pad. */
+#controls.is-car #act-a1.nitro-above-steer {
+  left: calc(69px + env(safe-area-inset-left));
+  right: auto;
+  bottom: calc(116px + env(safe-area-inset-bottom));
+}
+
 .arc-a2 {
   right: calc(128px + env(safe-area-inset-right));
   bottom: calc(96px + env(safe-area-inset-bottom));
@@ -1107,13 +1115,13 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
   }
 
   #photo-toggle {
-    left: calc(122px + env(safe-area-inset-left));
+    left: calc(310px + env(safe-area-inset-left));
     width: 30px;
     height: 30px;
   }
 
   #contracts-toggle {
-    left: calc(154px + env(safe-area-inset-left));
+    left: calc(348px + env(safe-area-inset-left));
     width: 30px;
     height: 30px;
   }
@@ -1178,6 +1186,14 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
   .arc-a1 {
     right: calc(10px + env(safe-area-inset-right));
     bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 58px;
+    height: 58px;
+  }
+
+  #controls.is-car #act-a1.nitro-above-steer {
+    left: calc(59px + env(safe-area-inset-left));
+    right: auto;
+    bottom: calc(100px + env(safe-area-inset-bottom));
     width: 58px;
     height: 58px;
   }
