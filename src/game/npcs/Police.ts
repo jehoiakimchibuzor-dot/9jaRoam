@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { createPoliceCar, VehicleRig } from '../entities/Vehicle';
 import { City } from '../world/City';
 import { CombatCallbacks, CombatHit } from '../systems/CombatTypes';
@@ -37,7 +38,6 @@ export interface PoliceContext {
   hour: number;
 }
 
-const SKINS = [0x7a4a28, 0x8a5a36, 0x6b3f22, 0x9a6a45];
 /** Two standing patrols plus the five-star dispatch ceiling. */
 const MAX_OFFICERS = 7;
 /** A crime this close to the station pulls the standing patrol into the chase. */
@@ -405,7 +405,7 @@ export class Police {
     patrolIndex = 0
   ): void {
     const colors = {
-      skin: pick(SKINS),
+      skin: pick(NPC_SKIN_TONES),
       shirt: 0x1d2f52,
       pants: 0x151c2a,
       shoes: 0x0f1013,

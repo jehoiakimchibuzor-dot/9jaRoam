@@ -2,17 +2,18 @@ import * as THREE from 'three';
 import {
   computeBodyMetrics,
   type BodyMetrics
-} from './CharacterAnatomy';
+} from './CharacterAnatomy.ts';
 import {
   buildCharacterGeometry,
   type CharacterBuildParts,
   type CharacterBuildStyle
-} from './CharacterGeometry';
+} from './CharacterGeometry.ts';
 import {
   buildFacePlane,
   getFaceTexture,
   type FaceStyle
-} from './FaceTexture';
+} from './FaceTexture.ts';
+import { skinToneHex } from './CharacterSkin.ts';
 
 /**
  * A character rig. The joint fields are THREE.Bone instances at runtime but
@@ -80,6 +81,8 @@ export interface CharacterStyle {
 }
 
 const BASE_HEIGHT = 1.82;
+/** One shared lift so the player and every NPC read taller in world space. */
+const CHARACTER_HEIGHT_BOOST = 1.05;
 export const HIP_HEIGHT = 0.9;
 
 const bodyMaterial = new THREE.MeshStandardMaterial({
@@ -241,12 +244,13 @@ export function createCharacter(
   height = BASE_HEIGHT,
   style: CharacterStyle = {}
 ): CharacterRig {
+  const renderHeight = (Number.isFinite(height) ? height : BASE_HEIGHT) * CHARACTER_HEIGHT_BOOST;
   const metrics = computeBodyMetrics({
     gender: style.gender,
     bodyType: style.bodyType,
     build: style.build,
     shoulderScale: style.shoulderScale
-  }, height);
+  }, renderHeight);
 
   const group = new THREE.Group();
   const skeleton = buildSkeleton(metrics);
@@ -291,7 +295,7 @@ export function createCharacter(
   // Scale to the requested height (bind already done in normalized space).
   const bbox = new THREE.Box3().setFromObject(body);
   const measured = bbox.max.y - bbox.min.y;
-  const scale = measured > 0.01 ? height / measured : 1;
+  const scale = measured > 0.01 ? renderHeight / measured : 1;
   group.scale.setScalar(scale);
   group.position.y = -bbox.min.y * scale;
 
@@ -308,7 +312,7 @@ export function createCharacter(
     hairColor: style.hairColor ?? colors.hair,
     accentColor: style.accentColor ?? colors.accent
   };
-  const faceTexture = getFaceTexture(colors.skin, faceStyle, metrics);
+  const faceTexture = getFaceTexture(skinToneHex(colors.skin), faceStyle, metrics);
   if (faceTexture) {
     const faceMat = new THREE.MeshStandardMaterial({
       map: faceTexture,
@@ -339,7 +343,7 @@ export function createCharacter(
     rightKnee: skeleton.rightKnee as unknown as THREE.Group,
     leftFoot: skeleton.leftFoot as unknown as THREE.Group,
     rightFoot: skeleton.rightFoot as unknown as THREE.Group,
-    height
+    height: renderHeight
   };
 }
 

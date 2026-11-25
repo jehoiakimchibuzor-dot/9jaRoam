@@ -6,6 +6,7 @@ import {
   HumanoidAnimator,
   createCharacter
 } from './CharacterModel';
+import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import {
   City,
   CROSS_HALF,
@@ -128,7 +129,6 @@ const LINES = [
   'Na only God know when this road go dry.'
 ];
 
-const SKIN_TONES = [0x8a5a36, 0x7a4a28, 0x6b3f22, 0x9a6a45, 0x5c3218, 0x83512e, 0xa87a52];
 const SHOES = [0x18191c, 0xe8e4dc, 0x5a4630, 0xd8d2c2, 0x2a2b2e, 0x8a2f2f];
 const ACCENTS = [0xf0f0ea, 0xd7d2c4, 0x232527, 0xc9a227];
 const HAIR = [0x14100d, 0x241a12, 0x0f0c09];
@@ -930,7 +930,7 @@ export class Pedestrians {
     const prop = Math.random() < (a.propChance ?? 0) ? (a.prop ?? null) : null;
     return {
       colors: {
-        skin: pick(SKIN_TONES),
+        skin: pick(NPC_SKIN_TONES),
         shirt: pick(a.shirts),
         pants: pick(a.pants),
         shoes: pick(SHOES),

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { headProfileAt, type BodyMetrics } from './CharacterAnatomy';
+import { headProfileAt, type BodyMetrics } from './CharacterAnatomy.ts';
 
 export interface FaceStyle {
   eyeShape?: 'standard' | 'wide' | 'narrow' | 'sharp';

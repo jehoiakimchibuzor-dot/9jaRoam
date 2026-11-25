@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CharacterRig, createCharacter } from './CharacterModel';
+import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import { City, ServiceSpot } from '../world/City';
 
 interface Warden {
@@ -37,7 +38,7 @@ export class StreetPeople {
     for (let i = 0; i < junctionZs.length; i += 1) {
       const z = junctionZs[i];
       const rig = createCharacter(
-        { skin: 0x7a4a28, shirt: 0xf1f0e8, pants: 0x1b1d22, shoes: 0x121316, accent: 0xe8e24a },
+        { skin: NPC_SKIN_TONES[i % NPC_SKIN_TONES.length], shirt: 0xf1f0e8, pants: 0x1b1d22, shoes: 0x121316, accent: 0xe8e24a },
         1.84,
         {
           build: 1.05,
@@ -70,7 +71,7 @@ export class StreetPeople {
       const side = Math.sign(spot.x) || 1;
       const rig = createCharacter(
         {
-          skin: [0x8a5a36, 0x6b3f22, 0x9a6a45][i % 3],
+          skin: NPC_SKIN_TONES[(i * 3 + 2) % NPC_SKIN_TONES.length],
           shirt: [0x2f6fa8, 0x2f7f5b, 0xc94b33][i % 3],
           pants: [0x2c2c30, 0x3a3a3a, 0x22304a][i % 3],
           shoes: 0x18191c,

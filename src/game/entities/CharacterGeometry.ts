@@ -7,6 +7,7 @@ import {
   type BoneIndex,
   type BodyMetrics
 } from './CharacterAnatomy.ts';
+import { skinToneColor } from './CharacterSkin.ts';
 
 export interface CharacterRing {
   x: number;
@@ -200,7 +201,7 @@ export function buildCharacterGeometry(
   style: CharacterBuildStyle
 ): THREE.BufferGeometry {
   const b = new SkinnedBuilder();
-  const skinC = col(parts.skin);
+  const skinC = skinToneColor(parts.skin);
   const shirtC = col(parts.shirt);
   const shirtShade = shade(parts.shirt, 0.84);
   const shirtLight = shade(parts.shirt, 1.12);
@@ -272,13 +273,13 @@ export function buildCharacterGeometry(
   });
   torsoRings.push({
     x: 0, y: shoulderLineY, z: 0,
-    rx: shoulderX * 0.92, rz: chestDepth * 0.86,
+    rx: shoulderX, rz: chestDepth * 0.86,
     color: shirtC, bone: BONE.TORSO
   });
   // Trapezius slope from the shoulder line up to the base of the neck.
   torsoRings.push({
     x: 0, y: shoulderLineY + 0.025, z: 0,
-    rx: shoulderX * 0.66, rz: chestDepth * 0.7,
+    rx: shoulderX * 0.72, rz: chestDepth * 0.7,
     color: shirtC, bone: BONE.TORSO
   });
   torsoRings.push({
@@ -391,7 +392,7 @@ export function buildCharacterGeometry(
   b.addSphere(0, hy + 0.125, hd * 0.94, 0.018 * hs, 0.6, 1.6, 0.75, skinC, BONE.HEAD, undefined, 0, 6, 8);
   b.addSphere(0, hy + 0.1, hd * 1.02, 0.016 * hs, 1.2, 0.85, 0.9, skinC, BONE.HEAD, undefined, 0, 5, 8);
   for (const side of [-1, 1]) {
-    b.addSphere(side * 0.011 * hs, hy + 0.097, hd * 1.05, 0.004 * hs, 1, 0.8, 0.5, shade(parts.skin, 0.6), BONE.HEAD, undefined, 0, 3, 6);
+    b.addSphere(side * 0.011 * hs, hy + 0.097, hd * 1.05, 0.004 * hs, 1, 0.8, 0.5, skinToneColor(parts.skin, 0.6), BONE.HEAD, undefined, 0, 3, 6);
   }
 
   // Hair.
@@ -422,7 +423,7 @@ export function buildCharacterGeometry(
       { x: sx * 0.975, y: sleeveEndY - 0.012, z: 0, rx: 0.042 * arm, rz: 0.043 * arm, color: upperColor(sleeveEndY - 0.012), bone: armBone },
       { x: sx * 0.975, y: sleeveEndY, z: 0, rx: 0.043 * arm, rz: 0.044 * arm, color: upperColor(sleeveEndY + 0.001), bone: armBone },
       { x: sx * 0.985, y: shoulderLineY - 0.085 * arm, z: 0, rx: 0.045 * arm, rz: 0.046 * arm, color: upperColor(shoulderLineY - 0.085 * arm), bone: armBone },
-      { x: sx * 0.98, y: shoulderLineY - 0.005, z: 0, rx: 0.048 * arm, rz: 0.047 * arm, color: upperColor(shoulderLineY), bone: BONE.TORSO, blendBone: armBone, blend: 0.45 }
+      { x: sx * 0.98, y: shoulderLineY - 0.005, z: 0, rx: 0.052 * arm, rz: 0.051 * arm, color: upperColor(shoulderLineY), bone: BONE.TORSO, blendBone: armBone, blend: 0.45 }
     ];
     // One continuous loft from shoulder to wrist: separate upper-arm and
     // forearm tubes leave a visible ring at the elbow.
@@ -430,11 +431,11 @@ export function buildCharacterGeometry(
 
     // Deltoid cap: a shallow dome sitting *below* the trapezius so it reads as
     // the top of the arm rather than a shoulder pad floating above it.
-    b.addSphere(sx * 0.98, shoulderLineY - 0.062, 0, 0.051 * arm, 1.0, 0.62, 1.0, sleeve || longSleeves ? shirtC : skinC, BONE.TORSO, armBone, 0.5, 7, 10);
+    b.addSphere(sx * 0.98, shoulderLineY - 0.062, 0, 0.062 * arm, 1.0, 0.72, 1.0, sleeve || longSleeves ? shirtC : skinC, BONE.TORSO, armBone, 0.5, 7, 10);
 
     // Hand: palm, knuckle block and thumb, weighted to the forearm bone.
     b.addSphere(sx * 0.93, wristY - 0.058, 0.006, 0.043, 0.92, 1.4, 0.62, skinC, elbowBone, undefined, 0, 6, 9);
-    b.addBlob(sx * 0.93, wristY - 0.104, 0.012, 0.035, 0.026, 0.026, shade(parts.skin, 0.92), elbowBone);
+    b.addBlob(sx * 0.93, wristY - 0.104, 0.012, 0.035, 0.026, 0.026, skinToneColor(parts.skin, 0.92), elbowBone);
     b.addSphere(sx * 0.93 + side * 0.034, wristY - 0.038, 0.022, 0.014, 1, 1.5, 0.7, skinC, elbowBone, undefined, 0, 4, 6);
 
     if (side === 1) {

@@ -35,17 +35,17 @@ export interface AnatomyStyle {
 
 export function computeBodyMetrics(style: AnatomyStyle, height = 1.82): BodyMetrics {
   const gender = style.gender ?? 'male';
-  const bodyType = style.bodyType ?? 'athletic';
+  const bodyType = style.bodyType ?? 'average';
   const build = style.build ?? 1;
   const shoulderScale = style.shoulderScale ?? 1;
 
-  // Half-widths in metres for a 1.82m figure. Shoulders are deliberately
-  // narrower than the old build so the deltoids — not the ribcage — define the
-  // silhouette, leaving a visible gap between arms and waist.
+  // Half-widths in metres for a 1.82m figure. The shoulder girdle is wider
+  // than the ribcage so the deltoids sit on a real frame instead of floating
+  // beside a narrow cone, while the waist taper still leaves an arm gap.
   let chest = 0.148;
   let waist = 0.118;
   let pelvis = 0.144;
-  let shoulder = 0.178;
+  let shoulder = 0.198;
   let hip = 0.084;
   let depth = 0.78;
   let arm = 1;
@@ -56,7 +56,7 @@ export function computeBodyMetrics(style: AnatomyStyle, height = 1.82): BodyMetr
     chest *= 0.92;
     waist *= 0.8;
     pelvis *= 1.18;
-    shoulder *= 0.82;
+    shoulder *= 0.86;
     hip *= 1.14;
     depth *= 0.94;
     arm *= 0.9;

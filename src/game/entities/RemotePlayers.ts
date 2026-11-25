@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { appearanceFromProfile } from './PlayerAppearance';
+import { skinToneHex } from './CharacterSkin.ts';
 import type { RemotePlayerState } from '../systems/MultiplayerService';
 
 interface AvatarEntry {
@@ -149,7 +150,7 @@ export class RemotePlayers {
     );
     const accent = colorFor(player.avatar);
     const bodyMaterial = new THREE.MeshLambertMaterial({ color: look.shirtColor, flatShading: true });
-    const skinMaterial = new THREE.MeshLambertMaterial({ color: look.skinTone, flatShading: true });
+    const skinMaterial = new THREE.MeshLambertMaterial({ color: skinToneHex(look.skinTone), flatShading: true });
     const darkMaterial = new THREE.MeshLambertMaterial({ color: look.pantsColor, flatShading: true });
     const accentMaterial = new THREE.MeshLambertMaterial({ color: accent, flatShading: true });
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { City, CitySite, SiteKind } from './City';
 import { CharacterColors, CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { mergeDirectMeshes } from '../entities/MeshMerge';
 import { CombatHit } from '../systems/CombatTypes';
 import { createHealth, damageHealth, Health } from '../systems/Health';
@@ -1142,7 +1143,7 @@ export class Interiors {
 
     for (const spec of specs) {
       const colors: CharacterColors = {
-        skin: pickValue([0x7a4a28, 0x8a5a36, 0x6b3f22, 0x9a6a45, 0x5c3218]),
+        skin: pickValue(NPC_SKIN_TONES),
         shirt: spec.shirt,
         pants: spec.pants,
         shoes: 0x18191c,
@@ -1371,7 +1372,7 @@ export class Interiors {
 
   private addNpc(group: THREE.Group, cfg: SiteConfig, x: number, z: number): void {
     const colors: CharacterColors = {
-      skin: 0x7a4a28,
+      skin: NPC_SKIN_TONES[2],
       shirt: cfg.accent,
       pants: 0x2c2c30,
       shoes: 0x18191c,

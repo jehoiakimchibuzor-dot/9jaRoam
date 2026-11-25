@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeBodyMetrics } from '../src/game/entities/CharacterAnatomy.ts';
 import { buildCharacterGeometry } from '../src/game/entities/CharacterGeometry.ts';
+import { skinToneHex } from '../src/game/entities/CharacterSkin.ts';
+import { createCharacter } from '../src/game/entities/CharacterModel.ts';
 import {
   DEFAULT_CHARACTER_FEATURES,
   isPlayerAppearance,
@@ -27,6 +29,31 @@ test('female metrics are visibly distinct from male metrics', () => {
   assert.ok(female.armScale < male.armScale, 'female arms are slimmer');
   assert.ok(female.hipX / female.shoulderX > male.hipX / male.shoulderX,
     'female hip-to-shoulder ratio reads feminine');
+});
+
+test('characters default to a taller average build with a fuller shoulder line', () => {
+  const average = computeBodyMetrics({});
+  assert.equal(average.bodyType, 'average');
+  assert.ok(average.shoulderX > 0.19, 'shoulder girdle is wide enough to seat the deltoids');
+  assert.ok(average.shoulderX > average.chestR, 'shoulders stay broader than the ribcage');
+  assert.ok(computeBodyMetrics({ gender: 'female' }).shoulderX < average.shoulderX);
+});
+
+test('saved skin tones render deeper without changing what is stored', () => {
+  const saved = 0x8a5a3a;
+  const rendered = skinToneHex(saved);
+  assert.ok(rendered < saved, 'bright daylight no longer washes the skin out');
+  assert.equal(skinToneHex(Number.NaN), skinToneHex(0x6b3f22));
+});
+
+test('every spawned rig gets the same height lift', () => {
+  const rig = createCharacter(
+    { skin: 0x8a5a3a, shirt: 0x176b4a, pants: 0x292d35, shoes: 0xe7e3d8 },
+    1.82,
+    { bodyType: 'average' }
+  );
+  assert.ok(rig.height > 1.9, 'authored 1.82m characters read taller in world space');
+  assert.ok(rig.group.scale.x > 1, 'the rig itself is scaled, not just the reported height');
 });
 
 test('body geometry is skinned with valid weights and indices', () => {

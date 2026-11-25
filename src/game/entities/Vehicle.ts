@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildLoftGeometryData, type LoftStation } from './LoftGeometry';
+import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import { mergeDirectMeshes, mergeDriverGroup, mergeVehicleShell } from './MeshMerge';
 
 export interface VehicleAccess {
@@ -699,9 +700,8 @@ export function setVehicleNightLighting(
 
 function buildDriver(helmetColor?: number): THREE.Group {
   const driver = new THREE.Group();
-  const skins = [0x7a4a28, 0x8a5a36, 0x6b3f22, 0x9a6a45, 0x5c3218];
   const shirts = [0x3a4a5c, 0x2f5d9e, 0x2f7f5b, 0x7a4a2a, 0xd4a12f];
-  const skin = skins[Math.floor(Math.random() * skins.length)];
+  const skin = NPC_SKIN_TONES[Math.floor(Math.random() * NPC_SKIN_TONES.length)];
   const shirt = shirts[Math.floor(Math.random() * shirts.length)];
   const pants = 0x22252e;
 

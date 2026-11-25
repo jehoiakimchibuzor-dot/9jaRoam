@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CharacterColors, CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { City } from '../world/City';
 import { CombatCallbacks, CombatHit } from '../systems/CombatTypes';
 import { clamp, hasLineOfSight, pushOutColliders } from '../systems/Physics';
@@ -42,7 +43,6 @@ interface Thug {
 const SHIRTS = [0x1f1f24, 0x2a1517, 0x232329, 0x3a1c18, 0x141418];
 const PANTS = [0x17181b, 0x22242a, 0x2e2a25, 0x1a1c22];
 const ACCENTS = [0xb03028, 0xd4a12f, 0x8f2f5c, 0x2f7f5b];
-const SKINS = [0x8a5a36, 0x7a4a28, 0x6b3f22, 0x9a6a45, 0x5c3218];
 
 export class Thugs {
   readonly list: Thug[] = [];
@@ -63,7 +63,7 @@ export class Thugs {
         const z = spawn.z + Math.sin(angle) * offset;
         const gun = Boolean(spawn.armed) && i % 2 === 0;
         const colors: CharacterColors = {
-          skin: pick(SKINS),
+          skin: pick(NPC_SKIN_TONES),
           shirt: pick(SHIRTS),
           pants: pick(PANTS),
           shoes: 0x141416,
