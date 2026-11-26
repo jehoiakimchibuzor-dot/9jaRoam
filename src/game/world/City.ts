@@ -364,13 +364,16 @@ export function airportBlocksZLane(x: number): boolean {
 /**
  * Walled mansion compound in the Rijiyar Lemo GRA. It sits between the two
  * east-bank avenues with a real verge on both sides, so no lane crosses the
- * fence. Its entrance site is appended last; the interior is a plain placeholder
- * until the final look is chosen, and no property order changes here.
+ * fence. Its entrance site is appended last so no property order changes here.
+ * The villa sits slightly east of the plot centre because its deep west portico
+ * otherwise makes the whole building look crowded against the gate.
  */
 export const MANSION_X = 418;
 export const MANSION_Z = -258;
 export const MANSION_PLOT_HALF_X = 30;
 export const MANSION_PLOT_HALF_Z = 32;
+/** House centre, offset so shell + west portico are centred inside the fence. */
+export const MANSION_HOUSE_X = MANSION_X + 3.5;
 export const MANSION_HOUSE_WIDTH = 42;
 export const MANSION_HOUSE_DEPTH = 28;
 /** Keeps street blocks from crowding the compound on any side. */
@@ -3382,18 +3385,18 @@ export function createCity(): City {
     sites.push(siteFromZone(zone));
   }
   // Appended last so hidden room indices in every saved profile stay put. The
-  // compound and facade are drawn by the city; this adds only the walk-up door,
-  // marker and an enterable placeholder room. It is free to enter for now.
+  // compound and facade are drawn by the city; this adds only the walk-up door
+  // and marker for the multi-room interior. It is free to enter for now.
   sites.push({
     id: 'lemo-mansion',
     kind: 'house',
     label: 'RIJIYAR LEMO MANSION',
-    x: MANSION_X,
+    x: MANSION_HOUSE_X,
     z: MANSION_Z,
     side: 1,
     width: MANSION_HOUSE_WIDTH,
     depth: MANSION_HOUSE_DEPTH,
-    entranceX: MANSION_X - MANSION_HOUSE_WIDTH / 2 - 1.9,
+    entranceX: MANSION_HOUSE_X - MANSION_HOUSE_WIDTH / 2 - 1.9,
     entranceZ: MANSION_Z,
     facing: Math.PI / 2,
     buildShell: false
@@ -5009,15 +5012,15 @@ export function createCity(): City {
   }
 
   // Rijiyar Lemo mansion: a gated modern villa in the east GRA. The shell is
-  // deliberately oversized so a future interior can carry a staircase and
-  // several rooms. Everything is built through the shared box batches, and the
-  // fence uses a handful of explicit colliders. It is intentionally NOT a
-  // CitySite yet — the entrance and rooms come in a later slice.
+  // deliberately oversized for the staircase and rooms. Everything is built
+  // through the shared box batches, and the fence uses explicit colliders. The
+  // house is nudged east so the portico and shell are centred in the compound.
   {
-    const mx = MANSION_X;
+    const px = MANSION_X;
+    const mx = MANSION_HOUSE_X;
     const mz = MANSION_Z;
-    const plotX0 = mx - MANSION_PLOT_HALF_X;
-    const plotX1 = mx + MANSION_PLOT_HALF_X;
+    const plotX0 = px - MANSION_PLOT_HALF_X;
+    const plotX1 = px + MANSION_PLOT_HALF_X;
     const plotZ0 = mz - MANSION_PLOT_HALF_Z;
     const plotZ1 = mz + MANSION_PLOT_HALF_Z;
     const houseW = MANSION_HOUSE_WIDTH;

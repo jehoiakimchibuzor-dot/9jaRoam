@@ -254,9 +254,15 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         c.minX >= 382 && c.maxX <= 454 && c.minZ >= -292 && c.maxZ <= -224
       );
       const isMansion = (b: any): boolean =>
-        b.minX <= 397 && b.maxX >= 439 && b.minZ <= -272 && b.maxZ >= -244;
+        b.minX <= 401 && b.maxX >= 442 && b.minZ <= -272 && b.maxZ >= -244;
+      const shell = city.buildings.find(isMansion);
       return {
-        footprint: city.buildings.some(isMansion),
+        footprint: Boolean(shell),
+        shellCentreX: shell ? (shell.minX + shell.maxX) / 2 : null,
+        // The west portico projects 6.9 m past the shell; together they should
+        // sit centred in the 388–448 plot instead of crowding the gate.
+        visibleCentreX: shell ? ((shell.minX - 6.9) + shell.maxX) / 2 : null,
+        shellInsideFence: Boolean(shell && shell.minX > 388 && shell.maxX < 448),
         bigShell: city.buildings.some((b: any) =>
           isMansion(b) && b.maxX - b.minX >= 40 && b.maxZ - b.minZ >= 26
         ),
@@ -274,6 +280,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       };
     });
     expect(mansion.footprint).toBe(true);
+    expect(mansion.shellCentreX).toBeCloseTo(421.5, 1);
+    expect(Math.abs(mansion.visibleCentreX - 418)).toBeLessThan(1);
+    expect(mansion.shellInsideFence).toBe(true);
     expect(mansion.bigShell).toBe(true);
     expect(mansion.sideHouses).toBe(0);
     expect(mansion.fenceParts).toBeGreaterThan(8);
