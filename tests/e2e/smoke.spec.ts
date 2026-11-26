@@ -247,6 +247,31 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(world.featureGlow).toBeGreaterThan(50);
   });
 
+  await test.step('the gated mansion has a fence but no interior yet', async () => {
+    const mansion = await page.evaluate(() => {
+      const city: any = (window as any).__roam.game.city;
+      const plotColliders = city.colliders.filter((c: any) =>
+        c.minX >= 400 && c.maxX <= 460 && c.minZ >= -285 && c.maxZ <= -231
+      );
+      return {
+        footprint: city.buildings.some((b: any) =>
+          b.minX <= 415 && b.maxX >= 445 && b.minZ <= -267 && b.maxZ >= -249
+        ),
+        fenceParts: plotColliders.length,
+        gateGapClear: !plotColliders.some((c: any) =>
+          c.minX <= 404 && c.maxX >= 404 && c.minZ <= -261 && c.maxZ >= -255
+        ),
+        siteIds: city.sites.map((site: any) => site.id),
+        onRoad: city.isRoad(430, -258)
+      };
+    });
+    expect(mansion.footprint).toBe(true);
+    expect(mansion.fenceParts).toBeGreaterThan(8);
+    expect(mansion.gateGapClear).toBe(true);
+    expect(mansion.siteIds).not.toContain('lemo-mansion');
+    expect(mansion.onRoad).toBe(false);
+  });
+
   await test.step('roads stop at real bounds and curve into the south city', async () => {
     const roads = await page.evaluate(() => {
       const city: any = (window as any).__roam.game.city;

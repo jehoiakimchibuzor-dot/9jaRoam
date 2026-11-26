@@ -361,6 +361,23 @@ export function airportBlocksZLane(x: number): boolean {
   return Math.abs(x - AIRPORT_X) < AIRPORT_R + 8;
 }
 
+/**
+ * Walled mansion compound in the Rijiyar Lemo GRA. It sits between the east
+ * ring road and the airport approach, clear of every saved city coordinate.
+ * Reserved as a plot only — the interior is added separately once its look is
+ * chosen, so no site index or property order changes here.
+ */
+export const MANSION_X = 430;
+export const MANSION_Z = -258;
+export const MANSION_PLOT_HALF_X = 26;
+export const MANSION_PLOT_HALF_Z = 24;
+export function inMansionPlot(x: number, z: number, margin = 0): boolean {
+  return (
+    Math.abs(x - MANSION_X) <= MANSION_PLOT_HALF_X + margin &&
+    Math.abs(z - MANSION_Z) <= MANSION_PLOT_HALF_Z + margin
+  );
+}
+
 // ───────────────────────────────────────────────────────────── Kofar Mata
 // Historic old-city quarter: a stretch of the ancient city wall with its
 // namesake gate, the indigo dye pits (rigs), and low mud-brick compounds.
@@ -4813,6 +4830,11 @@ export function createCity(): City {
           z += depth + gap;
           continue;
         }
+        // The gated mansion keeps its whole plot clear of procedural rows.
+        if (inMansionPlot(x, centreZ, width / 2 + 3)) {
+          z += depth + gap;
+          continue;
+        }
         if (RAIL_STATIONS.some(
           (station) =>
             Math.abs(x - station.accessX) < width / 2 + 2 &&
@@ -4886,7 +4908,7 @@ export function createCity(): City {
             (estate) => Math.abs(centreX - estate.x) < 27 && Math.abs(centreZ - estate.z) < 22
           ) || busStations.some(
             (station) => Math.abs(centreX - station.x) < 16 && Math.abs(centreZ - station.z) < 22
-          );
+          ) || inMansionPlot(centreX, centreZ, 8);
           if (reserved) continue;
           addBuilding(
             colliders,
@@ -4962,6 +4984,131 @@ export function createCity(): City {
   for (const x of [westEstate.x - 17, westEstate.x - 5, westEstate.x + 7, westEstate.x + 19]) {
     addPalm(colliders, x, westEstate.z - 10, rnd, 0);
     addPalm(colliders, x, westEstate.z + 10, rnd, 0);
+  }
+
+  // Rijiyar Lemo mansion: a gated modern villa in the east GRA. Everything is
+  // built through the shared box batches, and the fence uses a handful of
+  // explicit colliders. It is intentionally NOT a CitySite yet — the entrance
+  // and rooms come in a later slice once the interior design is confirmed.
+  {
+    const mx = MANSION_X;
+    const mz = MANSION_Z;
+    const plotX0 = mx - MANSION_PLOT_HALF_X;
+    const plotX1 = mx + MANSION_PLOT_HALF_X;
+    const plotZ0 = mz - MANSION_PLOT_HALF_Z;
+    const plotZ1 = mz + MANSION_PLOT_HALF_Z;
+    const houseW = 30;
+    const houseD = 18;
+    const houseH = 10.4;
+    const houseWest = mx - houseW / 2;
+
+    // Main house, with a raised plinth and a grand west-facing portico.
+    addBuilding(colliders, buildings, mx, mz, {
+      width: houseW,
+      depth: houseD,
+      height: houseH,
+      color: 0xe8dfc9,
+      trim: 0x4d4b44,
+      side: 1,
+      style: 3
+    }, rnd);
+    box(0xb7a98a, 0.92, houseW + 4, 0.42, houseD + 3, mx, 0.21, mz + 1);
+    box(0x4d4b44, 0.86, 5.2, 0.42, 15, houseWest - 2.6, 5.3, mz);
+    for (const zOff of [-6, -2, 2, 6]) {
+      box(0xefe5cb, 0.86, 0.78, 5.1, 0.78, houseWest - 2.6, 2.65, mz + zOff);
+      box(0x4d4b44, 0.84, 1.1, 0.24, 1.1, houseWest - 2.6, 5.2, mz + zOff);
+    }
+    box(0x26323a, 0.7, 0.14, 4.4, 3.2, houseWest - 0.08, 2.4, mz);
+    box(0xcbb37f, 0.7, 0.08, 4.2, 0.13, houseWest - 0.17, 2.4, mz);
+    box(0xe4d8ba, 0.9, 5.8, 0.28, 15, houseWest - 3.1, 6.15, mz);
+    box(0x4d4b44, 0.84, 0.16, 0.85, 15, houseWest - 5.9, 6.65, mz);
+    for (let zOff = -7; zOff <= 7; zOff += 2) {
+      box(0x4d4b44, 0.84, 0.14, 0.9, 0.14, houseWest - 5.9, 6.65, mz + zOff);
+    }
+    for (const zOff of [-8, -4, 4, 8]) {
+      box(0x537083, 0.45, 0.14, 2.1, 2.3, houseWest - 0.08, 7.6, mz + zOff);
+      box(0xf2e8cf, 0.75, 0.2, 0.22, 2.7, houseWest - 0.16, 8.8, mz + zOff);
+    }
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const tx = mx + sx * (houseW / 2 - 2);
+        const tz = mz + sz * (houseD / 2 - 2);
+        box(0xe8dfc9, 0.9, 4, 9.4, 4, tx, 4.7, tz);
+        box(0x4d4b44, 0.86, 5.2, 0.36, 5.2, tx, 9.7, tz);
+        box(0x4d4b44, 0.86, 3.6, 0.4, 3.6, tx, 10.1, tz, { ry: Math.PI / 4 });
+      }
+    }
+    addSign(group, 'LEMO MANSION', '#1b2b33', '#ffe0a3', houseWest - 0.22, 9.2, mz, -Math.PI / 2, 10);
+
+    // Courtyard, driveway and a small fountain in front of the portico.
+    box(0x4f7a4c, 0.95, 22, 0.08, 20, mx - 6, 0.05, mz);
+    box(0x8b806a, 0.95, 12, 0.12, 6, plotX0 + 6, 0.07, mz);
+    box(0xb9ab8f, 0.9, 4.8, 0.5, 4.8, mx, 0.3, mz - 12);
+    box(0x3f82a0, 0.28, 3.6, 0.08, 3.6, mx, 0.58, mz - 12);
+    box(0xf0e5c8, 0.8, 0.34, 1.1, 0.34, mx, 1.05, mz - 12);
+
+    // Wall and rail fence. The west side keeps a clear gate opening so a
+    // future interior entrance can sit on the same axis as the portico.
+    const addFenceWall = (ax: number, az: number, bx: number, bz: number): void => {
+      const minX = Math.min(ax, bx);
+      const maxX = Math.max(ax, bx);
+      const minZ = Math.min(az, bz);
+      const maxZ = Math.max(az, bz);
+      const horizontal = maxX - minX >= maxZ - minZ;
+      const length = horizontal ? maxX - minX : maxZ - minZ;
+      if (length <= 0.5) return;
+      const cx = (ax + bx) / 2;
+      const cz = (az + bz) / 2;
+      const w = horizontal ? length : 0.45;
+      const d = horizontal ? 0.45 : length;
+      box(0x9b8c70, 0.92, w, 1.15, d, cx, 0.575, cz);
+      for (const railY of [1.65, 2.15]) {
+        box(0x514c43, 0.8, w, 0.12, d, cx, railY, cz);
+      }
+      for (let t = 2; t <= length - 2; t += 2) {
+        if (horizontal) {
+          box(0x514c43, 0.8, 0.12, 1.1, 0.12, minX + t, 1.75, cz);
+        } else {
+          box(0x514c43, 0.8, 0.12, 1.1, 0.12, cx, 1.75, minZ + t);
+        }
+      }
+      for (let t = 4; t < length; t += 8) {
+        if (horizontal) box(0x6e6557, 0.88, 0.34, 2.4, 0.34, minX + t, 1.2, cz);
+        else box(0x6e6557, 0.88, 0.34, 2.4, 0.34, cx, 1.2, minZ + t);
+      }
+      colliders.push(horizontal
+        ? { minX, maxX, minZ: cz - 0.24, maxZ: cz + 0.24 }
+        : { minX: cx - 0.24, maxX: cx + 0.24, minZ, maxZ });
+    };
+    addFenceWall(plotX0, plotZ0, plotX0, mz - 3);
+    addFenceWall(plotX0, mz + 3, plotX0, plotZ1);
+    addFenceWall(plotX1, plotZ0, plotX1, plotZ1);
+    addFenceWall(plotX0, plotZ0, plotX1, plotZ0);
+    addFenceWall(plotX0, plotZ1, plotX1, plotZ1);
+
+    for (const gateZ of [mz - 3, mz + 3]) {
+      box(0x6e6557, 0.88, 0.9, 4.2, 0.9, plotX0, 2.1, gateZ);
+      colliders.push({
+        minX: plotX0 - 0.45,
+        maxX: plotX0 + 0.45,
+        minZ: gateZ - 0.45,
+        maxZ: gateZ + 0.45
+      });
+      addFeatureGlow(0.45, 0.7, 0.45, plotX0, 4.55, gateZ, 0xffe2a3);
+    }
+    box(0x514c43, 0.84, 0.9, 0.7, 8, plotX0, 4.55, mz);
+    addSign(group, 'LEMO ESTATE', '#1b2b33', '#ffe0a3', plotX0 - 0.48, 4.55, mz, -Math.PI / 2, 7);
+    // Open gate leaves sit inside the plot and have no colliders, so the
+    // courtyard stays walkable until an interior entrance is added.
+    box(0x514c43, 0.8, 4.2, 0.14, 0.14, plotX0 + 2.1, 1.5, mz - 3.45, { ry: 0.16 });
+    box(0x514c43, 0.8, 4.2, 0.14, 0.14, plotX0 + 2.1, 1.5, mz + 3.45, { ry: -0.16 });
+
+    for (const [px, pz] of [
+      [plotX0 + 4, plotZ0 + 4], [plotX1 - 4, plotZ0 + 4],
+      [plotX0 + 4, plotZ1 - 4], [plotX1 - 4, plotZ1 - 4]
+    ] as Array<[number, number]>) {
+      addPalm(colliders, px, pz, rnd, 0);
+    }
   }
 
   for (const estate of westEstates.slice(1)) {
@@ -5142,7 +5289,8 @@ export function createCity(): City {
     ) ||
     busStations.some(
       (station) => Math.abs(x - station.x) < 12 && Math.abs(z - station.z) < 22
-    );
+    ) ||
+    inMansionPlot(x, z, 6);
   const onStreet = (x: number, z: number): boolean =>
     Math.abs(x) < ROAD_HALF + 6 ||
     SIDE_ROADS.some((sx) => Math.abs(x - sx) < roadHalfFor(sx) + 6) ||
