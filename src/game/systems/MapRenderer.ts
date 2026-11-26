@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import {
+  ALL_DUPLICATE_CROSS_ZS,
   CAUSEWAY_HALF_W,
   CAUSEWAY_X,
   CROSS_HALF,
   CROSS_ZS,
+  crossStreetEndX,
   DUNES_MAX_X,
   DUNES_MAX_Z,
   DUNES_MIN_X,
   DUNES_MIN_Z,
+  DUPLICATE_CITY_CENTER_ZS,
   EAST_ROAD_X,
   LAKE_MAX_X,
   LAKE_MAX_Z,
@@ -18,6 +21,7 @@ import {
   PLATEAU_MIN_X,
   PLATEAU_MIN_Z,
   ROAD_HALF,
+  ROAD_LENGTH,
   SAVANNA_MAX_X,
   SAVANNA_MAX_Z,
   SAVANNA_MIN_X,
@@ -593,20 +597,30 @@ export class MapRenderer {
     }
 
     ctx.lineCap = 'round';
-    for (const roadX of [-ROAD_HALF, ROAD_HALF, ...city.sideRoads, CAUSEWAY_X]) {
-      const half = roadX === CAUSEWAY_X ? CAUSEWAY_HALF_W : roadX === 0 || Math.abs(roadX) === ROAD_HALF
-        ? ROAD_HALF
-        : roadHalfFor(roadX);
-      rect(roadX - half, roadX + half, city.worldMinZ, city.worldMaxZ, palette.road);
+    // Draw each grid only inside its own city bounds. The old full-world
+    // rectangles made the lake look crossed by boulevards that do not exist.
+    const northSouthRoads = [-ROAD_HALF, ROAD_HALF, ...city.sideRoads, CAUSEWAY_X];
+    for (const centreZ of [0, ...DUPLICATE_CITY_CENTER_ZS]) {
+      const minZ = centreZ - ROAD_LENGTH / 2;
+      const maxZ = centreZ + ROAD_LENGTH / 2;
+      for (const roadX of northSouthRoads) {
+        const half = roadX === CAUSEWAY_X ? CAUSEWAY_HALF_W : roadX === 0 || Math.abs(roadX) === ROAD_HALF
+          ? ROAD_HALF
+          : roadHalfFor(roadX);
+        rect(roadX - half, roadX + half, minZ, maxZ, palette.road);
+      }
     }
     for (const crossZ of CROSS_ZS) {
-      rect(city.worldMinX, city.worldMaxX, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
+      rect(
+        WEST_DISTRICT_MIN_X, crossStreetEndX(crossZ),
+        crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road
+      );
     }
-    for (const crossZ of SOUTH_CROSS_ZS) {
+    for (const crossZ of ALL_DUPLICATE_CROSS_ZS) {
       rect(-WORLD_HALF_X, WORLD_HALF_X, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
     }
-    const [railStartX, railStartY] = point(EAST_ROAD_X, city.worldMinZ);
-    const [railEndX, railEndY] = point(EAST_ROAD_X, city.worldMaxZ);
+    const [railStartX, railStartY] = point(EAST_ROAD_X, -ROAD_LENGTH / 2);
+    const [railEndX, railEndY] = point(EAST_ROAD_X, ROAD_LENGTH / 2);
     ctx.save();
     ctx.setLineDash([6, 4]);
     ctx.strokeStyle = '#79c7a2';

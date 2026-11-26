@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import {
   City,
   AIRPORT_R,
-  AIRPORT_X,
   AIRPORT_Z,
   airportBlocksZLane,
   CAUSEWAY_X,
   CROSS_HALF,
   CROSS_ZS,
+  crossStreetEndX,
   FAR_HALF,
   FAR_ROAD_X,
   OUTER_HALF,
@@ -148,9 +148,9 @@ const CROSS_LANE = CROSS_HALF * 0.5; // 4.5
  */
 function laneMaxX(fixed: number): number {
   if (Math.abs(fixed - AIRPORT_Z) >= AIRPORT_R) return X_LIMIT;
-  // The trimmed arm ends at the perimeter fence, so allow room for the
-  // U-turn swing but never reach the apron.
-  return Math.min(X_LIMIT, AIRPORT_X - AIRPORT_R - 8);
+  // Follow the rendered end of this exact cross street, leaving room for the
+  // U-turn swing without driving past the apron fence.
+  return Math.min(X_LIMIT, crossStreetEndX(fixed) - 8);
 }
 
 /** How long a car spends swinging around at a dead end, in seconds. */

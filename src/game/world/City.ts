@@ -554,7 +554,10 @@ export const SOUTH_STATE_MAX_Z = EXTRA_CITY_CENTER_Z + ROAD_LENGTH / 2 + 120;
 export const SOUTH_CONNECTOR_HALF_WIDTH = 7;
 /** Flat shore road joining the Lake Chad crossing to the new city grid. */
 export const SOUTH_CONNECTOR_POINTS: Array<[number, number]> = [
-  [1120, 1390], [1040, 1452], [920, 1482], [760, 1512], [600, 1512], [468, 1512]
+  // Starts with the bridge's heading (+z), then sweeps west into the south
+  // city cross street. The old route doubled back at a near-140 degree corner.
+  [LAKE_FLYOVER_X, 1420], [LAKE_FLYOVER_X, 1445], [972, 1465], [920, 1482],
+  [840, 1498], [740, 1508], [620, 1512], [468, 1512]
 ];
 /** Flat boulevard link between the two duplicated city grids. */
 export const INTERCITY_CONNECTOR_POINTS: Array<[number, number]> = [
@@ -610,16 +613,30 @@ const INTERCITY_CONNECTOR_ROAD = scenicRoad(
 
 const SCENIC_ROADS: ScenicRoad[] = [
   scenicRoad(MOUNTAIN_PASS_POINTS, 7, plateauHeightAt),
-  scenicRoad([[1000, 412], [1000, 620]], 7, () => 0),
   scenicRoad(
-    [[1000, 620], [1000, 660], [1000, 780], [1000, 1000], [1000, 1220], [1000, 1340], [1000, 1380]],
+    [[LAKE_FLYOVER_X, DESERT_HIGHWAY_Z], [LAKE_FLYOVER_X, LAKE_FLYOVER_START_Z]],
+    DESERT_CONNECTOR_HALF_WIDTH,
+    () => 0
+  ),
+  scenicRoad(
+    [
+      [LAKE_FLYOVER_X, LAKE_FLYOVER_START_Z], [LAKE_FLYOVER_X, 660],
+      [LAKE_FLYOVER_X, 780], [LAKE_FLYOVER_X, 1000], [LAKE_FLYOVER_X, 1220],
+      [LAKE_FLYOVER_X, 1340], [LAKE_FLYOVER_X, LAKE_FLYOVER_END_Z]
+    ],
     LAKE_FLYOVER_HALF_WIDTH, lakeBridgeHeightAt
   ),
-  scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], LAKE_FLYOVER_HALF_WIDTH, () => 0),
+  scenicRoad(
+    [[LAKE_FLYOVER_X, LAKE_FLYOVER_END_Z], [LAKE_FLYOVER_X, 1420]],
+    LAKE_FLYOVER_HALF_WIDTH,
+    () => 0
+  ),
   // Appended last: buildLakeCrossing still reads the fixed indices 1-3.
   SOUTH_CONNECTOR_ROAD,
   INTERCITY_CONNECTOR_ROAD
 ];
+/** Highway approach, raised deck and downhill exit form one lake corridor. */
+const LAKE_CORRIDOR_ROADS = SCENIC_ROADS.slice(1, 4);
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
 export function scenicRoadHeightAt(
@@ -2329,24 +2346,41 @@ function isDesertRoadAt(x: number, z: number): boolean {
   return false;
 }
 
+/**
+ * True only where tarmac is actually rendered. The old helper let the Kano
+ * boulevard and avenues run forever, so the lake and the duplicate cities had
+ * phantom roads; cross streets also ran a few metres past their trimmed ends.
+ */
 function isRoadAt(x: number, z: number, includeCauseway = true): boolean {
   if (isDesertRoadAt(x, z)) return true;
-  if (Math.abs(x) <= ROAD_HALF) return true;
-  for (const sx of SIDE_ROADS) {
-    if (Math.abs(x - sx) <= roadHalfFor(sx)) return true;
-  }
-  if (
-    x >= WEST_DISTRICT_MIN_X &&
-    Math.abs(x) <= WORLD_HALF_X &&
-    CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)
-  ) {
-    return true;
-  }
-  if (
-    inSouthCity(x, z) &&
-    ALL_DUPLICATE_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)
-  ) return true;
   if (onSouthConnector(x, z) || onIntercityConnector(x, z)) return true;
+  if (scenicRoadHeightAt(x, z, LAKE_CORRIDOR_ROADS) !== null) return true;
+
+  const halfLength = ROAD_LENGTH / 2;
+  if (z >= -halfLength && z <= halfLength) {
+    if (Math.abs(x) <= ROAD_HALF) return true;
+    for (const sx of SIDE_ROADS) {
+      if (Math.abs(x - sx) <= roadHalfFor(sx)) return true;
+    }
+    for (const cz of CROSS_ZS) {
+      if (
+        Math.abs(z - cz) <= CROSS_HALF &&
+        x >= WEST_DISTRICT_MIN_X && x <= crossStreetEndX(cz)
+      ) return true;
+    }
+  }
+
+  if (inSouthCity(x, z)) {
+    for (const centre of DUPLICATE_CITY_CENTER_ZS) {
+      if (z < centre - halfLength || z > centre + halfLength) continue;
+      if (Math.abs(x) <= ROAD_HALF) return true;
+      for (const sx of SIDE_ROADS) {
+        if (Math.abs(x - sx) <= roadHalfFor(sx)) return true;
+      }
+    }
+    if (ALL_DUPLICATE_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)) return true;
+  }
+
   return includeCauseway && onCauseway(x, z);
 }
 
@@ -2362,7 +2396,7 @@ function inAirportGrounds(x: number, z: number): boolean {
  * one the airport was built across: that arm stops at the perimeter fence so
  * no tarmac, paint or traffic ever reaches the apron.
  */
-function crossStreetEndX(cz: number): number {
+export function crossStreetEndX(cz: number): number {
   const corridor = Math.abs(cz - AIRPORT_Z);
   // The road band must actually reach into the airport circle.
   if (corridor >= AIRPORT_R) return WORLD_HALF_X;
@@ -2553,7 +2587,11 @@ function buildTerrainGrid(
   group.add(mesh);
 }
 
-/** A smooth ribbon road that follows the terrain height at every point. */
+/**
+ * A smooth ribbon road that follows the terrain height at every point. Corners
+ * are mitered: both edges of adjoining segments meet at the same vertex, so a
+ * bend never leaves a wedge gap or a folded-over flap.
+ */
 function buildRibbonRoad(
   group: THREE.Group,
   points: Array<[number, number]>,
@@ -2563,17 +2601,42 @@ function buildRibbonRoad(
 ): void {
   const verts: number[] = [];
   const indices: number[] = [];
+  const halfWidth = width / 2;
   for (let i = 0; i < points.length; i += 1) {
     const [x, z] = points[i];
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(points.length - 1, i + 1)];
-    const dx = next[0] - prev[0];
-    const dz = next[1] - prev[1];
-    const len = Math.hypot(dx, dz) || 1;
-    const nx = -dz / len * width / 2;
-    const nz = dx / len * width / 2;
+    const before = points[Math.max(0, i - 1)];
+    const after = points[Math.min(points.length - 1, i + 1)];
+    const insetDir = (from: [number, number], to: [number, number]): [number, number] => {
+      const dx = to[0] - from[0];
+      const dz = to[1] - from[1];
+      const len = Math.hypot(dx, dz) || 1;
+      return [dx / len, dz / len];
+    };
+    const incoming = i === 0
+      ? insetDir(points[i], after)
+      : insetDir(before, points[i]);
+    const outgoing = i === points.length - 1
+      ? incoming
+      : insetDir(points[i], after);
+    // Surface normals of the two adjoining segments.
+    const n1: [number, number] = [-incoming[1], incoming[0]];
+    const n2: [number, number] = [-outgoing[1], outgoing[0]];
+    let nx = n1[0] + n2[0];
+    let nz = n1[1] + n2[1];
+    const normalLen = Math.hypot(nx, nz);
+    if (normalLen < 1e-5) {
+      nx = n1[0];
+      nz = n1[1];
+    } else {
+      nx /= normalLen;
+      nz /= normalLen;
+    }
+    // Stretch the shared offset so the road keeps its width through the bend.
+    // Clamping avoids a spike if a future point list doubles back sharply.
+    const alignment = Math.max(0.4, nx * n1[0] + nz * n1[1]);
+    const offset = THREE.MathUtils.clamp(halfWidth / alignment, halfWidth, halfWidth * 2.2);
     const y = height(x, z) + 0.09;
-    verts.push(x + nx, y, z + nz, x - nx, y, z - nz);
+    verts.push(x + nx * offset, y, z + nz * offset, x - nx * offset, y, z - nz * offset);
     if (i < points.length - 1) {
       const a = i * 2;
       indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -2684,23 +2747,23 @@ function buildLakeChad(group: THREE.Group, colliders: Collider[]): void {
 
 /**
  * The Lake Chad crossing: a raised Onitsha-style bridge with approach ramps,
- * tall piers and parapets. The flat shore connector remains unchanged so the
- * second city is still reachable at street level from the east bank.
+ * tall piers and parapets. The downhill exit feeds a curved shore connector so
+ * the second city is reachable at street level from the east bank.
  */
 function buildLakeCrossing(group: THREE.Group): void {
-  const x = 1000;
+  const x = LAKE_FLYOVER_X;
   const approach = SCENIC_ROADS[1];
   const bridge = SCENIC_ROADS[2];
   const exit = SCENIC_ROADS[3];
   const south = SOUTH_CONNECTOR_ROAD;
 
-  // Four continuous ribbons: desert-highway approach, flat lake crossing, the
-  // shore-town exit and the south state connector, so the route reads as one
-  // road from the highway all the way into the duplicate city grid.
-  buildRibbonRoad(group, approach.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
-  buildRibbonRoad(group, bridge.points, LAKE_FLYOVER_HALF_WIDTH * 2, lakeBridgeHeightAt, 0x42474b);
-  buildRibbonRoad(group, exit.points, LAKE_FLYOVER_HALF_WIDTH * 2, () => 0, 0x3f4246);
-  buildRibbonRoad(group, south.points, SOUTH_CONNECTOR_HALF_WIDTH * 2, () => 0, 0x3f4246);
+  // Four continuous ribbons: desert-highway approach, raised lake crossing,
+  // downhill exit and south state connector. Each ribbon uses its own width so
+  // the 16 m desert approach tapers neatly into the 14 m bridge deck.
+  buildRibbonRoad(group, approach.points, approach.halfWidth * 2, () => 0, 0x3f4246);
+  buildRibbonRoad(group, bridge.points, bridge.halfWidth * 2, lakeBridgeHeightAt, 0x42474b);
+  buildRibbonRoad(group, exit.points, exit.halfWidth * 2, () => 0, 0x3f4246);
+  buildRibbonRoad(group, south.points, south.halfWidth * 2, () => 0, 0x3f4246);
 
   // Centre line dashes along the full route. The shore roads bend towards the
   // new city, so walk each segment instead of assuming the road runs straight.

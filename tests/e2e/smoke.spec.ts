@@ -247,6 +247,34 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(world.featureGlow).toBeGreaterThan(50);
   });
 
+  await test.step('roads stop at real bounds and curve into the south city', async () => {
+    const roads = await page.evaluate(() => {
+      const city: any = (window as any).__roam.game.city;
+      const corridor: Array<[number, number]> = [
+        [1000, 412], [1000, 620], [1000, 1000], [1000, 1380],
+        [1000, 1420], [972, 1465], [920, 1482], [620, 1512], [468, 1512]
+      ];
+      return {
+        phantomLakeBoulevard: city.isRoad(0, 1000),
+        trimmedCross: city.isRoad(500, -180),
+        realCross: city.isRoad(480, -180),
+        thirdCityBoulevard: city.isRoad(0, 2700),
+        corridor: corridor.map(([x, z]) => city.isRoad(x, z)),
+        connectorSurface: city.roadSurfaceAt(920, 1482, 'x', 'ground').height,
+        connectorFootHeight: city.groundHeightAt(920, 1482),
+        bridgeSurface: city.roadSurfaceAt(1000, 1000, 'z', 'lake-high-bridge').height
+      };
+    });
+    expect(roads.phantomLakeBoulevard).toBe(false);
+    expect(roads.trimmedCross).toBe(false);
+    expect(roads.realCross).toBe(true);
+    expect(roads.thirdCityBoulevard).toBe(true);
+    expect(roads.corridor.every(Boolean)).toBe(true);
+    expect(roads.connectorSurface).toBeCloseTo(0, 2);
+    expect(roads.connectorFootHeight).toBeCloseTo(0.08, 2);
+    expect(roads.bridgeSurface).toBeGreaterThan(17);
+  });
+
   await test.step('fast lanes use the high bridge and street-level crossings', async () => {
     const roads = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
