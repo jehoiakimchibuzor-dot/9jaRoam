@@ -371,6 +371,29 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(streetLamps.nightBulb).toBeGreaterThan(6);
   });
 
+  await test.step('airport tower and terminal glow stay in one night batch', async () => {
+    const glow = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const mesh: any = g.scene.getObjectByName('feature-night-lights');
+      let tower = 0;
+      let terminal = 0;
+      if (mesh) {
+        const m = mesh.instanceMatrix.array as Float32Array;
+        for (let i = 0; i < mesh.count; i += 1) {
+          const x = m[i * 16 + 12];
+          const y = m[i * 16 + 13];
+          const z = m[i * 16 + 14];
+          if (Math.hypot(x - 975, z + 375) < 30 && y > 30) tower += 1;
+          if (x > 850 && x < 1050 && z > -450 && z < -250) terminal += 1;
+        }
+      }
+      return { batch: mesh?.count ?? 0, tower, terminal };
+    });
+    expect(glow.batch).toBeGreaterThan(50);
+    expect(glow.tower).toBeGreaterThanOrEqual(7);
+    expect(glow.terminal).toBeGreaterThanOrEqual(12);
+  });
+
   await test.step('slideshow billboard cycles the numbered app images', async () => {
     let loadedSlides = 0;
     const slidesDeadline = Date.now() + 10_000;
@@ -1849,6 +1872,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const p: any = g.player;
       g.paused = true;
       g.mode = 'foot';
+      g.gameClockMs = new Date().setHours(22, 0, 0, 0);
+      g.lightingMinute = -1;
       g.inside = false;
       g.activeInterior = null;
       g.activeVehicle = null;
@@ -1866,7 +1891,12 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       for (let i = 0; i < 90; i += 1) g.update(1 / 60);
       const interior = g.activeInterior;
       const pos = p.group.position.clone();
+      const strips: any = interior?.group.getObjectByName('airport-terminal-light-strips');
+      const hallLight: any = interior?.group.getObjectByName('airport-terminal-hall-light');
       const report = {
+        nightModeAtTerminal: g.nightMode,
+        terminalStrips: strips?.count ?? 0,
+        terminalHallLight: hallLight?.intensity ?? 0,
         appendedAfterTerminal: g.city.sites.findIndex((candidate: any) => candidate.id === 'sabon-gari-bar') >
           g.city.sites.findIndex((candidate: any) => candidate.id === site.id),
         buildShell: site.buildShell,
@@ -1888,6 +1918,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const out = p.group.position.clone();
       report.outside = !g.inside;
       report.exitZDelta = out.z - site.entranceZ;
+      g.gameClockMs = new Date().setHours(12, 0, 0, 0);
+      g.lightingMinute = -1;
+      g.update(1 / 60);
       return report;
     }));
 
@@ -1909,6 +1942,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(airport.withinRoom).toBe(true);
   expect(airport.outside).toBe(true);
   expect(airport.exitZDelta).toBeGreaterThan(1.2);
+  expect(airport.nightModeAtTerminal).toBe(true);
+  expect(airport.terminalStrips).toBeGreaterThanOrEqual(16);
+  expect(airport.terminalHallLight).toBeGreaterThan(0);
 
   await test.step('walkers and cars climb the real Lake Chad span', async () => {
     const bridge = await page.evaluate(() => {
@@ -2137,6 +2173,65 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(exit.passengerCleared).toBe(true);
     expect(exit.crewStillVisible).toBe(passenger.crewCount);
     expect(exit.driverStillVisible).toBe(true);
+  });
+
+  await test.step('the airliner retracts its wheels before liftoff and drops them on landing', async () => {
+    const gear = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const jet: any = g.drivableVehicles.find(
+        (v: any) => v.kind === 'plane' && v.access?.label === 'JET'
+      );
+      if (!jet) return { error: 'missing airliner' };
+      g.paused = true;
+      g.mode = 'drive';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = jet;
+      g.passengerVehicle = null;
+      g.dialogueOpen = false;
+      g.input.reset();
+      // High enough to stay clear of apron geometry, and with the throttle
+      // held so the takeoff-roll trigger is exercised instead of a stall sink.
+      jet.altitude = 120;
+      jet.verticalSpeed = 0;
+      g.carSpeed = 44;
+      (g.input as any).touchGas = true;
+      for (let i = 0; i < 150; i += 1) g.update(1 / 60);
+      (g.input as any).touchGas = false;
+      const hinges = jet.landingGear ?? [];
+      const airborne = {
+        retract: jet.gearRetract ?? 0,
+        rotations: hinges.map((h: any) =>
+          h.userData.gearAxis === 'z' ? h.rotation.z : h.rotation.x
+        ),
+        hidden: hinges.every((h: any) => !h.visible),
+        hint: document.getElementById('hint')?.textContent ?? ''
+      };
+      jet.altitude = 0;
+      jet.verticalSpeed = -1;
+      g.carSpeed = 0;
+      for (let i = 0; i < 180; i += 1) g.update(1 / 60);
+      g.mode = 'foot';
+      g.activeVehicle = null;
+      return {
+        error: '',
+        hinges: hinges.length,
+        downAtStart: airborne.retract,
+        airborne,
+        landed: {
+          retract: jet.gearRetract ?? 0,
+          visible: hinges.every((h: any) => h.visible)
+        }
+      };
+    });
+    expect(gear.error).toBe('');
+    expect(gear.hinges).toBe(3);
+    expect(gear.airborne.retract).toBeGreaterThan(0.95);
+    expect(gear.airborne.hidden).toBe(true);
+    expect(gear.airborne.rotations.every((angle: number) => Math.abs(angle) > 1.2)).toBe(true);
+    expect(gear.airborne.hint).toContain('GEAR UP');
+    expect(gear.landed.retract).toBeLessThan(0.05);
+    expect(gear.landed.visible).toBe(true);
   });
 
   expect(errors, errors.join('\n')).toEqual([]);

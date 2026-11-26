@@ -73,6 +73,11 @@ const materialCache = new Map<number, THREE.MeshStandardMaterial>();
 const DISCO_CAN_GEOMETRY = new THREE.BoxGeometry(0.42, 0.14, 0.42);
 const DISCO_CAN_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
+// One instanced strip batch keeps the terminal hall lit at night without a
+// separate draw call per panel or a PointLight per fixture.
+const TERMINAL_STRIP_GEOMETRY = new THREE.BoxGeometry(1, 0.08, 1);
+const TERMINAL_STRIP_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+
 function mat(color: number, roughness = 0.85): THREE.MeshStandardMaterial {
   let material = materialCache.get(color);
   if (!material) {
@@ -1467,8 +1472,6 @@ export class Interiors {
     };
 
     if (siteId === 'airport-terminal') {
-      const panelMat = new THREE.MeshBasicMaterial({ color: 0xeaf6ff });
-      const panelGeo = new THREE.BoxGeometry(3.4, 0.06, 1.4);
       // Check-in row beside the shared attendant counter.
       for (const dx of [-8, -5, 5, 8]) {
         prop(2.4, 1.0, 1.2, 0x5c6f80, dx, 0.5, -roomD / 2 + 2.2);
@@ -1509,12 +1512,47 @@ export class Interiors {
         addCylinder(group, 0.09, 0.7, 0x3f6b4a, baseX + px, 0.95, pz);
         addBox(group, 0.55, 0.5, 0.55, 0x4f8a5f, baseX + px, 1.3, pz);
       }
-      // Ceiling light panels.
-      for (let i = 0; i < 6; i += 1) {
-        const panel = new THREE.Mesh(panelGeo, panelMat);
-        panel.position.set(baseX + [-10, 0, 10][i % 3], WALL_H - 0.05, i < 3 ? -4 : 5);
-        group.add(panel);
+      // Lit ceiling strips, check-in counters, board wash and security lane.
+      // One instanced batch replaces the old six flat panels so the hall reads
+      // as an actual illuminated departure terminal after dark.
+      const stripRig = new THREE.Group();
+      const strips: Array<[number, number, number, number, number, number]> = [];
+      for (const sx of [-12, -4, 4, 12]) {
+        for (const sz of [-7, -1, 5]) {
+          strips.push([baseX + sx, WALL_H - 0.06, sz, 3.2, 0.9, 0xeaf6ff]);
+        }
       }
+      strips.push([baseX, 3.2, roomD / 2 - 0.5, 10.5, 0.25, 0x8fd8ff]);
+      for (const dx of [-8, -5, 5, 8]) {
+        strips.push([baseX + dx, 1.75, -roomD / 2 + 1.85, 2.4, 0.18, 0xfff0c8]);
+      }
+      strips.push([baseX - 10, 2.2, 6, 1.5, 0.4, 0x8fd8ff]);
+      strips.push([baseX + 12.5, 2.2, 5, 1.0, 6, 0xfff0c8]);
+      const stripsMesh = new THREE.InstancedMesh(
+        TERMINAL_STRIP_GEOMETRY, TERMINAL_STRIP_MATERIAL, strips.length
+      );
+      stripsMesh.name = 'airport-terminal-light-strips';
+      const stripMatrix = new THREE.Matrix4();
+      const stripColor = new THREE.Color();
+      strips.forEach(([x, y, z, w, d, colorHex], i) => {
+        stripsMesh.setMatrixAt(i, stripMatrix.makeScale(w, 1, d).setPosition(x, y, z));
+        stripsMesh.setColorAt(i, stripColor.setHex(colorHex));
+      });
+      stripsMesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      stripsMesh.instanceMatrix.needsUpdate = true;
+      if (stripsMesh.instanceColor) stripsMesh.instanceColor.needsUpdate = true;
+      stripsMesh.castShadow = false;
+      stripsMesh.receiveShadow = false;
+      stripsMesh.computeBoundingSphere();
+      stripRig.add(stripsMesh);
+      group.add(stripRig);
+
+      // A single cool hall light supplements the two generic room lights. It is
+      // still culled by Game.ts's global 4 Android / 6 desktop point-light pool.
+      const hallLight = new THREE.PointLight(0xbfe6ff, 6, 18, 2);
+      hallLight.name = 'airport-terminal-hall-light';
+      hallLight.position.set(baseX, WALL_H - 0.7, 0);
+      group.add(hallLight);
     } else if (siteId === 'riverbend-offices') {
       // Reception desk sits beside the talk point; the entry lane stays clear.
       prop(4.4, 1.0, 1.1, 0x5a6470, 3.8, 0.5, -roomD / 2 + 2.2);

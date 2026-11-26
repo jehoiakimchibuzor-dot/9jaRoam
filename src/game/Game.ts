@@ -19,8 +19,10 @@ import {
   createAzureGTCar,
   ensureVehicleHealth as ensureRigHealth,
   isMotorcycle,
+  setLandingGear,
   setVehicleCrewVisible,
   setVehicleNightLighting,
+  updateLandingGear,
   VehicleRig,
   vehicleOverlap
 } from './entities/Vehicle';
@@ -2177,6 +2179,16 @@ export class Game {
       const takeoffSpeed = maxAirSpeed * 0.55;
       const canTakeoff = airspeed >= takeoffSpeed || !grounded;
 
+      // Wheels fold away on the takeoff roll, just before the nose lifts. Once
+      // retracted they stay up until the aircraft is back on the ground and
+      // slow, so a bump during landing does not make the gear flicker.
+      const gearWasUp = (aircraft.gearRetract ?? 0) > 0.2;
+      const wantsGearUp =
+        !grounded ||
+        airspeed >= takeoffSpeed * 0.75 ||
+        (gearWasUp && airspeed >= takeoffSpeed * 0.45);
+      updateLandingGear(aircraft, dt, wantsGearUp ? 1 : 0);
+
       // ------------------------------------------------------------------- pitch
       // THRUST only accelerates. Altitude changes only when the pilot asks for
       // it: CLIMB/DIVE buttons or stick up/down. Release and the nose levels.
@@ -2274,9 +2286,10 @@ export class Game {
 
     const currentKmh = Math.round(Math.abs(this.carSpeed) * 3.6);
     const currentAlt = Math.round(aircraft.altitude);
+    const gearStatus = (aircraft.gearRetract ?? 0) > 0.9 ? 'GEAR UP' : 'GEAR DOWN';
     const chuteStatus = this.chutes > 0 ? `PARACHUTE x${this.chutes}` : 'NO PARACHUTE';
     this.setHint(
-      `✈️ AIRSPEED: ${currentKmh} KM/H  |  ALTITUDE: ${currentAlt} M  |  ${chuteStatus}`
+      `✈️ AIRSPEED: ${currentKmh} KM/H  |  ALTITUDE: ${currentAlt} M  |  ${gearStatus}  |  ${chuteStatus}`
     );
 
     if (b) {
@@ -2903,6 +2916,7 @@ export class Game {
     vehicle.group.rotation.y = bay.yaw;
     ensureRigHealth(vehicle);
     vehicle.group.userData.saveId = bay.saveId;
+    setLandingGear(vehicle, 0);
     if (vehicle.driver) vehicle.driver.visible = false;
     this.scene.add(vehicle.group);
     this.drivableVehicles.push(vehicle);
@@ -4176,6 +4190,7 @@ export class Game {
       vehicle.verticalSpeed = 0;
       vehicle.rotorSpeed = 0;
       vehicle.doorOpen = false;
+      if (vehicle.kind === 'plane') setLandingGear(vehicle, 0);
       const fire = vehicle.group.userData.fire as THREE.Object3D | undefined;
       if (fire) fire.visible = false;
       const smoke = vehicle.group.userData.smoke as THREE.Object3D | undefined;
@@ -4425,6 +4440,9 @@ export class Game {
       vehicle.fuel = clamp(state.fuel, 0, vehicle.maxFuel ?? 100);
     }
 
+    if (vehicle.kind === 'plane') {
+      setLandingGear(vehicle, (state.altitude ?? 0) > 0.05 ? 1 : 0);
+    }
     if (vehicle.kind === 'plane' || vehicle.kind === 'helicopter') {
       this.eulerScratch.set(vehicle.pitch ?? 0, state.yaw, vehicle.roll ?? 0, 'YXZ');
       vehicle.group.quaternion.setFromEuler(this.eulerScratch);

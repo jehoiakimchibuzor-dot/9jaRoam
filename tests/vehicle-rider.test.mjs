@@ -13,7 +13,9 @@ import {
   createShamalJet,
   createSportCar,
   createStuntPlane,
-  setVehicleCrewVisible
+  setLandingGear,
+  setVehicleCrewVisible,
+  updateLandingGear
 } from '../src/game/entities/Vehicle.ts';
 import { Player } from '../src/game/entities/Player.ts';
 import { DEFAULT_PLAYER_APPEARANCE } from '../src/game/entities/PlayerAppearance.ts';
@@ -201,4 +203,71 @@ test('crew visibility toggles the driver and any merged cabin passengers', () =>
   assert.equal(bike.driver.visible, false);
   setVehicleCrewVisible(bike, true, 3);
   assert.equal(bike.driver.visible, true);
+});
+
+test('fixed-wing wheels fold into the airframe and keep one draw call each', () => {
+  const wheelUnder = (hinge, rig) => {
+    const spinner = rig.spinners.find((candidate) => {
+      let node = candidate.parent;
+      while (node && node !== hinge) node = node.parent;
+      return node === hinge;
+    });
+    assert.ok(spinner, 'each gear hinge owns a wheel spinner');
+    assert.equal(
+      spinner.children.filter((child) => child.isMesh).length,
+      1,
+      'tyre, rim and hub stay a single merged mesh'
+    );
+    return spinner.parent;
+  };
+
+  for (const rig of [createShamalJet(), createStuntPlane()]) {
+    assert.equal(rig.landingGear.length, 3, 'two mains and one nose/tail leg');
+    assert.equal(rig.gearRetract, 0, 'wheels start down');
+
+    rig.group.updateMatrixWorld(true);
+    const down = rig.landingGear.map((hinge) => ({
+      hinge,
+      wheel: wheelUnder(hinge, rig),
+      position: wheelUnder(hinge, rig).getWorldPosition(new THREE.Vector3())
+    }));
+
+    setLandingGear(rig, 1);
+    rig.group.updateMatrixWorld(true);
+    assert.equal(rig.gearRetract, 1);
+    for (const leg of down) {
+      const up = leg.wheel.getWorldPosition(new THREE.Vector3());
+      const axis = leg.hinge.userData.gearAxis;
+      const angle = leg.hinge.userData.gearAngle;
+      if (axis === 'z') {
+        // Main legs fold inward toward the fuselage.
+        assert.ok(
+          Math.abs(up.x) < Math.abs(leg.position.x) - 0.01,
+          'main wheels tuck inward toward the fuselage'
+        );
+        assert.ok(up.y > leg.position.y, 'main wheels rise into the wing');
+      } else {
+        assert.ok((up.z - leg.position.z) * Math.sign(angle) < -0.01, 'nose/tail wheel folds aft or forward');
+        assert.ok(up.y > leg.position.y, 'nose/tail wheel rises');
+      }
+      assert.equal(leg.hinge.visible, false, 'stowed legs stop clipping the shell');
+    }
+
+    setLandingGear(rig, 0);
+    rig.group.updateMatrixWorld(true);
+    for (const leg of down) {
+      assert.ok(leg.wheel.getWorldPosition(new THREE.Vector3()).distanceTo(leg.position) < 1e-6);
+      assert.equal(leg.hinge.visible, true);
+    }
+
+    updateLandingGear(rig, 0.5, 1);
+    assert.ok(rig.gearRetract > 0 && rig.gearRetract < 1, 'retraction eases over time');
+    updateLandingGear(rig, 2, 1);
+    assert.equal(rig.gearRetract, 1);
+    updateLandingGear(rig, 2, 0);
+    assert.equal(rig.gearRetract, 0, 'gear drops faster than it folds');
+  }
+
+  assert.equal(createMaverickHelicopter().landingGear, undefined, 'skids do not retract');
+  assert.equal(createSedan().landingGear, undefined, 'cars have no gear hinges');
 });

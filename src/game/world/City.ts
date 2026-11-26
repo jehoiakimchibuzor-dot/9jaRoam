@@ -5880,6 +5880,8 @@ export function createCity(): City {
         box(0x2b2d30, 0.9, 0.6, 4.8, 0.6, jx - 8, 2.4, jz + 1.6);
         box(0x111111, 0.9, 1.4, 1.4, 0.6, jx - 8, 0.7, jz - 1.8);
         box(0x111111, 0.9, 1.4, 1.4, 0.6, jx - 8, 0.7, jz + 1.8);
+        addFeatureGlow(0.5, 0.5, 0.5, jx - 14, 5.2, jz, 0x8fd8ff);
+        addFeatureGlow(0.4, 0.9, 0.4, jx - 8, 1.2, jz, 0xfff0c8);
       }
 
       // Roof HVAC units & hazard beacon
@@ -5894,6 +5896,13 @@ export function createCity(): City {
         addFeatureGlow(0.5, 9, 0.5, tx + m, 4.5, tz + td / 2 + 5, 0xfff0c8);
       }
       addFeatureGlow(0.6, 1.2, 0.6, tx, th + 3.2, tz, 0xff2a1e);
+      // Departures ramp canopy strips mark the drop-off lane and entrances.
+      for (let p = -45; p <= 60; p += 25) {
+        addFeatureGlow(0.6, 0.35, 5.5, tx + 20 + p, 7.1, tz + td / 2 + 18, 0xffe9b0);
+      }
+      for (const m of [-tw / 2 + 24, tw / 2 - 24]) {
+        addFeatureGlow(0.8, 2.6, 0.8, tx + m, 1.4, tz + td / 2 + 1.0, 0xffd79a);
+      }
     }
     // ------------------------------------------------------------------ Jet Garage (Hangar) with Catwalk
     // A large arcade-style hangar where aircraft are parked on a rotating carousel.
@@ -6010,6 +6019,27 @@ export function createCity(): City {
       addFeatureGlow(0.9, 1.2, 0.9, tX, th + 9.2, tZ, 0xff3b2e);
       for (const side of [-1, 1]) {
         addFeatureGlow(0.7, 0.3, 0.7, tX + side * (tw / 2 + 1), th + 2.6, tZ, 0x8fe0ff);
+      }
+      // Cab corner strips and mid-shaft hazard marks make the tower readable
+      // from every approach at night. All of it shares the one feature-glow
+      // batch, so there is no extra light or draw call per fixture.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addFeatureGlow(
+            0.35, 3.4, 0.35,
+            tX + sx * (tw / 2 + 1), th + 2.6, tZ + sz * (tw / 2 + 1),
+            0x8fe0ff
+          );
+        }
+      }
+      for (const level of [8, 18, 27]) {
+        addFeatureGlow(0.45, 0.8, 0.45, tX + tw / 2 + 0.5, level, tZ, 0xff6a3c);
+        addFeatureGlow(0.45, 0.8, 0.45, tX - tw / 2 - 0.5, level, tZ, 0xff6a3c);
+      }
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addFeatureGlow(0.6, 1.6, 0.6, tX + sx * (tw / 2 + 4), 1.0, tZ + sz * (tw / 2 + 4), 0xfff0c8);
+        }
       }
 
       // Dynamic Windsock Pole

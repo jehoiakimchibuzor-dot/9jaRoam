@@ -53,6 +53,10 @@ export interface VehicleRig {
   yaw?: number;
   altitude?: number;
   verticalSpeed?: number;
+  /** Hinges for retractable fixed-wing landing gear; empty for cars/rotorcraft. */
+  landingGear?: THREE.Group[];
+  /** 0 = gear down, 1 = gear fully stowed. */
+  gearRetract?: number;
 }
 
 /** Bikes need their own classification once they are scaled up past 2.5 m. */
@@ -345,13 +349,14 @@ function addWheels(
   wheelRadius: number,
   positions: Array<[number, number, boolean]>,
   width: number,
-  rimColor = 0x9aa0a6
+  rimColor = 0x9aa0a6,
+  centerY = wheelRadius
 ): { steerPivots: THREE.Group[]; spinners: THREE.Group[] } {
   const steerPivots: THREE.Group[] = [];
   const spinners: THREE.Group[] = [];
   for (const [x, z, steerable] of positions) {
     const pivot = new THREE.Group();
-    pivot.position.set(x, wheelRadius, z);
+    pivot.position.set(x, centerY, z);
     group.add(pivot);
     if (steerable) steerPivots.push(pivot);
     const spinner = new THREE.Group();
@@ -377,6 +382,76 @@ function addWheels(
     spinner.add(hub);
   }
   return { steerPivots, spinners };
+}
+
+/**
+ * One retracting leg: a hinge at the strut top holds both the strut and its
+ * wheel. Keeping the wheel spinner inside the hinge lets mergeVehicleShell()
+ * flatten the strut while mergeDirectMeshes() still flattens the tyre/rim/hub
+ * into a single vertex-coloured mesh.
+ */
+function addRetractingGear(
+  group: THREE.Group,
+  radius: number,
+  width: number,
+  x: number,
+  z: number,
+  hingeY: number,
+  axis: 'x' | 'z',
+  angle: number,
+  strutColor: number,
+  strutWidth: number,
+  strutHeight: number,
+  spinners: THREE.Group[],
+  landingGear: THREE.Group[],
+  steerPivots?: THREE.Group[]
+): void {
+  const hinge = new THREE.Group();
+  hinge.name = `landing-gear-${landingGear.length}`;
+  hinge.position.set(x, hingeY, z);
+  hinge.userData.gearAxis = axis;
+  hinge.userData.gearAngle = angle;
+  group.add(hinge);
+  landingGear.push(hinge);
+
+  const strut = new THREE.Mesh(
+    new THREE.BoxGeometry(strutWidth, strutHeight, strutWidth),
+    mat(strutColor)
+  );
+  strut.position.y = radius - hingeY;
+  hinge.add(strut);
+
+  const wheelCenterY = radius - hingeY;
+  const wheels = addWheels(hinge, radius, [[0, 0, false]], width, 0x9aa0a6, wheelCenterY);
+  if (steerPivots) steerPivots.push(...wheels.steerPivots);
+  spinners.push(...wheels.spinners);
+}
+
+/** 0 = wheels down, 1 = wheels tucked into the fuselage/wings. */
+export function setLandingGear(rig: VehicleRig, retract: number): void {
+  const gears = rig.landingGear;
+  if (!gears?.length) return;
+  const t = Math.max(0, Math.min(1, retract));
+  rig.gearRetract = t;
+  for (const gear of gears) {
+    const axis = gear.userData.gearAxis as 'x' | 'z' | undefined;
+    const angle = typeof gear.userData.gearAngle === 'number' ? gear.userData.gearAngle : 0;
+    if (axis) gear.rotation[axis] = angle * t;
+    // Fully stowed wheels disappear instead of clipping through the shell.
+    gear.visible = t < 0.995;
+  }
+}
+
+/** Smooth retraction/extension; upward takes slightly longer than drop-down. */
+export function updateLandingGear(rig: VehicleRig, dt: number, retract: number): void {
+  const target = Math.max(0, Math.min(1, retract));
+  const current = rig.gearRetract ?? 0;
+  if (Math.abs(current - target) < 0.001) return;
+  const step = dt * (target > current ? 0.85 : 1.4);
+  setLandingGear(
+    rig,
+    target > current ? Math.min(target, current + step) : Math.max(target, current - step)
+  );
 }
 
 let headlightBeamMaterial: THREE.MeshBasicMaterial | null = null;
@@ -563,25 +638,17 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
 
   mergeVehicleShell(rig.group, exclude);
 
-  for (const child of rig.group.children) {
-    if (!(child instanceof THREE.Group)) continue;
-    if (child === rig.doorPivot) {
-      mergeVehicleShell(child, exclude);
-      continue;
+  // Walk every nested group: retracting gear hinges place wheel spinners one
+  // level deeper than ordinary car wheels, and both still need their 3 tyre
+  // meshes collapsed into one without losing the hinge animation.
+  rig.group.traverse((obj) => {
+    if (!(obj instanceof THREE.Group) || obj === rig.group || obj === rig.driver) return;
+    if (spinnerSet.has(obj)) {
+      mergeDirectMeshes(obj, 'vertexColor');
+      return;
     }
-    if (child.children.some((sub) => spinnerSet.has(sub))) {
-      for (const spinner of child.children) {
-        if (spinnerSet.has(spinner)) mergeDirectMeshes(spinner, 'vertexColor');
-      }
-      continue;
-    }
-    mergeVehicleShell(child, exclude);
-    for (const sub of child.children) {
-      if (sub instanceof THREE.Group && sub !== rig.driver) {
-        mergeVehicleShell(sub, exclude);
-      }
-    }
-  }
+    mergeVehicleShell(obj, exclude);
+  });
 
   if (rig.driver) mergeDriverGroup(rig.driver);
 
@@ -1841,20 +1908,23 @@ export function createShamalJet(color = 0x1d5fa8): VehicleRig {
   }
 
   // --------------------------------------------------------------------- gear
-  const main = addWheels(
-    group,
-    0.42,
-    [
-      [-1.55, -0.9, false],
-      [1.55, -0.9, false]
-    ],
-    0.24
-  );
-  const noseGear = addWheels(group, 0.32, [[0, 5.3, true]], 0.18);
+  // Each leg hangs from a hinge at the strut top. Mains tuck inward into the
+  // wing roots; the nose wheel folds aft into the fuselage before liftoff.
+  const landingGear: THREE.Group[] = [];
+  const gearSpinners: THREE.Group[] = [];
+  const gearSteerPivots: THREE.Group[] = [];
   for (const side of [-1, 1]) {
-    box(group, 0.12, 0.7, 0.12, 0x4a5158, side * 1.5, 0.42, -0.9);
+    addRetractingGear(
+      group, 0.42, 0.24, side * 1.55, -0.9, 0.77,
+      'z', -side * 1.35, 0x4a5158, 0.12, 0.7,
+      gearSpinners, landingGear
+    );
   }
-  box(group, 0.12, 0.6, 0.12, 0x4a5158, 0, 0.38, 5.3);
+  addRetractingGear(
+    group, 0.32, 0.18, 0, 5.3, 0.68,
+    'x', 1.35, 0x4a5158, 0.12, 0.6,
+    gearSpinners, landingGear, gearSteerPivots
+  );
 
   const driver = buildDriver();
   driver.position.set(0, 0.95, 5.6);
@@ -1862,8 +1932,10 @@ export function createShamalJet(color = 0x1d5fa8): VehicleRig {
 
   const rig = finishVehicle({
     group,
-    steerPivots: [...noseGear.steerPivots],
-    spinners: [...main.spinners, ...noseGear.spinners],
+    steerPivots: gearSteerPivots,
+    spinners: gearSpinners,
+    landingGear,
+    gearRetract: 0,
     wheelRadius,
     length,
     width: 15.0,
@@ -2198,26 +2270,30 @@ export function createStuntPlane(color = 0xd43825): VehicleRig {
   driver.position.set(0, 0.85, 0.85);
   group.add(driver);
 
-  // Taildragger gear: two mains under the wing, one small tail wheel.
-  const mainWheels = addWheels(
-    group,
-    0.33,
-    [
-      [-1.3, 0.85, false],
-      [1.3, 0.85, false]
-    ],
-    0.2
-  );
-  const tailWheel = addWheels(group, 0.19, [[0, -3.6, true]], 0.14);
+  // Taildragger gear: two mains under the wing, one small tail wheel. As on
+  // the airliner, every leg is a hinge so the wheels fold away in flight.
+  const landingGear: THREE.Group[] = [];
+  const gearSpinners: THREE.Group[] = [];
+  const gearSteerPivots: THREE.Group[] = [];
   for (const side of [-1, 1]) {
-    box(group, 0.1, 0.5, 0.1, dark, side * 1.15, 0.62, 0.85);
+    addRetractingGear(
+      group, 0.33, 0.2, side * 1.3, 0.85, 0.87,
+      'z', -side * 1.35, dark, 0.1, 0.5,
+      gearSpinners, landingGear
+    );
   }
-  box(group, 0.08, 0.35, 0.08, dark, 0, 0.36, -3.6);
+  addRetractingGear(
+    group, 0.19, 0.14, 0, -3.6, 0.535,
+    'x', -1.3, dark, 0.08, 0.35,
+    gearSpinners, landingGear, gearSteerPivots
+  );
 
   const rig = finishVehicle({
     group,
-    steerPivots: [...tailWheel.steerPivots],
-    spinners: [...mainWheels.spinners, ...tailWheel.spinners],
+    steerPivots: gearSteerPivots,
+    spinners: gearSpinners,
+    landingGear,
+    gearRetract: 0,
     propellers: [propGroup],
     wheelRadius,
     length,
