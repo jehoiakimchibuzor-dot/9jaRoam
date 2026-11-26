@@ -1107,6 +1107,28 @@ function addEmissiveLight(
   return mesh;
 }
 
+/** Static, unshadowed floodlight for airport roofs and the control tower.
+ *  Game.ts keeps these in the shared 4 Android / 6 desktop point-light budget
+ *  and dims them by day so they read as real airport floods at night. */
+function addAirportFloodLight(
+  parent: THREE.Group,
+  name: string,
+  color: number,
+  intensity: number,
+  distance: number,
+  x: number,
+  y: number,
+  z: number
+): void {
+  const light = new THREE.PointLight(color, intensity, distance, 2);
+  light.name = name;
+  light.position.set(x, y, z);
+  light.castShadow = false;
+  light.userData.isAirportFlood = true;
+  light.userData.maxIntensity = intensity;
+  parent.add(light);
+}
+
 function cylinder(
   key: string,
   geometry: THREE.BufferGeometry,
@@ -5903,6 +5925,19 @@ export function createCity(): City {
       for (const m of [-tw / 2 + 24, tw / 2 - 24]) {
         addFeatureGlow(0.8, 2.6, 0.8, tx + m, 1.4, tz + td / 2 + 1.0, 0xffd79a);
       }
+      // Roof-mounted flood banks: the visible fixtures share the glow batch,
+      // while one real light per bank actually lifts the apron and the player.
+      const terminalFloods: Array<[string, number]> = [
+        ['airport-terminal-flood-west', -tw / 2 + 20],
+        ['airport-terminal-flood-east', tw / 2 - 20]
+      ];
+      for (const [name, offset] of terminalFloods) {
+        const fx = tx + offset;
+        const fy = th + 5;
+        const fz = tz + td / 2 - 8;
+        addFeatureGlow(3.4, 0.5, 1.1, fx, fy, fz, 0xfff3d2);
+        addAirportFloodLight(group, name, 0xfff1cf, 3800, 250, fx, fy, fz);
+      }
     }
     // ------------------------------------------------------------------ Jet Garage (Hangar) with Catwalk
     // A large arcade-style hangar where aircraft are parked on a rotating carousel.
@@ -5965,6 +6000,13 @@ export function createCity(): City {
 
       // Aircraft turntable (the rotating platform)
       box(0x4a525a, 0.9, carouselRadius * 2 + 8, 0.2, 18, gX, 0.1, gZ + 10, { cast: false });
+
+      // Hangar roof flood bank, paired with the terminal and tower banks so
+      // the whole apron stays readable after dark.
+      const hy = gH + 5;
+      const hz = gZ + 28;
+      addFeatureGlow(3.0, 0.45, 1.0, gX, hy, hz, 0xfff3d2);
+      addAirportFloodLight(group, 'airport-hangar-flood', 0xfff1cf, 3200, 230, gX, hy, hz);
     }
 
     // ------------------------------------------------------------------ Control Tower with Rotating Radar
@@ -6041,6 +6083,10 @@ export function createCity(): City {
           addFeatureGlow(0.6, 1.6, 0.6, tX + sx * (tw / 2 + 4), 1.0, tZ + sz * (tw / 2 + 4), 0xfff0c8);
         }
       }
+      // Tower-top flood bank. The fixture is a night-glow instance; the light
+      // itself throws real illumination down the apron and onto the player.
+      addFeatureGlow(2.8, 0.45, 1.0, tX, th + 8, tZ, 0xfff3d2);
+      addAirportFloodLight(group, 'airport-tower-flood', 0xfff2d8, 4400, 280, tX, th + 8, tZ);
 
       // Dynamic Windsock Pole
       windsockGroup.position.set(tX - 10, 0, tZ - 12);

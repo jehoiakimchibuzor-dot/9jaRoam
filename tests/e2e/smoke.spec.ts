@@ -389,9 +389,63 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       }
       return { batch: mesh?.count ?? 0, tower, terminal };
     });
-    expect(glow.batch).toBeGreaterThan(50);
+    expect(glow.batch).toBeGreaterThan(280);
     expect(glow.tower).toBeGreaterThanOrEqual(7);
     expect(glow.terminal).toBeGreaterThanOrEqual(12);
+  });
+
+  await test.step('clear distance fog and roof floods make the airport readable', async () => {
+    const lighting = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const savedClock = g.gameClockMs;
+      const savedMinute = g.lightingMinute;
+      const savedPosition = g.player.group.position.clone();
+      const sample = (hour: number) => {
+        g.gameClockMs = new Date().setHours(hour, 0, 0, 0);
+        g.lightingMinute = -1;
+        g.updateTimeOfDay();
+        return {
+          near: g.scene.fog.near,
+          far: g.scene.fog.far,
+          night: g.nightMode
+        };
+      };
+      const night = sample(22);
+      const floods = g.pointLights.filter((light: any) => light.userData.isAirportFlood);
+      const nightIntensity = Math.max(...floods.map((light: any) => light.intensity));
+      g.player.group.position.set(945, g.city.groundHeightAt(945, -300), -300);
+      g.updatePointLightBudget();
+      const visibleAtTerminal = floods.filter((light: any) => light.visible).length;
+      const day = sample(12);
+      const dayIntensity = Math.max(...floods.map((light: any) => light.intensity));
+      g.gameClockMs = savedClock;
+      g.lightingMinute = savedMinute;
+      g.player.group.position.copy(savedPosition);
+      g.updatePointLightBudget();
+      g.updateTimeOfDay();
+      return {
+        night,
+        day,
+        names: floods.map((light: any) => light.name),
+        nightIntensity,
+        dayIntensity,
+        visibleAtTerminal
+      };
+    });
+    expect(lighting.night.night).toBe(true);
+    expect(lighting.day.night).toBe(false);
+    expect(lighting.night.near).toBeGreaterThan(200);
+    expect(lighting.night.far).toBeGreaterThan(480);
+    expect(lighting.day.far).toBeGreaterThan(lighting.night.far);
+    expect(lighting.names).toEqual([
+      'airport-terminal-flood-west',
+      'airport-terminal-flood-east',
+      'airport-hangar-flood',
+      'airport-tower-flood'
+    ]);
+    expect(lighting.nightIntensity).toBeGreaterThan(3000);
+    expect(lighting.dayIntensity).toBeLessThan(1000);
+    expect(lighting.visibleAtTerminal).toBeGreaterThanOrEqual(2);
   });
 
   await test.step('slideshow billboard cycles the numbered app images', async () => {

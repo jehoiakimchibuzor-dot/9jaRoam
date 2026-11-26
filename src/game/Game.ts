@@ -494,6 +494,7 @@ export class Game {
   private moonOrb!: THREE.Mesh;
   private sunGlow!: THREE.Sprite;
   private moonGlow!: THREE.Sprite;
+  private airportFloodLights: THREE.PointLight[] = [];
   private lightingMinute = -1;
   private daylight = 1;
   private nightMode = false;
@@ -758,6 +759,7 @@ export class Game {
         this.pointLights.push(light);
       }
     });
+    this.airportFloodLights = this.pointLights.filter((light) => light.userData.isAirportFlood);
 
     this.input = new Input(document.getElementById('controls') as HTMLElement, canvas);
     this.input.onPause = (paused) => this.setPaused(paused);
@@ -1281,7 +1283,13 @@ export class Game {
     const nightFog = new THREE.Color(0x101a2b);
     const fog = nightFog.lerp(dayFog, daylight).lerp(dawnSky, clamp(twilight, 0, 1) * 0.36);
     (this.scene.background as THREE.Color).copy(sky);
-    (this.scene.fog as THREE.Fog).color.copy(fog);
+    const fogRange = this.scene.fog as THREE.Fog;
+    fogRange.color.copy(fog);
+    // The old 85-340 m range swallowed the city at mid-distance and made the
+    // night sky look like a dark wall. Keep some atmospheric falloff, but push
+    // it well past the 480 m camera far plane so buildings stay readable.
+    fogRange.near = 260 + daylight * 60;
+    fogRange.far = 1200 + daylight * 400;
     // The old night values kept ~2.0 units of ambient + moon light AND the full
     // studio environment map, so the world stayed daylight-bright behind a dark
     // sky. Night now gets a fraction of the ambient, a much dimmer environment,
@@ -1298,6 +1306,12 @@ export class Game {
     this.moonLight.intensity = 0.22 * (1 - daylight);
     this.scene.environmentIntensity = 0.06 + daylight * 0.49;
     this.renderer.toneMappingExposure = 0.72 + daylight * 0.44;
+    // Roof floods stay subtle in daylight and carry the apron at night. Their
+    // count never grows: they share the existing nearest-light budget.
+    const floodLevel = 0.18 + (1 - daylight) * 0.82;
+    for (const light of this.airportFloodLights) {
+      light.intensity = (light.userData.maxIntensity as number) * floodLevel;
+    }
   }
 
   private update(dt: number): void {
