@@ -422,6 +422,15 @@ const HOUSE_CONFIGS: Record<string, SiteConfig> = {
     service: 'none', npcName: 'Estate Caretaker',
     npcLine: 'Estate Gate is yours now. Park any ride out front.',
     signBg: '#152b45', signFg: '#dcecff'
+  },
+  // Placeholder hall for the mansion. The final rooms and staircase come in a
+  // later slice, so this stays intentionally plain and save-stable.
+  'lemo-mansion': {
+    height: 6.4, roomW: 20, roomD: 14,
+    wallColor: 0xefe4c8, floorColor: 0x9a7b52, accent: 0xd4af63,
+    service: 'none', npcName: 'Caretaker Tunde',
+    npcLine: 'Welcome to Rijiyar Lemo. The hall is ready; the upstairs is still being prepared.',
+    signBg: '#1b2b33', signFg: '#ffe0a3'
   }
 };
 

@@ -362,15 +362,17 @@ export function airportBlocksZLane(x: number): boolean {
 }
 
 /**
- * Walled mansion compound in the Rijiyar Lemo GRA. It sits between the east
- * ring road and the airport approach, clear of every saved city coordinate.
- * Reserved as a plot only — the interior is added separately once its look is
- * chosen, so no site index or property order changes here.
+ * Walled mansion compound in the Rijiyar Lemo GRA. It sits between the two
+ * east-bank avenues with a real verge on both sides, so no lane crosses the
+ * fence. Its entrance site is appended last; the interior is a plain placeholder
+ * until the final look is chosen, and no property order changes here.
  */
-export const MANSION_X = 430;
+export const MANSION_X = 418;
 export const MANSION_Z = -258;
-export const MANSION_PLOT_HALF_X = 34;
+export const MANSION_PLOT_HALF_X = 30;
 export const MANSION_PLOT_HALF_Z = 32;
+export const MANSION_HOUSE_WIDTH = 42;
+export const MANSION_HOUSE_DEPTH = 28;
 /** Keeps street blocks from crowding the compound on any side. */
 export const MANSION_SETBACK = 24;
 export function inMansionPlot(x: number, z: number, margin = 0): boolean {
@@ -3379,6 +3381,23 @@ export function createCity(): City {
   for (const zone of landmarks.filter((candidate) => appendedSiteIds.has(candidate.id ?? ''))) {
     sites.push(siteFromZone(zone));
   }
+  // Appended last so hidden room indices in every saved profile stay put. The
+  // compound and facade are drawn by the city; this adds only the walk-up door,
+  // marker and an enterable placeholder room. It is free to enter for now.
+  sites.push({
+    id: 'lemo-mansion',
+    kind: 'house',
+    label: 'RIJIYAR LEMO MANSION',
+    x: MANSION_X,
+    z: MANSION_Z,
+    side: 1,
+    width: MANSION_HOUSE_WIDTH,
+    depth: MANSION_HOUSE_DEPTH,
+    entranceX: MANSION_X - MANSION_HOUSE_WIDTH / 2 - 1.9,
+    entranceZ: MANSION_Z,
+    facing: Math.PI / 2,
+    buildShell: false
+  });
   const properties: PropertyListing[] = PROPERTY_DEFINITIONS.map((definition) => {
     const site = sites.find((candidate) => candidate.id === definition.siteId);
     if (!site) throw new Error(`Missing site for property ${definition.siteId}`);
@@ -5001,8 +5020,8 @@ export function createCity(): City {
     const plotX1 = mx + MANSION_PLOT_HALF_X;
     const plotZ0 = mz - MANSION_PLOT_HALF_Z;
     const plotZ1 = mz + MANSION_PLOT_HALF_Z;
-    const houseW = 42;
-    const houseD = 28;
+    const houseW = MANSION_HOUSE_WIDTH;
+    const houseD = MANSION_HOUSE_DEPTH;
     const houseH = 15.2;
     const houseWest = mx - houseW / 2;
     const porticoSpan = houseD - 6;

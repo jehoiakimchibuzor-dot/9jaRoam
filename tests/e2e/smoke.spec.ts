@@ -251,10 +251,10 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     const mansion = await page.evaluate(() => {
       const city: any = (window as any).__roam.game.city;
       const plotColliders = city.colliders.filter((c: any) =>
-        c.minX >= 394 && c.maxX <= 466 && c.minZ >= -292 && c.maxZ <= -224
+        c.minX >= 382 && c.maxX <= 454 && c.minZ >= -292 && c.maxZ <= -224
       );
       const isMansion = (b: any): boolean =>
-        b.minX <= 409 && b.maxX >= 451 && b.minZ <= -272 && b.maxZ >= -244;
+        b.minX <= 397 && b.maxX >= 439 && b.minZ <= -272 && b.maxZ >= -244;
       return {
         footprint: city.buildings.some(isMansion),
         bigShell: city.buildings.some((b: any) =>
@@ -262,22 +262,24 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         ),
         sideHouses: city.buildings.filter((b: any) =>
           !isMansion(b) &&
-          b.maxX > 372 && b.minX < 488 && b.maxZ > -314 && b.minZ < -202
+          b.maxX > 370 && b.minX < 472 && b.maxZ > -314 && b.minZ < -202
         ).length,
         fenceParts: plotColliders.length,
+        eastFenceX: Math.max(...plotColliders.map((c: any) => c.maxX)),
         gateGapClear: !plotColliders.some((c: any) =>
-          c.minX <= 396 && c.maxX >= 396 && c.minZ <= -262 && c.maxZ >= -254
+          c.minX <= 388 && c.maxX >= 388 && c.minZ <= -261 && c.maxZ >= -255
         ),
         siteIds: city.sites.map((site: any) => site.id),
-        onRoad: city.isRoad(430, -258)
+        onRoad: city.isRoad(418, -258)
       };
     });
     expect(mansion.footprint).toBe(true);
     expect(mansion.bigShell).toBe(true);
     expect(mansion.sideHouses).toBe(0);
     expect(mansion.fenceParts).toBeGreaterThan(8);
+    expect(mansion.eastFenceX).toBeLessThan(460);
     expect(mansion.gateGapClear).toBe(true);
-    expect(mansion.siteIds).not.toContain('lemo-mansion');
+    expect(mansion.siteIds).toContain('lemo-mansion');
     expect(mansion.onRoad).toBe(false);
   });
 
@@ -686,7 +688,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     ]);
     expect(map.legend).toBe(2);
     expect(map.mansionPin).toEqual({
-      x: 430,
+      x: 418,
       z: -258,
       letter: 'M',
       label: 'RIJIYAR LEMO MANSION'
@@ -1960,6 +1962,65 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(office.entered.spawnY).toBeCloseTo(0.02, 2);
   expect(office.outside).toBe(true);
   expect(office.exitDistance).toBeLessThan(4);
+
+  const mansionEntry = await test.step('Rijiyar Lemo mansion opens from its gate-side door', async () =>
+    page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const site = g.city.sites.find((candidate: any) => candidate.id === 'lemo-mansion');
+      if (!site) return { error: 'missing site' };
+      const p: any = g.player;
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.entryCooldown = 0;
+      g.autoEntryLock = 0;
+      p.group.position.set(
+        site.entranceX,
+        g.city.groundHeightAt(site.entranceX, site.entranceZ),
+        site.entranceZ
+      );
+      p.velocity.set(0, 0, 0);
+      p.onGround = true;
+      g.beginSiteEnter(site);
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const interior = g.activeInterior;
+      const pos = p.group.position.clone();
+      const entered = {
+        inside: g.inside,
+        siteId: interior?.site.id ?? null,
+        label: interior?.site.label ?? '',
+        appendedLast: g.city.sites[g.city.sites.length - 1].id === site.id,
+        buildShell: site.buildShell,
+        exteriorDoor: g.interiors.doors.has('out:lemo-mansion'),
+        withinRoom:
+          Math.abs(pos.x - interior.center.x) <= interior.roomW / 2 + 1 &&
+          Math.abs(pos.z - interior.center.z) <= interior.roomD / 2 + 1,
+        spawnY: pos.y
+      };
+      g.beginSiteExit();
+      for (let i = 0; i < 90; i += 1) g.update(1 / 60);
+      const outside = p.group.position.clone();
+      return {
+        entered,
+        outside: !g.inside,
+        exitDistance: Math.hypot(outside.x - site.entranceX, outside.z - site.entranceZ)
+      };
+    }));
+
+  expect(mansionEntry.error).toBeUndefined();
+  expect(mansionEntry.entered.inside).toBe(true);
+  expect(mansionEntry.entered.siteId).toBe('lemo-mansion');
+  expect(mansionEntry.entered.label).toContain('LEMO');
+  expect(mansionEntry.entered.appendedLast).toBe(true);
+  expect(mansionEntry.entered.buildShell).toBe(false);
+  expect(mansionEntry.entered.exteriorDoor).toBe(true);
+  expect(mansionEntry.entered.withinRoom).toBe(true);
+  expect(mansionEntry.entered.spawnY).toBeCloseTo(0.02, 2);
+  expect(mansionEntry.outside).toBe(true);
+  expect(mansionEntry.exitDistance).toBeLessThan(4);
 
   const serviceInteriors = await test.step('hotel and hospital interiors are furnished and serviceable', async () =>
     page.evaluate(() => {
