@@ -19,6 +19,7 @@ import {
   createAzureGTCar,
   ensureVehicleHealth as ensureRigHealth,
   isMotorcycle,
+  setVehicleCrewVisible,
   setVehicleNightLighting,
   VehicleRig,
   vehicleOverlap
@@ -32,6 +33,7 @@ import { TrainService } from './entities/Train';
 import {
   AIRPORT_X,
   AIRPORT_Z,
+  Checkpoint,
   City,
   CitySite,
   Collider,
@@ -40,6 +42,11 @@ import {
   constrainVehicleToBridge,
   createCity,
   inferRoadLayer,
+  lakeHighBridgeWalkHeightAt,
+  LAKE_FLYOVER_END_Z,
+  LAKE_FLYOVER_HALF_WIDTH,
+  LAKE_FLYOVER_START_Z,
+  LAKE_FLYOVER_X,
   RailStation,
   RoadLayer,
   ServiceSpot,
@@ -107,7 +114,7 @@ import {
   type MapWorldView
 } from './systems/MapRenderer';
 
-type Mode = 'foot' | 'drive' | 'entering' | 'exiting' | 'falling';
+type Mode = 'foot' | 'drive' | 'passenger' | 'entering' | 'exiting' | 'falling';
 
 export interface GameHud {
   speed: HTMLElement | null;
@@ -134,9 +141,10 @@ interface DialogueOption {
 }
 
 interface FootInteraction {
-  kind: 'vehicle' | 'site' | 'property' | 'giver' | 'person' | 'armour' | 'service' | 'warden' | 'fuel' | 'transit' | 'rail';
+  kind: 'vehicle' | 'site' | 'property' | 'giver' | 'person' | 'armour' | 'service' | 'warden' | 'checkpoint' | 'fuel' | 'transit' | 'rail';
   label: string;
   vehicle?: VehicleRig;
+  checkpoint?: Checkpoint;
   site?: CitySite;
   property?: PropertyListing;
   mission?: MissionDef;
@@ -304,6 +312,10 @@ export class Game {
   /** Pedestrians added by hijacks/wrecks are transient, not profile content. */
   private basePedestrianCount = 0;
   private activeVehicle: VehicleRig | null = null;
+  /** Vehicle occupied as a passenger; the NPC driver keeps control of it. */
+  private passengerVehicle: VehicleRig | null = null;
+  private passengerSeatIndex = 0;
+  private exitingAsPassenger = false;
   private traffic: Traffic;
   private trains: TrainService;
   private pedestrians: Pedestrians;
@@ -1376,6 +1388,7 @@ export class Game {
     let e = this.input.consumeE();
     let f = this.input.consumeF();
     let r = this.input.consumeR();
+    let v = this.input.consumePassenger();
     let x = this.input.consumeEject();
     let p = this.input.consumeChute();
     if (this.photoMode) {
@@ -1386,6 +1399,7 @@ export class Game {
       e = false;
       f = false;
       r = false;
+      v = false;
       x = false;
       p = false;
     }
@@ -1397,7 +1411,11 @@ export class Game {
     } else if (this.inside) {
       this.updateInside(dt, a, b, c, d, e, f, r);
     } else if (this.mode === 'foot') {
-      this.updateFoot(dt, a, b, c, d, e, f, r);
+      this.updateFoot(dt, a, b, c, d, e, f, r, v);
+    } else if (this.mode === 'passenger') {
+      this.currentInteraction = null;
+      this.currentInteriorPoint = null;
+      this.updatePassenger(dt, b);
     } else if (this.mode === 'falling') {
       this.currentInteraction = null;
       this.currentInteriorPoint = null;
@@ -1579,7 +1597,7 @@ export class Game {
     this.updateButtonLabels();
   }
 
-  private updateFoot(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
+  private updateFoot(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean, v: boolean): void {
     // Defensive: a canopy must never stay attached once the player is back on
     // foot, even if a teleport/debug path skipped the normal landing handler.
     if (this.parachuteMesh?.visible) this.parachuteMesh.visible = false;
@@ -1667,7 +1685,11 @@ export class Game {
     if (this.player.consumePunchImpact()) this.resolveMeleeImpact();
 
     this.currentInteraction = this.findInteraction();
-    if (b) this.useInteraction();
+    if (v && this.currentInteraction?.kind === 'vehicle' && this.currentInteraction.vehicle) {
+      this.beginBoardPassenger(this.currentInteraction.vehicle);
+    } else if (b) {
+      this.useInteraction();
+    }
 
     if (!this.inside && this.mode === 'foot') {
       if (this.autoEntryLock) {
@@ -1695,6 +1717,121 @@ export class Game {
         }
       }
     }
+  }
+
+  private clearPassengerState(): void {
+    this.passengerVehicle = null;
+    this.passengerSeatIndex = 0;
+    this.exitingAsPassenger = false;
+  }
+
+  /** World-space position of the occupied passenger seat, re-read each frame. */
+  private passengerSeatWorld(): THREE.Vector3 | null {
+    const vehicle = this.passengerVehicle;
+    if (!vehicle?.access) return null;
+    const seats = vehicle.access.seats ?? [];
+    const seat = seats[this.passengerSeatIndex] ?? vehicle.access.seat;
+    return this.vehicleLocalToWorld(vehicle, seat);
+  }
+
+  private updatePassenger(dt: number, exit: boolean): void {
+    const vehicle = this.passengerVehicle;
+    if (!vehicle?.access) {
+      this.recoverOnFoot();
+      return;
+    }
+    const seat = this.passengerSeatWorld();
+    if (seat) this.player.group.position.copy(seat);
+    this.player.group.rotation.y = vehicle.group.rotation.y;
+    if (vehicle.kind === 'plane' || vehicle.kind === 'helicopter') {
+      this.player.group.quaternion.copy(vehicle.group.quaternion);
+    } else {
+      this.player.group.rotation.set(0, vehicle.group.rotation.y, 0);
+    }
+    this.player.group.visible = true;
+    this.player.setRiding(false);
+    this.player.velocity.set(0, 0, 0);
+    this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
+    vehicle.group.userData.roadLayer = this.playerRoadLayer;
+    void dt;
+    if (exit) this.beginPassengerExit();
+  }
+
+  /** Board the first free seat without taking control away from the driver. */
+  private beginBoardPassenger(vehicle: VehicleRig): void {
+    const access = vehicle.access;
+    if (!access || !access.seats?.length) {
+      this.setHint('There is no passenger seat in this vehicle');
+      return;
+    }
+    if (!this.player.onGround) {
+      this.setHint('Land before boarding');
+      return;
+    }
+    if (this.vehicleDistance(vehicle) > access.interactionRange + 0.35) {
+      this.setHint(`Move closer to the ${access.passengerLabel?.toLowerCase() ?? 'seat'} to board`);
+      return;
+    }
+    ensureRigHealth(vehicle);
+    if (vehicle.wrecked) {
+      this.setHint('This vehicle is wrecked');
+      return;
+    }
+    const occupied = (vehicle.group.userData.passengers as THREE.Group[] | undefined)?.length ?? 0;
+    if (occupied >= access.seats.length) {
+      this.setHint('Every seat is taken');
+      return;
+    }
+    if (this.traffic.contains(vehicle)) this.traffic.halt(vehicle);
+
+    this.activeVehicle = null;
+    this.passengerVehicle = vehicle;
+    this.passengerSeatIndex = Math.min(occupied, access.seats.length - 1);
+    this.mode = 'passenger';
+    this.inside = false;
+    this.activeInterior = null;
+    this.autoEntryLock = false;
+    this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
+    vehicle.group.userData.roadLayer = this.playerRoadLayer;
+    this.player.setRiding(false);
+    this.player.group.visible = true;
+    this.player.resetActions();
+    this.input.reset();
+    this.resetActionTracking();
+    this.carSpeed = 0;
+    this.carYaw = vehicle.group.rotation.y;
+    this.cameraCtl.distance = 4.6;
+    this.cameraCtl.pitch = 0.18;
+    this.cameraCtl.yaw = this.carYaw + Math.PI;
+    this.cameraCtl.snapNext = true;
+    setVehicleCrewVisible(vehicle, true, occupied);
+    this.audio.door();
+    this.showToast(`BOARDING · ${access.passengerLabel ?? 'PASSENGER'}`);
+    this.setHint('Sit tight · tap EXIT or press E to get out');
+    this.saveProgress();
+  }
+
+  private beginPassengerExit(): void {
+    const vehicle = this.passengerVehicle;
+    if (!vehicle) return;
+    const safe = this.findExitPosition(vehicle);
+    if (!safe) {
+      this.setHint('No safe space to get out here');
+      return;
+    }
+    this.exitTarget.copy(safe);
+    // The normal exit sequence animates the door and the walk-out. Keep the
+    // crew visible: only the player is leaving this seat.
+    this.activeVehicle = vehicle;
+    this.exitingAsPassenger = true;
+    this.mode = 'exiting';
+    this.currentInteraction = null;
+    this.seqTimer = 0;
+    this.carSpeed = 0;
+    this.player.resetActions();
+    this.input.reset();
+    this.resetActionTracking();
+    this.setHint('Getting out…');
   }
 
   private updateInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
@@ -1846,6 +1983,7 @@ export class Game {
     car.group.position.addScaledVector(fwd, this.carSpeed * dt);
     car.group.rotation.y = this.carYaw;
     this.constrainCarToBridge(car);
+    this.commitLakeBridgeEntry(car);
 
     const axis = roadAxisForYaw(this.carYaw);
     const carWater = this.city.waterAt(
@@ -2368,10 +2506,12 @@ export class Game {
     }
 
     this.activeVehicle = vehicle;
+    this.clearPassengerState();
     this.playerRoadLayer = inferRoadLayer(
       vehicle.group.position.x,
       vehicle.group.position.z,
-      vehicle.group.position.y
+      vehicle.group.position.y,
+      vehicle.group.userData.roadLayer as RoadLayer | undefined
     );
     vehicle.group.userData.roadLayer = this.playerRoadLayer;
     this.mode = 'entering';
@@ -2394,7 +2534,11 @@ export class Game {
     this.cameraCtl.distance = isBike ? 2.2 : 5.4;
     this.cameraCtl.pitch = isBike ? 0.16 : 0.22;
     this.cameraCtl.yaw = this.carYaw + Math.PI;
-    if (vehicle.driver) vehicle.driver.visible = true;
+    setVehicleCrewVisible(
+      vehicle,
+      true,
+      (vehicle.group.userData.passengers as THREE.Group[] | undefined)?.length ?? 0
+    );
     vehicle.doorOpen = Boolean(vehicle.doorPivot);
     this.audio.door();
     this.setHint(
@@ -2668,6 +2812,7 @@ export class Game {
     this.player.velocity.set(0, 0, 0);
     this.fall = null;
     this.mode = 'foot';
+    this.clearPassengerState();
     if (this.parachuteMesh) this.parachuteMesh.visible = false;
     this.cameraCtl.distance = 5.4;
     this.cameraCtl.pitch = 0.2;
@@ -2935,7 +3080,7 @@ export class Game {
       const doorT = clamp(t / 0.35, 0, 1);
       if (door) door.rotation.y = easeOut(doorT) * -1.15;
 
-      if (t > 0.4 && vehicle.driver) vehicle.driver.visible = false;
+      if (t > 0.4 && vehicle.driver && !this.exitingAsPassenger) vehicle.driver.visible = false;
 
       if (t > 0.55) {
         this.player.group.visible = true;
@@ -2952,6 +3097,8 @@ export class Game {
         setVehicleNightLighting(vehicle, false);
         this.mode = 'foot';
         this.activeVehicle = null;
+        this.passengerVehicle = null;
+        this.exitingAsPassenger = false;
         this.entryCooldown = 0.6;
         this.input.reset();
         this.resetActionTracking();
@@ -2966,6 +3113,7 @@ export class Game {
     const leftFlightHud = this.activeVehicle?.kind === 'plane' || this.activeVehicle?.kind === 'helicopter';
     this.mode = 'foot';
     this.activeVehicle = null;
+    this.clearPassengerState();
     this.fall = null;
     if (this.parachuteMesh) this.parachuteMesh.visible = false;
     this.player.setRiding(false);
@@ -3014,6 +3162,7 @@ export class Game {
     this.activeInterior = interior;
     this.mode = 'foot';
     this.activeVehicle = null;
+    this.clearPassengerState();
     this.currentInteraction = null;
     this.currentInteriorPoint = null;
     this.player.group.position.copy(interior.spawn);
@@ -3228,6 +3377,17 @@ export class Game {
       };
     }
 
+    const checkpoint = this.city.checkpoints.find((post) =>
+      Math.hypot(position.x - post.x, position.z - post.z) < 18
+    );
+    if (checkpoint) {
+      return {
+        kind: 'checkpoint',
+        label: `TALK TO ${checkpoint.label}`,
+        checkpoint
+      };
+    }
+
     const warden = this.streetPeople.wardenNear(position, 2.6);
     if (warden) {
       return {
@@ -3288,6 +3448,21 @@ export class Game {
     if (interaction.kind === 'warden' && interaction.person) {
       this.showDialogue(interaction.person.name, interaction.person.line, [
         { label: 'LEAVE', action: () => this.closeDialogue() }
+      ]);
+      return;
+    }
+    if (interaction.kind === 'checkpoint' && interaction.checkpoint) {
+      const post = interaction.checkpoint;
+      this.showDialogue(post.label, 'Soldier: "Stationary. Where are you heading?"', [
+        {
+          label: 'SHOW PAPERS',
+          action: () => {
+            this.showDialogue(post.label, 'Soldier: "Clear. Keep moving and obey the signals."', [
+              { label: 'THANKS', action: () => this.closeDialogue() }
+            ]);
+          }
+        },
+        { label: 'DRIVE OFF', action: () => this.closeDialogue() }
       ]);
       return;
     }
@@ -4112,6 +4287,7 @@ export class Game {
     }
 
     const wasDriving = this.mode === 'drive' && this.activeVehicle !== null;
+    const wasPassenger = this.mode === 'passenger' && this.passengerVehicle !== null;
     const dead = this.dead;
     const home = this.city.properties.find((property) => property.siteId === this.homePropertyId);
     const homeSpawn = home ? new THREE.Vector3(home.entranceX, 0, home.entranceZ) : SPAWN;
@@ -4119,7 +4295,7 @@ export class Game {
       ? savedVectorFrom(homeSpawn)
       : savedVectorFrom(this.player.group.position);
     const playerYaw = dead ? Math.PI : roundSaved(this.player.yaw);
-    const activeVehicle = dead ? null : this.activeVehicle;
+    const activeVehicle = dead ? null : (this.activeVehicle ?? this.passengerVehicle);
     const progression = this.progression.snapshot();
 
     const data: ProgressSaveData = {
@@ -4145,9 +4321,10 @@ export class Game {
       vehicleStates,
       resume: {
         player: { position: playerPosition, yaw: playerYaw },
-        mode: wasDriving && !dead ? 'drive' : 'foot',
+        mode: dead ? 'foot' : wasDriving ? 'drive' : wasPassenger ? 'passenger' : 'foot',
         insideSiteId: !dead && this.inside ? this.activeInterior?.site.id ?? null : null,
         vehicle: activeVehicle ? vehicleStateFromRig(activeVehicle, this.carSpeed) : null,
+        passengerSeat: wasPassenger ? this.passengerSeatIndex : undefined,
         health: dead ? PLAYER_MAX_HP : roundSaved(this.health.hp),
         armour: dead ? 0 : roundSaved(this.armour),
         wanted: dead ? 0 : roundSaved(this.wanted),
@@ -4165,7 +4342,8 @@ export class Game {
     const playerPosition = rawPlayer ? readSavedVector(rawPlayer.position) : null;
     const playerYaw = rawPlayer && isFiniteNumber(rawPlayer.yaw) ? rawPlayer.yaw : Math.PI;
     const vehicleState = parseSavedVehicleState(data.vehicle);
-    const mode: 'foot' | 'drive' = data.mode === 'drive' ? 'drive' : 'foot';
+    const mode: 'foot' | 'drive' | 'passenger' =
+      data.mode === 'drive' || data.mode === 'passenger' ? data.mode : 'foot';
 
     this.health.hp = isFiniteNumber(data.health)
       ? clamp(data.health, 1, PLAYER_MAX_HP)
@@ -4210,6 +4388,10 @@ export class Game {
     }
 
     if (mode === 'drive' && vehicleState && this.restoreActiveVehicle(vehicleState)) return true;
+    if (mode === 'passenger' && vehicleState && this.restorePassengerVehicle(
+      vehicleState,
+      isFiniteNumber(data.passengerSeat) ? data.passengerSeat : 0
+    )) return true;
 
     if (playerPosition) {
       this.placePlayerOutdoors(playerPosition, playerYaw);
@@ -4301,6 +4483,75 @@ export class Game {
     return true;
   }
 
+  /** Restore a passenger ride without hijacking the NPC-driven vehicle. */
+  private restorePassengerVehicle(state: SavedVehicleState, savedSeat: number): boolean {
+    const candidates = [
+      ...this.drivableVehicles,
+      ...this.traffic.list.map((entry) => entry.rig)
+    ];
+    let vehicle: VehicleRig | null = null;
+    if (state.saveId) {
+      vehicle = candidates.find((candidate) => candidate.group.userData.saveId === state.saveId) ?? null;
+    }
+    if (!vehicle) {
+      const target = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (const candidate of candidates) {
+        if (!candidate.access || candidate.wrecked) continue;
+        const score = candidate.group.position.distanceTo(target) +
+          (this.vehicleMatchesSavedState(candidate, state) ? 0 : 80);
+        if (score < bestScore) {
+          bestScore = score;
+          vehicle = candidate;
+        }
+      }
+      if (!vehicle || !Number.isFinite(bestScore)) return false;
+    }
+    const active = vehicle as VehicleRig;
+    if (!active.access) return false;
+    this.applySavedVehiclePose(active, state);
+    if (this.traffic.contains(active)) this.traffic.halt(active);
+
+    const seats = active.access.seats ?? [];
+    const seatIndex = seats.length
+      ? clamp(Math.floor(savedSeat), 0, seats.length - 1)
+      : 0;
+    const seat = seats[seatIndex] ?? active.access.seat;
+    this.mode = 'passenger';
+    this.activeVehicle = null;
+    this.passengerVehicle = active;
+    this.passengerSeatIndex = seatIndex;
+    this.exitingAsPassenger = false;
+    this.inside = false;
+    this.activeInterior = null;
+    this.fall = null;
+    this.carSpeed = 0;
+    this.carYaw = active.group.rotation.y;
+    this.playerRoadLayer = this.vehicleRoadLayer(active);
+    active.group.userData.roadLayer = this.playerRoadLayer;
+    this.player.group.position.copy(this.vehicleLocalToWorld(active, seat));
+    this.player.group.rotation.set(0, this.carYaw, 0);
+    this.player.group.quaternion.copy(active.group.quaternion);
+    this.player.group.visible = true;
+    this.player.setRiding(false);
+    this.player.velocity.set(0, 0, 0);
+    this.player.resetActions();
+    setVehicleCrewVisible(
+      active,
+      true,
+      (active.group.userData.passengers as THREE.Group[] | undefined)?.length ?? 0
+    );
+    this.cameraCtl.yaw = this.carYaw + Math.PI;
+    this.cameraCtl.pitch = 0.18;
+    this.cameraCtl.distance = 4.6;
+    this.cameraCtl.snapNext = true;
+    this.entryCooldown = 0;
+    this.input.setControlMode('passenger');
+    this.input.reset();
+    this.resetActionTracking();
+    return true;
+  }
+
   private placePlayerInVehicle(vehicle: VehicleRig, speed: number): void {
     const isAircraft = vehicle.kind === 'plane' || vehicle.kind === 'helicopter';
     const isBike = !isAircraft && isMotorcycle(vehicle);
@@ -4308,6 +4559,7 @@ export class Game {
 
     this.mode = 'drive';
     this.activeVehicle = vehicle;
+    this.clearPassengerState();
     this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
     vehicle.group.userData.roadLayer = this.playerRoadLayer;
     this.fall = null;
@@ -4327,7 +4579,11 @@ export class Game {
       if (vehicle.driver) vehicle.driver.visible = true;
       this.input.setControlMode(vehicle.kind === 'helicopter' ? 'heli' : 'plane');
     } else {
-      if (vehicle.driver) vehicle.driver.visible = !isBike;
+      setVehicleCrewVisible(
+        vehicle,
+        !isBike,
+        (vehicle.group.userData.passengers as THREE.Group[] | undefined)?.length ?? 0
+      );
       if (isBike) this.player.ridePose(0);
       this.input.setControlMode('car');
     }
@@ -4672,6 +4928,7 @@ export class Game {
       this.player.group.visible = true;
       setVehicleNightLighting(car, false);
       this.activeVehicle = null;
+      this.clearPassengerState();
       this.mode = 'foot';
       this.carSpeed = 0;
       this.damagePlayer(220);
@@ -4796,6 +5053,7 @@ export class Game {
       this.mode === 'entering' ||
       this.mode === 'exiting' ||
       this.mode === 'drive' ||
+      this.mode === 'passenger' ||
       this.mode === 'falling'
     ) {
       if (this.activeVehicle) {
@@ -4804,6 +5062,7 @@ export class Game {
         setVehicleNightLighting(this.activeVehicle, false);
       }
       this.activeVehicle = null;
+      this.clearPassengerState();
       this.mode = 'foot';
     }
     if (this.inside) {
@@ -4871,6 +5130,7 @@ export class Game {
     this.inside = false;
     this.activeInterior = null;
     this.activeVehicle = null;
+    this.clearPassengerState();
     this.carSpeed = 0;
     this.cameraCtl.yaw = 0;
     this.cameraCtl.pitch = 0.2;
@@ -5395,7 +5655,12 @@ export class Game {
     }
     const axis = roadAxisForYaw(this.player.yaw);
     const groundReferenceY = position.y - this.player.jumpOffset;
-    const water = this.city.waterAt(position.x, position.z, axis, groundReferenceY);
+    // Walkers already on a ramp or the deck follow its real height instead of
+    // dropping into the lake under the span.
+    const bridgeDeck = lakeHighBridgeWalkHeightAt(position.x, position.z, groundReferenceY);
+    const water = bridgeDeck === null
+      ? this.city.waterAt(position.x, position.z, axis, groundReferenceY)
+      : null;
     if (water !== null) {
       if (!this.swimming) {
         this.swimming = true;
@@ -5409,8 +5674,9 @@ export class Game {
     }
     this.swimming = false;
     // Smooth the rise over steps and bridge ramps instead of snapping.
-    const targetY =
-      this.city.groundHeightAt(position.x, position.z, axis, groundReferenceY) + this.player.jumpOffset;
+    const targetY = (bridgeDeck ?? this.city.groundHeightAt(
+      position.x, position.z, axis, groundReferenceY
+    )) + this.player.jumpOffset;
     const delta = targetY - position.y;
     if (Math.abs(delta) > 1.4) position.y = targetY;
     else position.y += delta * (1 - Math.exp(-18 * dt));
@@ -5531,9 +5797,32 @@ export class Game {
     this.resolveCruiserCollision();
   }
 
-  /** Accepts legacy layer values from old saves, but every car is street level. */
-  private vehicleRoadLayer(_car: VehicleRig): RoadLayer {
-    return 'ground';
+  /**
+   * A car can be on the ramp foot while its layer is still `ground`, which
+   * makes waterAt() treat it as lake water. Committing on entry keeps it on
+   * the elevated deck all the way up, over and down the far ramp.
+   */
+  private commitLakeBridgeEntry(car: VehicleRig): void {
+    if (this.playerRoadLayer === 'lake-high-bridge') return;
+    const { x, z } = car.group.position;
+    if (
+      Math.abs(x - LAKE_FLYOVER_X) > LAKE_FLYOVER_HALF_WIDTH - 0.4 ||
+      z < LAKE_FLYOVER_START_Z || z > LAKE_FLYOVER_END_Z
+    ) return;
+    if (this.carSpeed > 0 && Math.cos(this.carYaw) > 0.25) {
+      this.playerRoadLayer = 'lake-high-bridge';
+      car.group.userData.roadLayer = this.playerRoadLayer;
+    }
+  }
+
+  /** Keeps the real Lake Chad deck distinct while legacy layers stay flat. */
+  private vehicleRoadLayer(car: VehicleRig): RoadLayer {
+    return inferRoadLayer(
+      car.group.position.x,
+      car.group.position.z,
+      car.group.position.y,
+      car.group.userData.roadLayer as RoadLayer | undefined
+    );
   }
 
   /** Keeps a car on its chosen level and resets the layer after an exit ramp. */
@@ -5543,7 +5832,8 @@ export class Game {
       car.group.position.x,
       car.group.position.z,
       axis,
-      layer
+      layer,
+      car.group.position.y
     );
     car.group.position.y = surface.height;
     car.group.userData.roadLayer = surface.layer;
@@ -5953,7 +6243,10 @@ export class Game {
       activeInterior: this.activeInterior,
       playerPosition: this.player.group.position,
       playerCrouched: this.player.crouched,
-      vehicle: this.activeVehicle,
+      vehicle: this.activeVehicle ?? this.passengerVehicle,
+      passengerSeatPosition: this.mode === 'passenger'
+        ? this.passengerSeatWorld() ?? undefined
+        : undefined,
       isBike: driving && this.activeVehicle ? isMotorcycle(this.activeVehicle) : false,
       nitroBoostInput: this.nitroBoostInput,
       interiorCeiling: INTERIOR_CEILING,
@@ -6290,9 +6583,16 @@ export class Game {
       return;
     }
 
+    if (this.mode === 'passenger') {
+      input.setControlMode('passenger');
+      return;
+    }
+
     input.setControlMode('foot');
-    // The contextual action stays hidden until there is something to use.
+    // The contextual actions stay hidden until there is something to use.
     input.setEnterVisible(Boolean(this.currentInteraction) || this.inside);
+    const vehicle = this.currentInteraction?.vehicle;
+    input.setPassengerVisible(Boolean(vehicle?.access?.seats?.length));
   }
 
   private updateClock(): void {
@@ -6511,9 +6811,14 @@ export class Game {
           promptText = `B  BOARD TRAIN · ₦${TRAIN_FARE}`;
         } else if (interaction.kind === 'armour') {
           promptText = 'B  TAKE ARMOUR VEST';
+        } else if (interaction.kind === 'checkpoint' && interaction.checkpoint) {
+          promptText = `B  TALK TO ${interaction.checkpoint.label}`;
         } else if (interaction.kind === 'vehicle' && interaction.vehicle?.access) {
           const hijack = this.traffic.contains(interaction.vehicle);
-          promptText = `B  ${hijack ? 'HIJACK' : 'ENTER'} THE ${interaction.vehicle.access.label}`;
+          const board = interaction.vehicle.access.seats?.length
+            ? ' · V BOARD AS PASSENGER'
+            : '';
+          promptText = `B  ${hijack ? 'HIJACK' : 'ENTER'} THE ${interaction.vehicle.access.label}${board}`;
         }
       }
     }

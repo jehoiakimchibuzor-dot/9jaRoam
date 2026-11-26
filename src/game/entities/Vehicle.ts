@@ -10,6 +10,12 @@ export interface VehicleAccess {
   seat: THREE.Vector3;
   interactionRange: number;
   cameraHeight: number;
+  /** Local-space boarding point for passengers, same convention as `entry`. */
+  passengerEntry?: THREE.Vector3;
+  /** Prompt shown when boarding this rig as a passenger. */
+  passengerLabel?: string;
+  /** Local-space passenger seats, same convention as `seat` (driver excluded). */
+  seats?: THREE.Vector3[];
 }
 
 export interface VehicleRig {
@@ -540,6 +546,10 @@ function scaleVehicle(rig: VehicleRig, factor: number): void {
   if (rig.access) {
     rig.access.entry.multiplyScalar(factor);
     rig.access.seat.multiplyScalar(factor);
+    rig.access.passengerEntry?.multiplyScalar(factor);
+    if (rig.access.seats) {
+      for (const seat of rig.access.seats) seat.multiplyScalar(factor);
+    }
     rig.access.cameraHeight *= factor;
     rig.access.interactionRange *= factor;
   }
@@ -584,15 +594,17 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
 
   const label = rig.access?.label ?? '';
   const isAircraft = rig.kind === 'plane' || rig.kind === 'helicopter';
-  // The airliner is a 35-40 m wide-body, not a business jet. Its footprint,
-  // wheel size, boarding point and camera height all scale with the shell so
-  // the runway, hangar and player entry still line up.
+  // The airliner is a full-size ~71 m long / ~64 m span wide-body, not a
+  // business jet. Its footprint, wheel size, boarding point and camera height
+  // all scale with the shell so the runway, hangar and player entry line up.
+  // Camera height and interaction range are tuned at the access definition so
+  // their scaled values stay usable instead of towering over the fuselage.
   const isAirliner = rig.kind === 'plane' && label === 'JET';
   // Deliberately generous this time: the previous 1.08-1.3 bump was too subtle
   // on a phone. Cars now read as full-sized, and the biker is clearly a rider
   // instead of a doll. Danfo stays smallest because it already overflows bays.
   const factor =
-    isAirliner ? 2.25 :
+    isAirliner ? 4.3 :
     isAircraft ? 1.08 :
     label === 'OKADA' ? 1.5 :
     label === 'KEKE' ? 1.25 :
@@ -701,6 +713,23 @@ export function setVehicleNightLighting(
   // every car on the road reads as having its headlights on at night.
   const beams = rig.group.userData.headlightBeams as THREE.Mesh | undefined;
   if (beams) beams.visible = enabled && !illuminateRoad;
+}
+
+/**
+ * Toggles the people inside a rig. Passenger meshes are optional: rigs without
+ * them simply show/hide the driver, so callers can use one API for every vehicle.
+ */
+export function setVehicleCrewVisible(
+  rig: VehicleRig,
+  driverVisible: boolean,
+  passengerCount = 0
+): void {
+  if (rig.driver) rig.driver.visible = driverVisible;
+  const passengers = rig.group.userData.passengers as THREE.Group[] | undefined;
+  if (!passengers) return;
+  for (let i = 0; i < passengers.length; i += 1) {
+    passengers[i].visible = i < passengerCount;
+  }
 }
 
 function buildDriver(helmetColor?: number, bike = false): THREE.Group {
@@ -830,6 +859,26 @@ function buildDriver(helmetColor?: number, bike = false): THREE.Group {
   return driver;
 }
 
+/**
+ * A couple of low-cost cabin bodies for the roomy rigs. They are added after
+ * finishVehicle so mergeVehicleShell cannot bake them into the body panels;
+ * mergeDriverGroup still collapses each body into a single draw call. The
+ * group-level scale from finishVehicle applies to these offsets as well, so
+ * they use the same local coordinates as the rest of the rig.
+ */
+function addCabinPassengers(rig: VehicleRig, positions: THREE.Vector3[]): void {
+  const passengers: THREE.Group[] = [];
+  for (const position of positions) {
+    const passenger = buildDriver();
+    passenger.position.copy(position);
+    mergeDriverGroup(passenger);
+    passenger.visible = false;
+    rig.group.add(passenger);
+    passengers.push(passenger);
+  }
+  rig.group.userData.passengers = passengers;
+}
+
 export function createDanfo(color = 0xd08a25): VehicleRig {
   const group = new THREE.Group();
   const dark = 0x1b1d20;
@@ -943,7 +992,7 @@ export function createDanfo(color = 0xd08a25): VehicleRig {
     0.32
   );
 
-  return finishVehicle({
+  const rig = finishVehicle({
     group,
     steerPivots: wheels.steerPivots,
     spinners: wheels.spinners,
@@ -960,9 +1009,22 @@ export function createDanfo(color = 0xd08a25): VehicleRig {
       entry: new THREE.Vector3(1.72, 0, 1.35),
       seat: new THREE.Vector3(0.68, 0, 1.55),
       interactionRange: 2.9,
-      cameraHeight: 2.0
+      cameraHeight: 2.0,
+      passengerEntry: new THREE.Vector3(1.72, 0, -0.5),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(-0.68, 0, 1.55),
+        new THREE.Vector3(-0.7, 0, 0.5),
+        new THREE.Vector3(0.7, 0, 0.5),
+        new THREE.Vector3(-0.7, 0, -0.6)
+      ]
     }
   });
+  addCabinPassengers(rig, [
+    new THREE.Vector3(-0.68, 1.0, 1.55),
+    new THREE.Vector3(-0.7, 1.0, 0.5)
+  ]);
+  return rig;
 }
 
 export function createSedan(color = 0x2f5d9e, police = false, luxury = false): VehicleRig {
@@ -1098,7 +1160,14 @@ export function createSedan(color = 0x2f5d9e, police = false, luxury = false): V
           entry: new THREE.Vector3(1.32, 0, 0.2),
           seat: new THREE.Vector3(0.45, 0, 0.1),
           interactionRange: 2.7,
-          cameraHeight: 1.55
+          cameraHeight: 1.55,
+          passengerEntry: new THREE.Vector3(1.32, 0, -0.85),
+          passengerLabel: 'PASSENGER',
+          seats: [
+            new THREE.Vector3(-0.45, 0, 0.1),
+            new THREE.Vector3(-0.45, 0, -0.85),
+            new THREE.Vector3(0.45, 0, -0.85)
+          ]
         }
   });
 }
@@ -1161,7 +1230,13 @@ export function createKeke(): VehicleRig {
       entry: new THREE.Vector3(-1.08, 0, 0.05),
       seat: new THREE.Vector3(0, 0, 0),
       interactionRange: 2.45,
-      cameraHeight: 1.3
+      cameraHeight: 1.3,
+      passengerEntry: new THREE.Vector3(-1.08, 0, -0.35),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(-0.42, 0, -0.35),
+        new THREE.Vector3(0.42, 0, -0.35)
+      ]
     }
   });
 }
@@ -1243,7 +1318,13 @@ export function createBike(color = 0xc23b2e): VehicleRig {
       entry: new THREE.Vector3(-0.95, 0, 0),
       seat: new THREE.Vector3(0, 0.3, -0.38),
       interactionRange: 2.3,
-      cameraHeight: 1.35
+      cameraHeight: 1.35,
+      passengerEntry: new THREE.Vector3(-0.95, 0, -0.8),
+      passengerLabel: 'PILLION',
+      seats: [
+        new THREE.Vector3(0, 0.3, -0.72),
+        new THREE.Vector3(0, 0.3, -0.95)
+      ]
     }
   });
 }
@@ -1329,7 +1410,14 @@ export function createSportCar(color = 0xe03a2f): VehicleRig {
       entry: new THREE.Vector3(1.38, 0, 0.1),
       seat: new THREE.Vector3(0.45, 0, 0.05),
       interactionRange: 2.7,
-      cameraHeight: 1.4
+      cameraHeight: 1.4,
+      passengerEntry: new THREE.Vector3(1.38, 0, -0.35),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(-0.45, 0, 0.05),
+        new THREE.Vector3(-0.38, 0, -0.82),
+        new THREE.Vector3(0.38, 0, -0.82)
+      ]
     }
   });
 }
@@ -1427,7 +1515,14 @@ export function createAzureGTCar(color = 0x1e6fd8): VehicleRig {
       entry: new THREE.Vector3(1.4, 0, 0.05),
       seat: new THREE.Vector3(0.44, 0, -0.1),
       interactionRange: 2.7,
-      cameraHeight: 1.35
+      cameraHeight: 1.35,
+      passengerEntry: new THREE.Vector3(1.4, 0, -0.45),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(-0.44, 0, -0.1),
+        new THREE.Vector3(-0.38, 0, -0.95),
+        new THREE.Vector3(0.38, 0, -0.95)
+      ]
     }
   });
 }
@@ -1765,7 +1860,7 @@ export function createShamalJet(color = 0x1d5fa8): VehicleRig {
   driver.position.set(0, 0.95, 5.6);
   group.add(driver);
 
-  return finishVehicle({
+  const rig = finishVehicle({
     group,
     steerPivots: [...noseGear.steerPivots],
     spinners: [...main.spinners, ...noseGear.spinners],
@@ -1785,10 +1880,29 @@ export function createShamalJet(color = 0x1d5fa8): VehicleRig {
       label: 'JET',
       entry: new THREE.Vector3(-2.6, 0, 4.2),
       seat: new THREE.Vector3(0, 0, 5.4),
-      interactionRange: 5.6,
-      cameraHeight: 3.6
+      // Pre-scale values: the 4.3x airliner scale brings these to ~11.2 m and
+      // ~15.1 m, instead of the unusable 15+ m / 24 m of the old straight scale.
+      interactionRange: 3.5,
+      cameraHeight: 2.6,
+      passengerEntry: new THREE.Vector3(-2.6, 0, 2.9),
+      passengerLabel: 'CABIN PASSENGER',
+      seats: [
+        new THREE.Vector3(-0.55, 0, 3.8),
+        new THREE.Vector3(0.55, 0, 3.8),
+        new THREE.Vector3(-0.55, 0, 2.5),
+        new THREE.Vector3(0.55, 0, 2.5),
+        new THREE.Vector3(-0.55, 0, 1.2),
+        new THREE.Vector3(0.55, 0, 1.2),
+        new THREE.Vector3(-0.55, 0, -0.1),
+        new THREE.Vector3(0.55, 0, -0.1)
+      ]
     }
   });
+  addCabinPassengers(rig, [
+    new THREE.Vector3(-0.55, 1.0, 3.8),
+    new THREE.Vector3(0.55, 1.0, 3.8)
+  ]);
+  return rig;
 }
 
 export function createMaverickHelicopter(color = 0x2b4c3f): VehicleRig {
@@ -1983,7 +2097,14 @@ export function createMaverickHelicopter(color = 0x2b4c3f): VehicleRig {
       entry: new THREE.Vector3(-1.4, 0, 0.6),
       seat: new THREE.Vector3(-0.45, 0, 0.85),
       interactionRange: 3.8,
-      cameraHeight: 2.8
+      cameraHeight: 2.8,
+      passengerEntry: new THREE.Vector3(-1.4, 0, -0.35),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(0.45, 0, 0.85),
+        new THREE.Vector3(-0.45, 0, -0.35),
+        new THREE.Vector3(0.45, 0, -0.35)
+      ]
     }
   });
 }
@@ -2115,7 +2236,13 @@ export function createStuntPlane(color = 0xd43825): VehicleRig {
       entry: new THREE.Vector3(-2.6, 0, 0.5),
       seat: new THREE.Vector3(0, 0, 0.85),
       interactionRange: 4.2,
-      cameraHeight: 2.8
+      cameraHeight: 2.8,
+      passengerEntry: new THREE.Vector3(-2.6, 0, -0.2),
+      passengerLabel: 'PASSENGER',
+      seats: [
+        new THREE.Vector3(0, 0, -0.15),
+        new THREE.Vector3(0, 0, -0.95)
+      ]
     }
   });
   // Tail number, painted on the white cheatline like the reference aircraft.

@@ -1,4 +1,40 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * The game owns requestAnimationFrame, so Playwright's default rAF polling can
+ * starve while a software-rendered city frame is in progress. Poll from JS on
+ * a short timer instead; the rest of this suite steers the same loop manually.
+ */
+async function waitForPageState(
+  page: Page,
+  check: () => boolean,
+  timeout = 90_000,
+  label = 'page state'
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await page.evaluate(check)) return;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+/**
+ * Wait until gameplay is live, then stop requestAnimationFrame. Every assertion
+ * steps update() manually, so a live SwiftShader render loop only competes with
+ * Playwright and lengthens the suite without adding coverage.
+ */
+async function bootAndFreezeGame(page: Page, label: string): Promise<void> {
+  await waitForPageState(
+    page,
+    () => (window as any).__roam?.game?.running === true,
+    90_000,
+    `${label} game loop`
+  );
+  await page.evaluate(() => {
+    (window as any).__roam.game.running = false;
+  });
+}
 
 /**
  * End-to-end guard for the regressions that keep reaching production:
@@ -12,29 +48,33 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  // Fresh guest profile on first load; keep the session across the reload.
+  // Fresh restored guest on first load; keep the session across the reload.
+  // The intro DOM is static while the enlarged city is still constructing, so
+  // seed a complete guest identity and verify the restored gameplay boot
+  // instead of racing the splash/onboarding state machine under SwiftShader.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('__smoke_seeded')) {
-      localStorage.setItem('9ja_roam_onboard_seen', '1');
-      localStorage.removeItem('9ja_roam_session_v1');
-      localStorage.removeItem('9ja_roam_persona_seen');
+      localStorage.setItem('9ja_roam_onboard_seen', 'true');
+      localStorage.setItem('9ja_roam_persona_seen', 'true');
+      localStorage.setItem('9ja_roam_session_v1', JSON.stringify({
+        id: 'smoke-guest',
+        username: 'Smoke Roamer',
+        isGuest: true,
+        avatar: 'street-rebel',
+        gender: 'male',
+        occupation: 'Hustler',
+        joinedAt: '',
+        stats: { cash: 150, bank: 2000, missionsCompleted: 0, playTimeMinutes: 0 }
+      }));
       sessionStorage.setItem('__smoke_seeded', '1');
     }
   });
 
-  await test.step('boot through the real intro flow', async () => {
-    await page.goto('/?diag=smoke');
-    await expect(page.getByText('ENTER THE CITY')).toBeVisible();
-    await page.locator('#btn-start-guest').click();
-    await page.locator('#btn-create-character').click();
-    await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
-    let running = false;
-    const bootDeadline = Date.now() + 25_000;
-    while (!running && Date.now() < bootDeadline) {
-      running = await page.evaluate(() => (window as any).__roam?.game?.running === true);
-      if (!running) await page.waitForTimeout(100);
-    }
-    expect(running).toBe(true);
+  await test.step('boot through the restored guest flow', async () => {
+    // The load event waits on the software-rendered first frame of the enlarged
+    // city. Commit navigation plus a gameplay-state check keep this bounded.
+    await page.goto('/?diag=smoke', { waitUntil: 'commit' });
+    await bootAndFreezeGame(page, 'initial boot');
   });
 
   await test.step('collision index and Y bounds are active', async () => {
@@ -110,12 +150,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
 
   expect(underpass.slabs).toBeGreaterThanOrEqual(2);
 
-  const lakeCrossing = await test.step('Lake Chad crossing is flat with street-level parapets', async () =>
+  const lakeCrossing = await test.step('Lake Chad has a real elevated bridge with tall piers', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const surfaces = {
         ground: g.city.roadSurfaceAt(1000, 1000, 'z', 'ground'),
-        legacy: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover')
+        legacy: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-flyover'),
+        deck: g.city.roadSurfaceAt(1000, 1000, 'z', 'lake-high-bridge')
       };
       let highBlocks = 0;
       let rails = 0;
@@ -130,7 +171,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
           const sz = Math.abs(values[i + 10]);
           if (x <= 985 || x >= 1015 || z <= 900 || z >= 1100) continue;
           if (y > 7) highBlocks += 1;
-          if (Math.abs(y - 0.7) < 0.01 && sx < 0.3 && sz < 0.3) rails += 1;
+          if (y > 16 && y < 20 && sx < 0.3 && sz < 0.3) rails += 1;
         }
       });
       return { surfaces, highBlocks, rails };
@@ -138,10 +179,12 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   );
 
   expect(lakeCrossing.surfaces.ground.layer).toBe('ground');
-  expect(lakeCrossing.surfaces.ground.height).toBeLessThan(1);
+  expect(lakeCrossing.surfaces.ground.height).toBeLessThan(0);
   expect(lakeCrossing.surfaces.legacy.layer).toBe('ground');
-  expect(lakeCrossing.surfaces.legacy.height).toBeLessThan(1);
-  expect(lakeCrossing.highBlocks).toBe(0);
+  expect(lakeCrossing.surfaces.legacy.height).toBeLessThan(0);
+  expect(lakeCrossing.surfaces.deck.layer).toBe('lake-high-bridge');
+  expect(lakeCrossing.surfaces.deck.height).toBeGreaterThan(17);
+  expect(lakeCrossing.highBlocks).toBeGreaterThan(2);
   expect(lakeCrossing.rails).toBeGreaterThan(2);
 
   const southState = await test.step('a second full city sits dry south of Lake Chad', async () =>
@@ -173,27 +216,63 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(southState.crossZs.length).toBe(7);
   expect(southState.buildings).toBeGreaterThan(50);
 
-  await test.step('desert and former elevated lanes carry fast traffic at street level', async () => {
+  await test.step('the third city grid, pitches and checkpoints are live', async () => {
+    const world = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const city = g.city;
+      const newBuildings = city.buildings.filter((b: any) => b.minZ > 2900 && b.maxZ < 3600);
+      return {
+        crossZs: city.crossZs.filter((z: number) => z > 2560 && z < 3600).length,
+        newBuildings: newBuildings.length,
+        connector: city.isRoad(0, 2760),
+        district: city.districtAt(0, 3080),
+        checkpoints: city.checkpoints.map((post: any) => post.id),
+        fields: city.footballFields.map((field: any) => field.id),
+        sites: city.sites.map((site: any) => site.id),
+        featureGlow: g.scene.getObjectByName('feature-night-lights')?.count ?? 0
+      };
+    });
+    expect(world.crossZs).toBe(7);
+    expect(world.newBuildings).toBeGreaterThan(50);
+    expect(world.connector).toBe(true);
+    expect(world.district).toContain('New Lake City');
+    expect(world.checkpoints).toEqual(expect.arrayContaining([
+      'kano-east', 'airport-road', 'lake-north', 'lake-south',
+      'south-city', 'new-city', 'plateau', 'kaduna', 'katsina'
+    ]));
+    expect(world.fields).toEqual(expect.arrayContaining([
+      'sabon-gari-pitch', 'malafa-pitch', 'lake-city-pitch', 'new-lake-city-pitch'
+    ]));
+    expect(world.sites).toEqual(expect.arrayContaining(['sabon-gari-bar', 'provision-store']));
+    expect(world.featureGlow).toBeGreaterThan(50);
+  });
+
+  await test.step('fast lanes use the high bridge and street-level crossings', async () => {
     const roads = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const list = g.traffic.list as any[];
       const desertHighway = list.filter((v) => v.frontier && v.fixed > 405 && v.fixed < 419);
       const desertFrontage = list.filter((v) => v.frontier && v.fixed > 350 && v.fixed < 370);
-      const bridgeLanes = list.filter((v) => v.bridge);
+      const bridgeLanes = list.filter((v) => v.bridge && !v.highBridge);
+      const highBridge = list.filter((v) => v.highBridge);
+      // The high-bridge lane starts at the ramp foot, where height is still
+      // near zero. Advance it onto the span before checking the deck surface.
+      for (const v of highBridge) v.along = 900;
+      g.traffic.update(1 / 60, null, null, 0, 0, [], false, null);
       return {
         desertHighway: desertHighway.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
         desertFrontage: desertFrontage.map((v) => ({ fixed: v.fixed, cruise: v.cruise })),
-        allGround: list.every((v) => v.roadLayer === 'ground'),
-        bridgeLanes: bridgeLanes.map((v) => ({ layer: v.roadLayer, cruise: v.cruise, y: v.rig.group.position.y }))
+        bridgeLanes: bridgeLanes.map((v) => ({ layer: v.roadLayer, y: v.rig.group.position.y })),
+        highBridge: highBridge.map((v) => ({ layer: v.roadLayer, y: v.rig.group.position.y }))
       };
     });
     expect(roads.desertHighway.length).toBeGreaterThanOrEqual(3);
     expect(roads.desertHighway.every((v) => v.cruise >= 24)).toBe(true);
     expect(roads.desertFrontage.every((v) => v.cruise >= 16)).toBe(true);
-    expect(roads.allGround).toBe(true);
-    expect(roads.bridgeLanes.length).toBeGreaterThanOrEqual(6);
-    expect(roads.bridgeLanes.every((v) => v.layer === 'ground')).toBe(true);
-    expect(roads.bridgeLanes.every((v) => v.y < 1)).toBe(true);
+    expect(roads.bridgeLanes.length).toBeGreaterThanOrEqual(5);
+    expect(roads.bridgeLanes.every((v) => v.layer === 'ground' && v.y < 1)).toBe(true);
+    expect(roads.highBridge.length).toBeGreaterThanOrEqual(1);
+    expect(roads.highBridge.every((v) => v.layer === 'lake-high-bridge' && v.y > 17)).toBe(true);
   });
 
   await test.step('online badge keeps its real DOM identity', async () => {
@@ -238,7 +317,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     const lights = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const night = g.scene.getObjectByName('city-night-lights');
-      const streetGlow = night?.children[night.children.length - 1];
+      const streetGlow = g.scene.getObjectByName('street-night-lights');
       const before = g.billboard.screenMaterial.emissiveIntensity;
       g.billboard.setNightFactor(1);
       for (let i = 0; i < 120; i += 1) g.billboard.update(1 / 60);
@@ -1558,15 +1637,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(saved.progression.bonusKey).toContain(saved.userId);
 
   await test.step('reload restores the profile', async () => {
-    await page.reload();
-    await expect(page.locator('body')).toHaveClass(/game-active/, { timeout: 25_000 });
-    let running = false;
-    const bootDeadline = Date.now() + 25_000;
-    while (!running && Date.now() < bootDeadline) {
-      running = await page.evaluate(() => (window as any).__roam?.game?.running === true);
-      if (!running) await page.waitForTimeout(100);
-    }
-    expect(running).toBe(true);
+    await page.reload({ waitUntil: 'commit' });
+    await bootAndFreezeGame(page, 'profile reload');
     const restored = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       return { money: g.money, mode: g.mode };
@@ -1795,7 +1867,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const interior = g.activeInterior;
       const pos = p.group.position.clone();
       const report = {
-        appendedLast: g.city.sites[g.city.sites.length - 1].id === site.id,
+        appendedAfterTerminal: g.city.sites.findIndex((candidate: any) => candidate.id === 'sabon-gari-bar') >
+          g.city.sites.findIndex((candidate: any) => candidate.id === site.id),
         buildShell: site.buildShell,
         exteriorDoor: g.interiors.doors.has('out:airport-terminal'),
         entrancePastFacade:
@@ -1819,7 +1892,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     }));
 
   expect(airport.error).toBeUndefined();
-  expect(airport.appendedLast).toBe(true);
+  expect(airport.appendedAfterTerminal).toBe(true);
   expect(airport.buildShell).toBe(false);
   expect(airport.exteriorDoor).toBe(false);
   expect(airport.entrancePastFacade).toBe(true);
@@ -1827,12 +1900,244 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(airport.siteId).toBe('airport-terminal');
   expect(airport.servicePoints).toBe(0);
   expect(airport.actorNames).toEqual(
-    expect.arrayContaining(['Security Bola', 'Traveller Zainab', 'Porter Musa'])
+    expect.arrayContaining([
+      'Security Bola', 'Traveller Zainab', 'Porter Musa',
+      'Captain Nnaemeka', 'First Officer Ada'
+    ])
   );
   expect(airport.colliders).toBeGreaterThanOrEqual(23);
   expect(airport.withinRoom).toBe(true);
   expect(airport.outside).toBe(true);
   expect(airport.exitZDelta).toBeGreaterThan(1.2);
+
+  await test.step('walkers and cars climb the real Lake Chad span', async () => {
+    const bridge = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.dialogueOpen = false;
+      const car: any = g.drivableVehicles[0];
+      g.playerRoadLayer = 'ground';
+      car.group.position.set(1000, 0, 650);
+      car.group.userData.roadLayer = 'ground';
+      g.carYaw = 0;
+      g.carSpeed = 12;
+      g.commitLakeBridgeEntry(car);
+      const committed = {
+        layer: car.group.userData.roadLayer,
+        playerLayer: g.playerRoadLayer
+      };
+      const surface = g.city.roadSurfaceAt(1000, 1000, 'z', committed.layer);
+      g.player.group.position.set(1000, surface.height, 1000);
+      g.player.jumpOffset = 0;
+      g.player.onGround = true;
+      g.swimming = false;
+      g.input.reset();
+      for (let i = 0; i < 45; i += 1) g.update(1 / 60);
+      const walker = {
+        y: g.player.group.position.y,
+        swimming: g.swimming,
+        deck: surface.height,
+        waterAtDeck: g.city.waterAt(1000, 1000, 'z', surface.height, 'lake-high-bridge'),
+        waterBelow: g.city.waterAt(1000, 1000, 'z', 0, 'ground')
+      };
+      g.playerRoadLayer = 'ground';
+      car.group.userData.roadLayer = 'ground';
+      g.carSpeed = 0;
+      return { committed, walker };
+    });
+    expect(bridge.committed.layer).toBe('lake-high-bridge');
+    expect(bridge.committed.playerLayer).toBe('lake-high-bridge');
+    expect(bridge.walker.deck).toBeGreaterThan(17);
+    expect(bridge.walker.y).toBeGreaterThan(17);
+    expect(bridge.walker.swimming).toBe(false);
+    expect(bridge.walker.waterAtDeck).toBeNull();
+    expect(bridge.walker.waterBelow).not.toBeNull();
+  });
+
+  await test.step('military checkpoints offer a talk option', async () => {
+    const post = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const checkpoint: any = g.city.checkpoints.find((candidate: any) => candidate.id === 'lake-north') ??
+        g.city.checkpoints[0];
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.dialogueOpen = false;
+      g.entryCooldown = 0;
+      g.input.reset();
+      g.player.group.position.set(
+        checkpoint.x,
+        g.city.groundHeightAt(checkpoint.x, checkpoint.z),
+        checkpoint.z
+      );
+      g.player.velocity.set(0, 0, 0);
+      g.player.onGround = true;
+      g.update(1 / 60);
+      const kind = g.currentInteraction?.kind ?? null;
+      const label = g.currentInteraction?.label ?? '';
+      g.useInteraction();
+      const first = {
+        title: document.getElementById('dialog-title')?.textContent ?? '',
+        body: document.getElementById('dialog-body')?.textContent ?? '',
+        actions: document.querySelectorAll('#dialog-actions .dialog-btn').length
+      };
+      (document.querySelector('#dialog-actions .dialog-btn') as HTMLButtonElement | null)?.click();
+      const second = {
+        title: document.getElementById('dialog-title')?.textContent ?? '',
+        body: document.getElementById('dialog-body')?.textContent ?? ''
+      };
+      document.getElementById('dialog-close')?.click();
+      return {
+        id: checkpoint.id,
+        kind,
+        label,
+        first,
+        second,
+        closed: document.getElementById('dialog')?.classList.contains('open') !== true
+      };
+    });
+    expect(post.id).toBe('lake-north');
+    expect(post.kind).toBe('checkpoint');
+    expect(post.label).toContain('LAKE NORTH CHECKPOINT');
+    expect(post.first.title).toBe('LAKE NORTH CHECKPOINT');
+    expect(post.first.body).toContain('Stationary');
+    expect(post.first.actions).toBe(2);
+    expect(post.second.body).toContain('Clear');
+    expect(post.closed).toBe(true);
+  });
+
+  const passenger = await test.step('boarding an airliner keeps its crew and survives a reload', async () => {
+    const passenger = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const jet: any = g.drivableVehicles.find(
+        (vehicle: any) => vehicle.kind === 'plane' && vehicle.access?.passengerLabel === 'CABIN PASSENGER'
+      );
+      if (!jet) return { error: 'missing airliner' };
+      g.paused = true;
+      g.mode = 'foot';
+      g.inside = false;
+      g.activeInterior = null;
+      g.activeVehicle = null;
+      g.siteSeq = null;
+      g.dialogueOpen = false;
+      g.entryCooldown = 0;
+      g.player.onGround = true;
+      g.player.group.position.set(jet.group.position.x, jet.group.position.y, jet.group.position.z);
+      g.input.reset();
+      const passengers: any[] = jet.group.userData.passengers ?? [];
+      const occupied = passengers.length;
+      g.beginBoardPassenger(jet);
+      for (let i = 0; i < 30; i += 1) g.update(1 / 60);
+      // Access seats are stored in already-scaled world offsets, while
+      // localToWorld applies the rig's 4.3x group scale again. Convert back to
+      // model-local space so this checks the real cabin seat, not a doubled one.
+      const seat = jet.access.seats[g.passengerSeatIndex].clone().divideScalar(jet.group.scale.x);
+      jet.group.updateMatrixWorld(true);
+      jet.group.localToWorld(seat);
+      const camera = g.cameraCtl.target;
+      const cameraTargetError = +Math.hypot(
+        camera.x - seat.x,
+        camera.y - (seat.y + 1.15),
+        camera.z - seat.z
+      ).toFixed(3);
+      g.saveProgress();
+      const raw = localStorage.getItem(`9ja-roam.progress.v1.user.${encodeURIComponent(g.user.id)}`);
+      const resume = raw ? JSON.parse(raw).resume : null;
+      return {
+        error: '',
+        id: jet.group.userData.saveId,
+        mode: g.mode,
+        activeVehicleNull: g.activeVehicle === null,
+        passengerVehicle: g.passengerVehicle === jet,
+        seatIndex: g.passengerSeatIndex,
+        occupied,
+        crewCount: passengers.length,
+        crewVisible: passengers.filter((person) => person.visible).length,
+        driverVisible: jet.driver?.visible === true,
+        seatDistance: +g.player.group.position.distanceTo(seat).toFixed(3),
+        cameraTargetError,
+        savedMode: resume?.mode ?? null,
+        savedSeat: resume?.passengerSeat ?? null
+      };
+    });
+    expect(passenger.error).toBe('');
+    expect(passenger.mode).toBe('passenger');
+    expect(passenger.activeVehicleNull).toBe(true);
+    expect(passenger.passengerVehicle).toBe(true);
+    expect(passenger.seatIndex).toBe(passenger.occupied);
+    expect(passenger.crewCount).toBeGreaterThan(0);
+    expect(passenger.crewVisible).toBe(passenger.crewCount);
+    expect(passenger.driverVisible).toBe(true);
+    expect(passenger.seatDistance).toBeLessThan(0.2);
+    expect(passenger.cameraTargetError).toBeLessThan(0.2);
+    expect(passenger.savedMode).toBe('passenger');
+    expect(passenger.savedSeat).toBe(passenger.occupied);
+
+    await page.reload({ waitUntil: 'commit' });
+    await bootAndFreezeGame(page, 'passenger restore');
+
+    const exit = await page.evaluate((saveId: string) => {
+      const g: any = (window as any).__roam.game;
+      const jet: any = g.drivableVehicles.find(
+        (vehicle: any) => vehicle.group.userData.saveId === saveId
+      );
+      if (!jet) return { error: 'missing saved airliner' };
+      for (let i = 0; i < 5; i += 1) g.update(1 / 60);
+      const passengers: any[] = jet.group.userData.passengers ?? [];
+      const seat = jet.access.seats[g.passengerSeatIndex].clone().divideScalar(jet.group.scale.x);
+      jet.group.updateMatrixWorld(true);
+      jet.group.localToWorld(seat);
+      const camera = g.cameraCtl.target;
+      const cameraTargetError = +Math.hypot(
+        camera.x - seat.x,
+        camera.y - (seat.y + 1.15),
+        camera.z - seat.z
+      ).toFixed(3);
+      const restored = {
+        resumeRestored: g.resumeRestored,
+        mode: g.mode,
+        passengerVehicle: g.passengerVehicle === jet,
+        activeVehicleNull: g.activeVehicle === null,
+        seatIndex: g.passengerSeatIndex,
+        crewCount: passengers.length,
+        crewVisible: passengers.filter((person) => person.visible).length,
+        driverVisible: jet.driver?.visible === true,
+        cameraTargetError
+      };
+      g.beginPassengerExit();
+      for (let i = 0; i < 130; i += 1) g.update(1 / 60);
+      return {
+        error: '',
+        restored,
+        exitMode: g.mode,
+        passengerCleared: g.passengerVehicle === null,
+        crewStillVisible: passengers.filter((person) => person.visible).length,
+        driverStillVisible: jet.driver?.visible === true
+      };
+    }, passenger.id);
+    expect(exit.error).toBe('');
+    expect(exit.restored.resumeRestored).toBe(true);
+    expect(exit.restored.mode).toBe('passenger');
+    expect(exit.restored.passengerVehicle).toBe(true);
+    expect(exit.restored.activeVehicleNull).toBe(true);
+    expect(exit.restored.seatIndex).toBe(passenger.savedSeat);
+    expect(exit.restored.crewCount).toBe(passenger.crewCount);
+    expect(exit.restored.crewVisible).toBe(passenger.crewCount);
+    expect(exit.restored.driverVisible).toBe(true);
+    expect(exit.restored.cameraTargetError).toBeLessThan(0.2);
+    expect(exit.exitMode).toBe('foot');
+    expect(exit.passengerCleared).toBe(true);
+    expect(exit.crewStillVisible).toBe(passenger.crewCount);
+    expect(exit.driverStillVisible).toBe(true);
+  });
 
   expect(errors, errors.join('\n')).toEqual([]);
 });

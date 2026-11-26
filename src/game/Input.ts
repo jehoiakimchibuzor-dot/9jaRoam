@@ -1,4 +1,4 @@
-export type ControlMode = 'foot' | 'car' | 'heli' | 'plane' | 'fall';
+export type ControlMode = 'foot' | 'car' | 'passenger' | 'heli' | 'plane' | 'fall';
 
 export interface InputState {
   moveX: number;
@@ -6,6 +6,8 @@ export interface InputState {
   aHeld: boolean;
   aPressed: boolean;
   bPressed: boolean;
+  /** Board the nearby vehicle as a passenger instead of taking the driver seat. */
+  passengerPressed: boolean;
   cPressed: boolean;
   cHeld: boolean;
   dPressed: boolean;
@@ -47,6 +49,7 @@ const ICON = {
   jump: '<path d="M12 20V6"/><path d="M6 12l6-6 6 6"/><path d="M5 21h14"/>',
   car: '<path d="M4 15l1.6-4.2A2 2 0 0 1 7.5 9h9a2 2 0 0 1 1.9 1.8L20 15"/><path d="M3 15h18v4h-3"/><circle cx="7" cy="17.5" r="1.5"/><circle cx="17" cy="17.5" r="1.5"/>',
   hand: '<path d="M9 11V5a2 2 0 1 1 4 0v5"/><path d="M13 10V4a2 2 0 1 1 4 0v7"/><path d="M17 11V7a2 2 0 1 1 4 0v8a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3l-2.3-4a2 2 0 0 1 3.4-2l1.1 2"/>',
+  passenger: '<path d="M7 4v8a2 2 0 0 0 2 2h9"/><path d="M7 9h4a2 2 0 0 1 2 2v6"/><path d="M18 14v5"/><circle cx="10" cy="3" r="2"/>',
   exit: '<path d="M14 4h5v16h-5"/><path d="M3 12h10"/><path d="M9 8l-4 4 4 4"/>',
   forward: '<path d="M4 12h14"/><path d="M12 6l6 6-6 6"/>',
   back: '<path d="M20 12H6"/><path d="M12 6l-6 6 6 6"/>',
@@ -82,6 +85,7 @@ export class Input {
     aHeld: false,
     aPressed: false,
     bPressed: false,
+    passengerPressed: false,
     cPressed: false,
     cHeld: false,
     dPressed: false,
@@ -235,6 +239,7 @@ export class Input {
     const titles: Record<ControlMode, [string, string]> = {
       foot: ['ON FOOT', 'Drag MOVE to walk · drag the open screen to look around'],
       car: ['DRIVING', 'Tap LEFT / RIGHT to steer · drag the open screen to look around'],
+      passenger: ['PASSENGER', 'Sit back and enjoy the ride · EXIT when you want to get out'],
       heli: ['HELICOPTER', 'Drag MOVE to fly and turn · drag the open screen to look around'],
       plane: ['AIRPLANE', 'Drag MOVE to fly and turn · drag the open screen to look around'],
       fall: ['FREE FALL', 'Drag MOVE to steer · open the CHUTE before you hit the ground']
@@ -244,6 +249,8 @@ export class Input {
 
     if (this.mode === 'car') {
       rows.push('<span class="help-key">LEFT / RIGHT</span><span class="help-desc">Steer the car</span>');
+    } else if (this.mode === 'passenger') {
+      rows.push('<span class="help-key">EXIT</span><span class="help-desc">Get out at your stop</span>');
     } else {
       rows.push(`<span class="help-key">MOVE</span><span class="help-desc">${this.mode === 'foot' ? 'Walk in any direction' : 'Steer'}</span>`);
     }
@@ -534,6 +541,12 @@ export class Input {
           }
         });
         this.setAction('a3', { icon: 'hand', label: 'Interact · enter vehicle', short: 'USE', down: () => (this.state.bPressed = true) });
+        this.setAction('a4', {
+          icon: 'passenger',
+          label: 'Board as passenger',
+          short: 'RIDE',
+          down: () => (this.state.passengerPressed = true)
+        });
         break;
 
       case 'car':
@@ -594,6 +607,16 @@ export class Input {
             this.refreshHeldFlags();
           }
         });
+        break;
+
+      case 'passenger':
+        this.setAction('primary', {
+          icon: 'passenger',
+          label: 'Passenger seat',
+          short: 'RIDE',
+          down: () => (this.state.aPressed = true)
+        });
+        this.setAction('a3', { icon: 'exit', label: 'Exit vehicle', short: 'EXIT', down: () => (this.state.bPressed = true) });
         break;
 
       case 'heli':
@@ -763,6 +786,7 @@ export class Input {
         if (!repeat) this.state.aPressed = true;
       }
       if (e.code === 'KeyE' && !repeat) this.state.bPressed = true;
+      if (e.code === 'KeyV' && !repeat) this.state.passengerPressed = true;
       if (e.code === 'Space' && !repeat) this.state.cPressed = true;
       if (e.code === 'KeyC' && !repeat) this.state.dPressed = true;
       if (e.code === 'KeyQ' && !repeat) this.state.ePressed = true;
@@ -880,6 +904,12 @@ export class Input {
     if (this.mode === 'foot') btn.classList.toggle('is-hidden', !visible);
   }
 
+  /** Hide/show the passenger-boarding button next to the enter button. */
+  setPassengerVisible(visible: boolean): void {
+    const btn = this.actionButtons.a4;
+    if (this.mode === 'foot') btn.classList.toggle('is-hidden', !visible);
+  }
+
   /** Reflect the equipped weapon on the top-right selector. */
   setWeaponState(name: string, armed: boolean): void {
     const label = armed ? `Weapon: ${name}` : 'Fists';
@@ -928,6 +958,12 @@ export class Input {
   consumeB(): boolean {
     const pressed = this.state.bPressed;
     this.state.bPressed = false;
+    return pressed;
+  }
+
+  consumePassenger(): boolean {
+    const pressed = this.state.passengerPressed;
+    this.state.passengerPressed = false;
     return pressed;
   }
 
@@ -981,6 +1017,7 @@ export class Input {
     this.state.aHeld = false;
     this.state.aPressed = false;
     this.state.bPressed = false;
+    this.state.passengerPressed = false;
     this.state.cPressed = false;
     this.state.dPressed = false;
     this.state.ePressed = false;

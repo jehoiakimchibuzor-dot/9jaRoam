@@ -109,6 +109,14 @@ test('parseSavedVehicleState keeps the vehicle identity and height fields', () =
   }
   assert.equal(
     parseSavedVehicleState({
+      position: { x: 0, y: 18.08, z: 1000 },
+      yaw: 0,
+      roadLayer: 'lake-high-bridge'
+    })?.roadLayer,
+    'lake-high-bridge'
+  );
+  assert.equal(
+    parseSavedVehicleState({
       position: { x: 0, y: 0, z: 0 },
       yaw: 0,
       roadLayer: 'flyover'

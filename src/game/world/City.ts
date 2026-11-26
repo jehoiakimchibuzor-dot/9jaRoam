@@ -74,6 +74,8 @@ export interface PropertyListing extends PropertyDefinition {
 export interface ScenicRoadLine {
   points: Array<[number, number]>;
   halfWidth: number;
+  /** Painted with the high-bridge palette on the map. */
+  elevated?: boolean;
 }
 
 export const PROPERTY_DEFINITIONS: PropertyDefinition[] = [
@@ -125,6 +127,27 @@ export interface TransitStop {
   label: string;
   x: number;
   z: number;
+}
+
+/** A roadside military post the player can stop at and talk through. */
+export interface Checkpoint {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  yaw: number;
+  /** Side of the road the booth sits on, used for the map marker. */
+  side: number;
+}
+
+/** A playable-looking neighbourhood pitch; no match logic, just a real place. */
+export interface FootballField {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
 }
 
 export interface RailStation {
@@ -180,6 +203,10 @@ export interface City {
   parkingSpaces: ParkingSpace[];
   crossZs: number[];
   sideRoads: number[];
+  /** Interactive military posts at the main city and state entrances. */
+  checkpoints: Checkpoint[];
+  /** Marked five-a-side/full pitches in the neighbourhoods and new states. */
+  footballFields: FootballField[];
   airportGate?: AirportGate;
   radarGroup?: THREE.Group;
   windsockGroup?: THREE.Group;
@@ -206,19 +233,28 @@ export interface City {
     x: number,
     z: number,
     axis: 'x' | 'z',
-    layer: RoadLayer
+    layer: RoadLayer,
+    referenceY?: number
   ): RoadSurfaceSample;
   districtAt(x: number, z: number): string;
 }
 
 export function constrainVehicleToBridge(
   position: THREE.Vector3,
-  _halfWidthX: number,
+  halfWidthX: number,
   halfWidthZ: number,
-  _layer: RoadLayer = 'ground'
+  layer: RoadLayer = 'ground'
 ): void {
-  // The layer argument is kept for callers using older saves. Every car now
-  // follows the ground-level route and uses the same rails as the street grid.
+  // Elevated Lake Chad traffic is held between the parapets; every legacy
+  // layer keeps the old ground-level street rails.
+  if (onLakeCrossing(position.x, position.z) && layer === 'lake-high-bridge') {
+    const limit = LAKE_FLYOVER_HALF_WIDTH - 0.15 - halfWidthX;
+    position.x = THREE.MathUtils.clamp(
+      position.x,
+      LAKE_FLYOVER_X - Math.max(0, limit),
+      LAKE_FLYOVER_X + Math.max(0, limit)
+    );
+  }
   if (
     position.x >= WEST_DISTRICT_MAX_X &&
     position.x <= WEST_SHORE_X &&
@@ -309,7 +345,7 @@ export const CROSS_ZS = [-488, -336, -180, -12, 128, 264, 412];
 // perimeter fence. Nothing else may be generated inside this circle.
 export const AIRPORT_X = 810;
 export const AIRPORT_Z = -200;
-export const AIRPORT_R = 260;
+export const AIRPORT_R = 320;
 /** Where the access road meets the perimeter: the north-west corner. */
 export const AIRPORT_GATE_ANGLE = Math.PI * 1.25;
 /** The cross street the airport access road branches off, at the east city edge. */
@@ -460,12 +496,16 @@ const MOUNTAIN_PASS_POINTS: Array<[number, number]> = [
 ];
 
 /**
- * Street level for every bridge route. The old elevated decks and ramps are
- * gone; the exported flyover/causeway names remain only so older saves and map
- * data keep referring to the same ground-level corridors.
+ * Most bridges stay at street level for save compatibility, but the Lake Chad
+ * crossing is now a real high bridge with ramps at both ends. Legacy layer
+ * names still resolve to the old flat route; only `lake-high-bridge` uses this
+ * deck.
  */
 const FLAT_BRIDGE_Y = 0.1;
-const LAKE_DECK_Y = FLAT_BRIDGE_Y;
+export const LAKE_HIGH_BRIDGE_DECK_Y = 18;
+const LAKE_DECK_Y = LAKE_HIGH_BRIDGE_DECK_Y;
+const LAKE_RAMP_IN_END_Z = 700;
+const LAKE_RAMP_OUT_START_Z = 1260;
 export const LAKE_FLYOVER_X = 1000;
 export const LAKE_FLYOVER_HALF_WIDTH = 7;
 export const LAKE_FLYOVER_START_Z = 620;
@@ -474,8 +514,19 @@ function onLakeCrossing(x: number, z: number): boolean {
   return Math.abs(x - LAKE_FLYOVER_X) <= LAKE_FLYOVER_HALF_WIDTH &&
     z >= LAKE_FLYOVER_START_Z && z <= LAKE_FLYOVER_END_Z;
 }
+/** Ramped deck profile of the high bridge over Lake Chad. */
+export function lakeHighBridgeHeightAt(_x: number, z: number): number {
+  if (z < LAKE_FLYOVER_START_Z || z > LAKE_FLYOVER_END_Z) return 0;
+  if (z <= LAKE_RAMP_IN_END_Z) {
+    return LAKE_DECK_Y * (z - LAKE_FLYOVER_START_Z) / (LAKE_RAMP_IN_END_Z - LAKE_FLYOVER_START_Z);
+  }
+  if (z >= LAKE_RAMP_OUT_START_Z) {
+    return LAKE_DECK_Y * (LAKE_FLYOVER_END_Z - z) / (LAKE_FLYOVER_END_Z - LAKE_RAMP_OUT_START_Z);
+  }
+  return LAKE_DECK_Y;
+}
 function lakeBridgeHeightAt(_x: number, z: number): number {
-  return z >= LAKE_FLYOVER_START_Z && z <= LAKE_FLYOVER_END_Z ? LAKE_DECK_Y : 0;
+  return lakeHighBridgeHeightAt(_x, z);
 }
 
 // ───────────────────────────────── South Lake State (duplicate city across Lake Chad)
@@ -488,12 +539,26 @@ export const SOUTH_CITY_MAX_Z = SOUTH_CITY_CENTER_Z + ROAD_LENGTH / 2;
 export const SOUTH_CROSS_ZS = CROSS_ZS.map((z) => z + SOUTH_CITY_CENTER_Z);
 export const SOUTH_STATE_MIN_X = -640;
 export const SOUTH_STATE_MAX_X = DESERT_HIGHWAY_END_X;
+/**
+ * The first duplicate stays at z=2000 for save compatibility. A second copy of
+ * the Kano grid sits further south; both reuse the same x roads, so no road
+ * width, map projection or saved coordinate meaning changes.
+ */
+export const EXTRA_CITY_CENTER_Z = 3080;
+export const DUPLICATE_CITY_CENTER_ZS = [SOUTH_CITY_CENTER_Z, EXTRA_CITY_CENTER_Z];
+export const ALL_DUPLICATE_CROSS_ZS = DUPLICATE_CITY_CENTER_ZS.flatMap((centre) =>
+  CROSS_ZS.map((z) => z + centre)
+);
 export const SOUTH_STATE_MIN_Z = LAKE_MAX_Z;
-export const SOUTH_STATE_MAX_Z = SOUTH_CITY_MAX_Z + 120;
+export const SOUTH_STATE_MAX_Z = EXTRA_CITY_CENTER_Z + ROAD_LENGTH / 2 + 120;
 export const SOUTH_CONNECTOR_HALF_WIDTH = 7;
 /** Flat shore road joining the Lake Chad crossing to the new city grid. */
 export const SOUTH_CONNECTOR_POINTS: Array<[number, number]> = [
   [1120, 1390], [1040, 1452], [920, 1482], [760, 1512], [600, 1512], [468, 1512]
+];
+/** Flat boulevard link between the two duplicated city grids. */
+export const INTERCITY_CONNECTOR_POINTS: Array<[number, number]> = [
+  [0, SOUTH_CITY_MAX_Z - 24], [0, EXTRA_CITY_CENTER_Z - ROAD_LENGTH / 2 + 24]
 ];
 
 export function inSouthState(x: number, z: number): boolean {
@@ -504,10 +569,20 @@ export function inSouthState(x: number, z: number): boolean {
 }
 
 export function inSouthCity(x: number, z: number): boolean {
-  return (
-    x >= -WORLD_HALF_X && x <= WORLD_HALF_X &&
-    z >= SOUTH_CITY_MIN_Z && z <= SOUTH_CITY_MAX_Z
+  if (x < -WORLD_HALF_X || x > WORLD_HALF_X) return false;
+  return DUPLICATE_CITY_CENTER_ZS.some((centre) =>
+    z >= centre - ROAD_LENGTH / 2 && z <= centre + ROAD_LENGTH / 2
   );
+}
+
+/** Centre line of the duplicated grid a point belongs to, if any. */
+export function duplicateCityCenterAt(x: number, z: number): number | null {
+  if (!inSouthCity(x, z)) return null;
+  let best = DUPLICATE_CITY_CENTER_ZS[0];
+  for (const centre of DUPLICATE_CITY_CENTER_ZS) {
+    if (Math.abs(z - centre) < Math.abs(z - best)) best = centre;
+  }
+  return best;
 }
 
 function scenicRoad(
@@ -529,6 +604,9 @@ function scenicRoad(
 const SOUTH_CONNECTOR_ROAD = scenicRoad(
   SOUTH_CONNECTOR_POINTS, SOUTH_CONNECTOR_HALF_WIDTH, () => 0
 );
+const INTERCITY_CONNECTOR_ROAD = scenicRoad(
+  INTERCITY_CONNECTOR_POINTS, ROAD_HALF, () => 0
+);
 
 const SCENIC_ROADS: ScenicRoad[] = [
   scenicRoad(MOUNTAIN_PASS_POINTS, 7, plateauHeightAt),
@@ -539,7 +617,8 @@ const SCENIC_ROADS: ScenicRoad[] = [
   ),
   scenicRoad([[1000, 1380], [1050, 1390], [1120, 1390]], LAKE_FLYOVER_HALF_WIDTH, () => 0),
   // Appended last: buildLakeCrossing still reads the fixed indices 1-3.
-  SOUTH_CONNECTOR_ROAD
+  SOUTH_CONNECTOR_ROAD,
+  INTERCITY_CONNECTOR_ROAD
 ];
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
@@ -586,6 +665,11 @@ export function scenicRoadHeightAt(
 /** True on the flat shore road between Lake Chad and the new city. */
 export function onSouthConnector(x: number, z: number): boolean {
   return scenicRoadHeightAt(x, z, [SOUTH_CONNECTOR_ROAD]) !== null;
+}
+
+/** True on the boulevard that joins the two duplicated grids. */
+export function onIntercityConnector(x: number, z: number): boolean {
+  return scenicRoadHeightAt(x, z, [INTERCITY_CONNECTOR_ROAD]) !== null;
 }
 
 // Ocean beyond the city edges.
@@ -703,14 +787,30 @@ function overlapsHighBridgeCorridor(
   );
 }
 
-function bridgeDeckYAt(_x: number, _z: number, _axis?: 'x' | 'z', _referenceY?: number): number {
-  return 0;
+/** Deck height used by walkers, or null when they are under/beside the span. */
+export function lakeHighBridgeWalkHeightAt(x: number, z: number, referenceY?: number): number | null {
+  if (!onLakeCrossing(x, z)) return null;
+  const deck = lakeHighBridgeHeightAt(x, z);
+  // Ground-level actors under the span stay on the water; only walkers already
+  // on a ramp or the deck itself climb. The ramp foot reads as height zero.
+  if (referenceY !== undefined && Math.abs(deck - referenceY) > 4) return null;
+  return deck;
+}
+
+function bridgeDeckYAt(x: number, z: number, _axis?: 'x' | 'z', referenceY?: number): number {
+  const deck = lakeHighBridgeWalkHeightAt(x, z, referenceY);
+  return deck ?? 0;
 }
 
 // --- Explicit road layers -------------------------------------------------
-// Only used to keep version 1 saves readable. The old elevated layers are
-// accepted on load but always resolve to street level now.
-export type RoadLayer = 'ground' | 'causeway' | 'high-bridge' | 'lake-flyover';
+// The four old names are kept only so version 1 saves stay readable and always
+// resolve to street level. `lake-high-bridge` is the one real elevated route.
+export type RoadLayer =
+  | 'ground'
+  | 'causeway'
+  | 'high-bridge'
+  | 'lake-flyover'
+  | 'lake-high-bridge';
 
 export interface RoadSurfaceSample {
   height: number;
@@ -718,32 +818,47 @@ export interface RoadSurfaceSample {
   onDeck: boolean;
 }
 
-/** Legacy flyover helper; the Lake Chad crossing is flat, so there is no deck. */
+/** Legacy flyover helper; old saves resolve to the old flat route. */
 export function lakeFlyoverHeightAt(_x: number, _z: number): number | null {
   return null;
 }
 
 /** Best guess for a restored vehicle that has no saved road-layer state. */
-export function inferRoadLayer(_x: number, _z: number, _referenceY: number): RoadLayer {
-  // Every drivable route is at street level now. Old saves may contain an
-  // elevated layer, but a restored car must always resolve back to ground.
+export function inferRoadLayer(
+  x: number,
+  z: number,
+  referenceY: number,
+  savedLayer?: RoadLayer
+): RoadLayer {
+  if (savedLayer === 'lake-high-bridge' && onLakeCrossing(x, z)) return 'lake-high-bridge';
+  if (onLakeCrossing(x, z) && referenceY > 4) return 'lake-high-bridge';
   return 'ground';
 }
 
-/** Resolve the street-level surface under a vehicle. */
+/** Layer-aware surface under a vehicle, with a real elevated Lake Chad deck. */
 export function resolveRoadSurface(
   x: number,
   z: number,
-  axis: 'x' | 'z',
+  _axis: 'x' | 'z',
   previousLayer: RoadLayer,
-  baseHeight: number
+  baseHeight: number,
+  referenceY?: number
 ): RoadSurfaceSample {
-  // All routes are street level. Ignore any committed legacy layer so saved
-  // cars cannot stay stranded on a deck that no longer exists.
-  void x;
-  void z;
-  void axis;
-  void previousLayer;
+  if (onLakeCrossing(x, z)) {
+    const deck = lakeHighBridgeHeightAt(x, z);
+    // Once a car commits at the ramp foot, keep the elevated layer even while
+    // the deck is still only a few centimetres above the surrounding ground.
+    if (previousLayer === 'lake-high-bridge') {
+      return { height: deck + 0.08, layer: 'lake-high-bridge', onDeck: deck > 0.5 };
+    }
+    if (
+      deck > 0.5 &&
+      referenceY !== undefined && Math.abs(deck - referenceY) <= 6
+    ) {
+      return { height: deck + 0.08, layer: 'lake-high-bridge', onDeck: true };
+    }
+  }
+  void _axis;
   return { height: baseHeight, layer: 'ground', onDeck: false };
 }
 
@@ -824,6 +939,10 @@ const beaconMatrices: THREE.Matrix4[] = [];
 // Street-lamp fixtures glow as one instanced batch inside the night group.
 // They are pure emissive geometry and never enter the point-light budget.
 const streetGlowMatrices: THREE.Matrix4[] = [];
+// Airport, club and shop lighting is also emissive-only: one per-instance
+// coloured mesh, never a fleet of PointLights on Android.
+const featureGlowMatrices: THREE.Matrix4[] = [];
+const featureGlowColors: number[] = [];
 
 /** White base material so per-instance colors can carry the real tint. */
 function batchMat(roughness: number): THREE.MeshStandardMaterial {
@@ -945,6 +1064,21 @@ function box(
     0,
     color
   );
+}
+
+/** Coloured night-only geometry, batched into one instanced mesh. */
+function addFeatureGlow(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  color: number,
+  ry = 0
+): void {
+  featureGlowMatrices.push(transform(x, y, z, w, h, d, 0, ry, 0));
+  featureGlowColors.push(color);
 }
 
 function addEmissiveLight(
@@ -1083,7 +1217,35 @@ function buildCityNightLights(parent: THREE.Group): THREE.Group {
     streetGlow.castShadow = false;
     streetGlow.receiveShadow = false;
     streetGlow.computeBoundingSphere();
+    streetGlow.name = 'street-night-lights';
     group.add(streetGlow);
+  }
+
+  if (featureGlowMatrices.length > 0) {
+    const features = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+      featureGlowMatrices.length
+    );
+    for (let i = 0; i < featureGlowMatrices.length; i += 1) {
+      features.setMatrixAt(i, featureGlowMatrices[i]);
+      features.setColorAt(i, scratchColor.setHex(featureGlowColors[i]));
+    }
+    features.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    features.instanceMatrix.needsUpdate = true;
+    if (features.instanceColor) features.instanceColor.needsUpdate = true;
+    features.castShadow = false;
+    features.receiveShadow = false;
+    features.computeBoundingSphere();
+    features.name = 'feature-night-lights';
+    group.add(features);
   }
 
   group.visible = false;
@@ -1430,10 +1592,12 @@ function addWindowLights(
   side: number,
   rnd: () => number
 ): void {
-  if (height < 12) return;
-  const bands = Math.max(1, Math.min(5, Math.floor((height - 2.5) / 3.0)));
+  if (height < 6) return;
+  const lowRise = height < 12;
+  const bands = lowRise ? 1 : Math.max(1, Math.min(5, Math.floor((height - 2.5) / 3.0)));
   const windowOn = (px: number, py: number, pz: number, ry: number): void => {
-    if (rnd() > 0.66) return;
+    // Shops and small flats only light a few rooms; towers stay much busier.
+    if (rnd() > (lowRise ? 0.32 : 0.66)) return;
     const color = WINDOW_LIGHT_COLORS[Math.floor(rnd() * WINDOW_LIGHT_COLORS.length)];
     windowLightMatrices.push(transform(px, py, pz, 0.78, 1.08, 1, 0, ry, 0));
     windowLightColors.push(color);
@@ -2158,9 +2322,9 @@ function isRoadAt(x: number, z: number, includeCauseway = true): boolean {
   }
   if (
     inSouthCity(x, z) &&
-    SOUTH_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)
+    ALL_DUPLICATE_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)
   ) return true;
-  if (onSouthConnector(x, z)) return true;
+  if (onSouthConnector(x, z) || onIntercityConnector(x, z)) return true;
   return includeCauseway && onCauseway(x, z);
 }
 
@@ -2497,9 +2661,9 @@ function buildLakeChad(group: THREE.Group, colliders: Collider[]): void {
 }
 
 /**
- * The Lake Chad crossing: a street-level road carried on short piers across
- * the inland sea. The old high ramps are gone; the route still joins the desert
- * highway to the shore town without lifting cars above the city.
+ * The Lake Chad crossing: a raised Onitsha-style bridge with approach ramps,
+ * tall piers and parapets. The flat shore connector remains unchanged so the
+ * second city is still reachable at street level from the east bank.
  */
 function buildLakeCrossing(group: THREE.Group): void {
   const x = 1000;
@@ -2546,22 +2710,30 @@ function buildLakeCrossing(group: THREE.Group): void {
     new THREE.PointsMaterial({ color: 0xf0e9d2, size: 0.5, sizeAttenuation: true })
   ));
 
-  // Piers every 70 m under the street-level span, plus continuous parapets.
-  for (let z = LAKE_MIN_Z + 30; z <= LAKE_MAX_Z - 30; z += 70) {
-    const y = lakeBridgeHeightAt(x, z);
+  // Tall Onitsha-style piers carry the deck above the inland sea. Each pier
+  // gets a wide cap so the span reads as a real high bridge from the water.
+  for (let z = LAKE_MIN_Z + 30; z <= LAKE_MAX_Z - 30; z += 85) {
+    const y = lakeHighBridgeHeightAt(x, z);
     if (y <= 0 || !inLakeChad(x, z)) continue;
-    box(0x9a9d9a, 0.95, 2.6, y - LAKE_BOTTOM_Y, 2.6, x, (y + LAKE_BOTTOM_Y) / 2, z);
-    box(0xb9bcb8, 0.95, 5.2, 0.5, 3.4, x, y - 0.4, z);
+    const height = y - LAKE_BOTTOM_Y;
+    box(0x9a9d9a, 0.95, 3.2, height, 3.2, x, (y + LAKE_BOTTOM_Y) / 2, z);
+    box(0xb9bcb8, 0.95, 7.2, 0.7, 4.4, x, y - 0.45, z);
+    for (const side of [-1, 1]) {
+      box(0x8f9490, 0.95, 1.1, height * 0.82, 1.1, x + side * 3.4,
+        (y + LAKE_BOTTOM_Y) / 2, z, { rz: side * 0.18 });
+    }
   }
+  // Parapets follow the ramp profile instead of sitting at one flat height.
   for (const side of [-1, 1]) {
     const railX = x + side * (LAKE_FLYOVER_HALF_WIDTH + 0.1);
-    for (let z = LAKE_FLYOVER_START_Z; z <= LAKE_FLYOVER_END_Z; z += 22) {
-      box(0xc4c2ba, 0.9, 0.24, 1.15, 0.24, railX, LAKE_DECK_Y + 0.6, z);
+    for (let z = LAKE_FLYOVER_START_Z; z <= LAKE_FLYOVER_END_Z; z += 20) {
+      const y = lakeHighBridgeHeightAt(x, z);
+      box(0xc4c2ba, 0.9, 0.24, 1.25, 0.24, railX, y + 0.72, z);
     }
   }
 
-  addSign(group, 'LAKE CHAD CROSSING', '#123a4a', '#ffe08a', x, LAKE_DECK_Y + 3.4,
-    LAKE_MIN_Z + 16, 0, 10);
+  addSign(group, 'LAKE CHAD HIGH BRIDGE', '#123a4a', '#ffe08a', x,
+    lakeHighBridgeHeightAt(x, LAKE_RAMP_IN_END_Z) + 4.2, LAKE_RAMP_IN_END_Z, 0, 11);
   addSign(group, 'MALAFA LAKE RESORT', '#123a4a', '#ffe08a', 1120, 4, 1388, 0, 9);
 }
 
@@ -2571,36 +2743,45 @@ function buildLakeCrossing(group: THREE.Group): void {
  * is shifted. That keeps roads, width lookups, collision indexing, minimap
  * projection and save coordinates compatible with the original city.
  */
-function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Collider[]): void {
-  const rnd = seededRandom(77200261);
+function buildSouthCity(
+  group: THREE.Group,
+  colliders: Collider[],
+  buildings: Collider[],
+  centreZ = SOUTH_CITY_CENTER_Z,
+  seed = 77200261
+): void {
+  const rnd = seededRandom(seed);
   const cityMinX = -WORLD_HALF_X;
   const cityMaxX = WORLD_HALF_X;
-  const minZ = SOUTH_CITY_MIN_Z;
-  const maxZ = SOUTH_CITY_MAX_Z;
-  const centreZ = SOUTH_CITY_CENTER_Z;
+  const minZ = centreZ - ROAD_LENGTH / 2;
+  const maxZ = centreZ + ROAD_LENGTH / 2;
+  const crossZs = CROSS_ZS.map((z) => z + centreZ);
 
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(
-      SOUTH_STATE_MAX_X - SOUTH_STATE_MIN_X,
-      SOUTH_STATE_MAX_Z - SOUTH_STATE_MIN_Z
-    ),
-    mat(0x71895b, 1)
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(
-    (SOUTH_STATE_MIN_X + SOUTH_STATE_MAX_X) / 2,
-    -0.04,
-    (SOUTH_STATE_MIN_Z + SOUTH_STATE_MAX_Z) / 2
-  );
-  ground.receiveShadow = true;
-  group.add(ground);
+  // One landmass under every duplicate; adding it per city would z-fight.
+  if (centreZ === SOUTH_CITY_CENTER_Z) {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(
+        SOUTH_STATE_MAX_X - SOUTH_STATE_MIN_X,
+        SOUTH_STATE_MAX_Z - SOUTH_STATE_MIN_Z
+      ),
+      mat(0x71895b, 1)
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(
+      (SOUTH_STATE_MIN_X + SOUTH_STATE_MAX_X) / 2,
+      -0.04,
+      (SOUTH_STATE_MIN_Z + SOUTH_STATE_MAX_Z) / 2
+    );
+    ground.receiveShadow = true;
+    group.add(ground);
+  }
 
   const nearSouthCross = (z: number, margin: number): boolean =>
-    SOUTH_CROSS_ZS.some((cz) => Math.abs(z - cz) < CROSS_HALF + margin);
+    crossZs.some((cz) => Math.abs(z - cz) < CROSS_HALF + margin);
   const edgeZSegments: Array<[number, number]> = [];
   {
     let start = minZ;
-    for (const cz of SOUTH_CROSS_ZS) {
+    for (const cz of crossZs) {
       const end = Math.max(start, cz - CROSS_HALF - 6.5);
       if (end - start > 1) edgeZSegments.push([start, end]);
       start = Math.max(start, cz + CROSS_HALF + 6.5);
@@ -2662,7 +2843,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
   // cross streets
   const crossSpan = cityMaxX - cityMinX;
   const crossMidX = (cityMinX + cityMaxX) / 2;
-  for (const cz of SOUTH_CROSS_ZS) {
+  for (const cz of crossZs) {
     box(0x3f4246, 1, crossSpan, 0.2, CROSS_HALF * 2, crossMidX, -0.1, cz);
     for (const dz of [-0.22, 0.22]) {
       box(0xe6c445, 0.95, crossSpan, 0.012, 0.12, crossMidX, 0.013, cz + dz);
@@ -2725,7 +2906,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
     box(0x8f8879, 0.95, 0.4, 0.02, 12, -ROAD_HALF - 0.6, 0.185, slabZ);
     box(0x8f8879, 0.95, 0.4, 0.02, 12, ROAD_HALF + 0.6, 0.185, slabZ);
   }
-  const southZSegments = buildSegments(minZ, maxZ, SOUTH_CROSS_ZS);
+  const southZSegments = buildSegments(minZ, maxZ, crossZs);
   for (const sx of SIDE_ROADS) {
     const halfWidth = roadHalfFor(sx);
     for (const [z0, z1] of southZSegments) {
@@ -2758,7 +2939,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
     gap: number,
     maxWidth = 14
   ): void => {
-    for (const [from, to] of buildSegments(minZ, maxZ, SOUTH_CROSS_ZS, CROSS_HALF + 13)) {
+    for (const [from, to] of buildSegments(minZ, maxZ, crossZs, CROSS_HALF + 13)) {
       let z = from + 0.8;
       while (z < to - minDepth - 0.8) {
         const depth = minDepth + rnd() * (maxDepth - minDepth);
@@ -2779,7 +2960,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
             trim: trims[Math.floor(rnd() * trims.length)],
             side,
             style: pickStyle(),
-            crossZs: SOUTH_CROSS_ZS
+            crossZs
           },
           rnd
         );
@@ -2797,7 +2978,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
     row(side, FAR_ROAD_X + FAR_HALF + 4, 8, 12, 5, 16, 2, 12);
   }
 
-  for (const cz of SOUTH_CROSS_ZS) {
+  for (const cz of crossZs) {
     for (const [x0, x1] of crossSidewalkSegments) {
       let x = x0 + 2;
       while (x < x1 - 2) {
@@ -2821,7 +3002,7 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
               trim: trims[Math.floor(rnd() * trims.length)],
               side: 0,
               style: pickStyle(),
-              crossZs: SOUTH_CROSS_ZS
+              crossZs
             },
             rnd
           );
@@ -2856,9 +3037,14 @@ function buildSouthCity(group: THREE.Group, colliders: Collider[], buildings: Co
     }
   }
 
-  addWelcomeGantry(group, 'WELCOME TO SOUTH LAKE STATE', 'LAKE CITY · TWIN OF KANO',
-    468, 1512, Math.PI / 2, 22);
-  addSign(group, 'LAKE CITY', '#173a2b', '#9ff0bc', 0, 8, minZ + 18, 0, 10);
+  if (centreZ === SOUTH_CITY_CENTER_Z) {
+    addWelcomeGantry(group, 'WELCOME TO SOUTH LAKE STATE', 'LAKE CITY · TWIN OF KANO',
+      468, 1512, Math.PI / 2, 22);
+    addSign(group, 'LAKE CITY', '#173a2b', '#9ff0bc', 0, 8, minZ + 18, 0, 10);
+  } else {
+    addWelcomeGantry(group, 'WELCOME TO NEW LAKE CITY', 'SECOND TWIN · KEEP LEFT',
+      468, EXTRA_CITY_CENTER_Z + CROSS_ZS[0], Math.PI / 2, 22);
+  }
 }
 
 /** Small villages and waystations that give the new states a sense of place. */
@@ -2894,12 +3080,98 @@ function buildStateSettlements(group: THREE.Group, colliders: Collider[]): void 
   }
 }
 
+/** Neighbourhood pitches are landmarks, not collision walls or mission logic. */
+export const FOOTBALL_FIELDS: FootballField[] = [
+  { id: 'sabon-gari-pitch', label: 'SABON GARI PITCH', x: -330, z: -118, width: 46, depth: 28 },
+  { id: 'malafa-pitch', label: 'MALALA BEACH PITCH', x: 1130, z: 1300, width: 50, depth: 30 },
+  { id: 'lake-city-pitch', label: 'LAKE CITY PITCH', x: -420, z: 1700, width: 54, depth: 32 },
+  { id: 'new-lake-city-pitch', label: 'NEW LAKE CITY PITCH', x: 620, z: 3150, width: 54, depth: 32 }
+];
+
+function buildFootballFields(group: THREE.Group): void {
+  for (const field of FOOTBALL_FIELDS) {
+    const y = terrainHeightAt(field.x, field.z);
+    box(0x3f7a45, 0.95, field.width, 0.06, field.depth,
+      field.x, y + 0.02, field.z, { cast: false });
+    // Touchlines, halfway line and two penalty boxes are all cheap box batches.
+    const edgeY = y + 0.075;
+    for (const side of [-1, 1]) {
+      box(0xe8e8dc, 0.95, field.width, 0.012, 0.18,
+        field.x, edgeY, field.z + side * field.depth / 2, { cast: false });
+      box(0xe8e8dc, 0.95, 0.18, 0.012, field.depth,
+        field.x + side * field.width / 2, edgeY, field.z, { cast: false });
+      // Goals sit behind the byline; no collider so a player can walk through.
+      const gx = field.x + side * (field.width / 2 + 1.5);
+      box(0xf0f0e8, 0.9, 0.2, 2.4, 0.2, gx, y + 1.2, field.z - 3.2);
+      box(0xf0f0e8, 0.9, 0.2, 2.4, 0.2, gx, y + 1.2, field.z + 3.2);
+      box(0xf0f0e8, 0.9, 0.2, 0.2, 6.6, gx, y + 2.4, field.z);
+    }
+    box(0xe8e8dc, 0.95, 0.18, 0.012, field.depth, field.x, edgeY, field.z, { cast: false });
+    for (const side of [-1, 1]) {
+      const lineX = field.x + side * (field.width / 2 - 8);
+      box(0xe8e8dc, 0.95, 0.18, 0.012, 14, lineX, edgeY, field.z - field.depth / 2 + 7);
+      box(0xe8e8dc, 0.95, 0.18, 0.012, 14, lineX, edgeY, field.z + field.depth / 2 - 7);
+    }
+    addSign(group, field.label, '#123d22', '#e9ffe6',
+      field.x, y + 4.4, field.z - field.depth / 2 - 4, 0, 8);
+    // Two floodlight masts are emissive-only at night, not extra PointLights.
+    for (const side of [-1, 1]) {
+      const lx = field.x + side * (field.width / 2 + 4);
+      const lz = field.z + side * (field.depth / 2 + 4);
+      box(0x59605f, 0.9, 0.35, 9, 0.35, lx, y + 4.5, lz);
+      addFeatureGlow(2.4, 0.4, 0.6, lx, y + 9.2, lz, 0xfff0c0);
+    }
+  }
+}
+
+/** Military posts at every main gate; interactive through the foot prompt. */
+export const CHECKPOINTS: Checkpoint[] = [
+  { id: 'kano-east', label: 'KANO EAST CHECKPOINT', x: DESERT_HIGHWAY_START_X + 24, z: DESERT_HIGHWAY_Z, yaw: -Math.PI / 2, side: 1 },
+  { id: 'airport-road', label: 'AIRPORT ROAD CHECKPOINT', x: WORLD_HALF_X - 12, z: AIRPORT_ACCESS_Z, yaw: -Math.PI / 2, side: -1 },
+  { id: 'lake-north', label: 'LAKE NORTH CHECKPOINT', x: LAKE_FLYOVER_X, z: LAKE_FLYOVER_START_Z - 32, yaw: 0, side: -1 },
+  { id: 'lake-south', label: 'LAKE SOUTH CHECKPOINT', x: LAKE_FLYOVER_X, z: LAKE_FLYOVER_END_Z + 32, yaw: 0, side: 1 },
+  { id: 'south-city', label: 'LAKE CITY CHECKPOINT', x: WORLD_HALF_X - 52, z: SOUTH_CONNECTOR_POINTS[SOUTH_CONNECTOR_POINTS.length - 1][1], yaw: -Math.PI / 2, side: -1 },
+  { id: 'new-city', label: 'NEW LAKE CITY CHECKPOINT', x: WORLD_HALF_X - 52, z: EXTRA_CITY_CENTER_Z + CROSS_ZS[4], yaw: -Math.PI / 2, side: 1 },
+  { id: 'plateau', label: 'PLATEAU STATE CHECKPOINT', x: PLATEAU_MIN_X + 40, z: PLATEAU_MIN_Z - 4, yaw: 0, side: -1 },
+  { id: 'kaduna', label: 'KADUNA STATE CHECKPOINT', x: SAVANNA_MIN_X + 36, z: 0, yaw: Math.PI / 2, side: 1 },
+  { id: 'katsina', label: 'KATSINA STATE CHECKPOINT', x: -300, z: DUNES_MIN_Z - 6, yaw: 0, side: -1 }
+];
+
+function buildCheckpoints(group: THREE.Group): void {
+  for (const checkpoint of CHECKPOINTS) {
+    const y = terrainHeightAt(checkpoint.x, checkpoint.z);
+    const lateralX = Math.cos(checkpoint.yaw);
+    const lateralZ = -Math.sin(checkpoint.yaw);
+    for (const side of [-1, 1]) {
+      const px = checkpoint.x + lateralX * side * 9;
+      const pz = checkpoint.z + lateralZ * side * 9;
+      // Low sandbag walls and a striped boom leave the driving lane open.
+      box(0x8f8668, 0.95, 8, 1.1, 1.1, px, y + 0.55, pz, { ry: checkpoint.yaw });
+      box(0xa89b73, 0.95, 8, 0.45, 1.3, px, y + 1.15, pz, { ry: checkpoint.yaw });
+      box(0xe8d34a, 0.9, 0.35, 1.9, 0.35, px - lateralX * side * 4.5,
+        y + 0.95, pz - lateralZ * side * 4.5);
+      box(0x2d3136, 0.9, 0.35, 1.9, 0.35, px - lateralX * side * 3.6,
+        y + 0.95, pz - lateralZ * side * 3.6);
+    }
+    const tentX = checkpoint.x + lateralX * checkpoint.side * 15;
+    const tentZ = checkpoint.z + lateralZ * checkpoint.side * 15;
+    box(0x4c5942, 0.9, 6, 2.6, 5, tentX, y + 1.3, tentZ, { ry: checkpoint.yaw });
+    box(0x6e7c58, 0.9, 7, 0.3, 6, tentX, y + 2.75, tentZ, { ry: checkpoint.yaw });
+    addSign(group, checkpoint.label, '#223a26', '#f3e2a6',
+      tentX, y + 4.1, tentZ, checkpoint.yaw - Math.PI / 2, 8.5);
+    addFeatureGlow(0.5, 0.5, 0.5, tentX - lateralX * checkpoint.side * 3.2,
+      y + 3.1, tentZ - lateralZ * checkpoint.side * 3.2, checkpoint.side > 0 ? 0x63ff9a : 0xff5a4a);
+  }
+}
+
 export function createCity(): City {
   batches.clear();
   windowLightMatrices.length = 0;
   windowLightColors.length = 0;
   beaconMatrices.length = 0;
   streetGlowMatrices.length = 0;
+  featureGlowMatrices.length = 0;
+  featureGlowColors.length = 0;
   const group = new THREE.Group();
   const colliders: Collider[] = [];
   const buildings: Collider[] = [];
@@ -2926,8 +3198,14 @@ export function createCity(): City {
     { name: 'club', id: 'club-velvet', label: 'VELVET ROOM', side: 1, z: 374, width: 14, depth: 11 },
     ...PROPERTY_DEFINITIONS.map((property) => property.zone),
     // Appended last so existing interior room coordinates stay stable in saves.
-    { name: 'shop', id: 'riverbend-offices', label: 'RIVERBEND OFFICES', side: -1, z: 300, width: 12, depth: 9 }
+    { name: 'shop', id: 'riverbend-offices', label: 'RIVERBEND OFFICES', side: -1, z: 300, width: 12, depth: 9 },
+    // Reserved footprints for the new Sabon Gari venues. Their CitySite entries
+    // are appended after the airport terminal below, so interior indices never
+    // move for existing saves.
+    { name: 'club', id: 'sabon-gari-bar', label: 'SABON GARI NIGHT SPOT', side: -1, z: -132, width: 12, depth: 10 },
+    { name: 'shop', id: 'provision-store', label: 'SABON GARI PROVISIONS', side: 1, z: -144, width: 12, depth: 9 }
   ];
+  const appendedSiteIds = new Set(['sabon-gari-bar', 'provision-store']);
 
   // Bank branches occupy real blocks, so keep the procedural rows clear of them.
   const bankZones: LandmarkZone[] = BANKS.map((bank) => ({
@@ -2953,7 +3231,7 @@ export function createCity(): City {
     fuel: { label: 'NATIONAL FUEL STATION', buildShell: true }
   };
 
-  const sites: CitySite[] = landmarks.map((zone) => {
+  const siteFromZone = (zone: LandmarkZone): CitySite => {
     const x = zone.side * (BUILD_LINE + zone.width / 2);
     const frontX = x - zone.side * (zone.width / 2);
     const meta = siteMeta[zone.name];
@@ -2971,7 +3249,10 @@ export function createCity(): City {
       facing: zone.side * (Math.PI / 2),
       buildShell: meta.buildShell
     };
-  });
+  };
+  const sites: CitySite[] = landmarks
+    .filter((zone) => !appendedSiteIds.has(zone.id ?? ''))
+    .map(siteFromZone);
   // Appended last so every existing hidden room keeps its save-stable index.
   // The terminal facade faces +Z, so its entrance sits just past the glass wall
   // and well clear of the airport approach road.
@@ -2979,16 +3260,21 @@ export function createCity(): City {
     id: 'airport-terminal',
     kind: 'shop',
     label: '9JA INTERNATIONAL TERMINAL',
-    x: AIRPORT_X + 130,
-    z: AIRPORT_Z - 130,
+    x: AIRPORT_X + 135,
+    z: AIRPORT_Z - 140,
     side: 0,
-    width: 120,
-    depth: 48,
-    entranceX: AIRPORT_X + 130,
-    entranceZ: AIRPORT_Z - 130 + 48 / 2 + 2.2,
+    width: 150,
+    depth: 60,
+    entranceX: AIRPORT_X + 135,
+    entranceZ: AIRPORT_Z - 140 + 60 / 2 + 2.2,
     facing: Math.PI,
     buildShell: false
   });
+  // New venues are appended AFTER the terminal so every old interior index
+  // (and therefore every version 1 save) keeps pointing at the same room.
+  for (const zone of landmarks.filter((candidate) => appendedSiteIds.has(candidate.id ?? ''))) {
+    sites.push(siteFromZone(zone));
+  }
   const properties: PropertyListing[] = PROPERTY_DEFINITIONS.map((definition) => {
     const site = sites.find((candidate) => candidate.id === definition.siteId);
     if (!site) throw new Error(`Missing site for property ${definition.siteId}`);
@@ -4882,11 +5168,58 @@ export function createCity(): City {
         counterColor: 0x180810,
         lightColor: 0xff4f8a
       }
+    },
+    {
+      id: 'sabon-gari-bar',
+      opts: {
+        wallColor: 0x4d5f4a,
+        trimColor: 0xf0b64a,
+        signBg: '#14220f',
+        signFg: '#ffe08a',
+        signText: 'SABON GARI NIGHT SPOT',
+        height: 9,
+        interiorColor: 0x263022,
+        counterColor: 0x151a12,
+        lightColor: 0x8dff9c
+      }
     }
   ];
   for (const club of clubZones) {
     const zone = landmarks.find((l) => l.id === club.id);
     if (zone) addEnterableLandmark(group, colliders, zone, club.opts);
+  }
+  // Disco beams spill out of every club at night. They are pure coloured
+  // geometry in the shared night batch, so the point-light budget is untouched.
+  for (const zone of landmarks.filter((l) => l.name === 'club')) {
+    const cx = zone.side * (BUILD_LINE + zone.width / 2);
+    const facadeX = cx - zone.side * (zone.width / 2 + 0.1);
+    const colors = [0xff3ea5, 0x33d6ff, 0xffd15c, 0x9b5cff];
+    for (let i = 0; i < colors.length; i += 1) {
+      const z = zone.z - zone.depth / 2 + (i + 0.5) * zone.depth / colors.length;
+      addFeatureGlow(0.28, 3.4, 0.28, facadeX, 3.4, z, colors[i]);
+      addFeatureGlow(1.1, 1.1, 0.12, facadeX - zone.side * 0.12, 1.2, z, colors[i]);
+    }
+  }
+  const provisionZone = landmarks.find((l) => l.id === 'provision-store');
+  if (provisionZone) {
+    addEnterableLandmark(group, colliders, provisionZone, {
+      wallColor: 0xc7a86e,
+      trimColor: 0x2f6f4a,
+      signBg: '#1d351f',
+      signFg: '#ffe9a8',
+      signText: 'SABON GARI PROVISIONS',
+      height: 8,
+      interiorColor: 0xb9a984,
+      counterColor: 0x6d5836,
+      lightColor: 0xffe4a6
+    });
+    const cx = provisionZone.side * (BUILD_LINE + provisionZone.width / 2);
+    for (let i = 0; i < 4; i += 1) {
+      const z = provisionZone.z - provisionZone.depth / 2 + (i + 0.5) * provisionZone.depth / 4;
+      addFeatureGlow(1.8, 0.6, 0.15,
+        cx - provisionZone.side * (provisionZone.width / 2 + 0.12),
+        3.2, z, 0xffe2a4);
+    }
   }
 
   // Banks with branded facades and ATM booths at the kerb.
@@ -5418,6 +5751,22 @@ export function createCity(): City {
       box(0xf0e6cf, 0.9, 3.2, 0.04, 10, apx, CENTRELINE_Y + 0.02, apz + i, { cast: false });
     }
 
+    // Night-only airfield lighting lives in the shared emissive batch. Real
+    // PointLights stay inside the global 4/6 budget used by the whole scene.
+    for (let i = -rwLen / 2 + 12; i <= rwLen / 2 - 12; i += 16) {
+      for (const side of [-1, 1]) {
+        addFeatureGlow(0.65, 0.22, 0.65,
+          apx + side * (rwW / 2 + 1.6), 0.55, apz + i, 0xfff2c8);
+      }
+    }
+    for (const end of [-1, 1]) {
+      const endZ = apz + end * (rwLen / 2 - 2);
+      for (let s = -rwW / 2 + 6; s <= rwW / 2 - 6; s += 12) {
+        addFeatureGlow(0.8, 0.22, 0.8, apx + s, 0.55, endZ,
+          end < 0 ? 0x67ff9c : 0xff5b4a);
+      }
+    }
+
     // Threshold edge lights
     for (let i = -rwLen / 2 + 12; i <= rwLen / 2 - 12; i += 18) {
       for (const side of [-1, 1]) {
@@ -5467,6 +5816,11 @@ export function createCity(): City {
       // keeps flipping to desert" look the field had.
       box(0x55595f, 0.9, 28, 0.18, len, t.x, 0.10, t.z, { cast: false });
       box(0xf5cd2e, 0.9, 1.4, 0.03, len, t.x, 0.22, t.z, { cast: false });
+      for (let z = t.z - len / 2 + 10; z <= t.z + len / 2 - 10; z += 26) {
+        for (const side of [-1, 1]) {
+          addFeatureGlow(0.45, 0.18, 0.45, t.x + side * 14, 0.42, z, 0x4aa8ff);
+        }
+      }
     }
     // Cross taxiways
     const cx = [apx - 90, apx - 10, apx + 10, apx + 60];
@@ -5480,11 +5834,11 @@ export function createCity(): City {
 
     // ------------------------------------------------------------------ Terminal 2: East Terminal
     {
-      const tw = 120, td = 48, th = 22;
+      const tw = 150, td = 60, th = 26;
       // East of the runway strip (x = apx ± 40) so the terminal does not stand
-      // on the active runway, still inside the perimeter.
-      const tx = apx + 130;
-      const tz = apz - 130;
+      // on the active runway, still inside the enlarged perimeter.
+      const tx = apx + 135;
+      const tz = apz - 140;
 
       // Base terminal concourse
       addBuilding(colliders, buildings, tx, tz, {
@@ -5533,6 +5887,13 @@ export function createCity(): City {
       box(0x707a82, 0.8, 5, 2.2, 4, tx + 12, th + 2.1, tz + 4);
       box(0xf0f0f0, 0.7, 3.6, 3.6, 3.6, tx + 18, th + 2.8, tz - 6);
       addEmissiveLight(group, 0.3, 0.8, 0.3, 0xff1100, 0xff0000, 3.0, tx, th + 3.0, tz);
+
+      // Warm curtain-wall wash and bright apron floods guide arrivals at night.
+      addFeatureGlow(tw - 8, 0.35, 0.25, tx, th - 1.4, tz + td / 2 + 0.65, 0xffd79a);
+      for (let m = -tw / 2 + 18; m <= tw / 2 - 18; m += 30) {
+        addFeatureGlow(0.5, 9, 0.5, tx + m, 4.5, tz + td / 2 + 5, 0xfff0c8);
+      }
+      addFeatureGlow(0.6, 1.2, 0.6, tx, th + 3.2, tz, 0xff2a1e);
     }
     // ------------------------------------------------------------------ Jet Garage (Hangar) with Catwalk
     // A large arcade-style hangar where aircraft are parked on a rotating carousel.
@@ -5646,6 +6007,10 @@ export function createCity(): City {
 
       // Top hazard beacon light on tower
       addEmissiveLight(group, 0.4, 1.0, 0.4, 0xff0000, 0xff0000, 4.0, tX, th + 9.2, tZ);
+      addFeatureGlow(0.9, 1.2, 0.9, tX, th + 9.2, tZ, 0xff3b2e);
+      for (const side of [-1, 1]) {
+        addFeatureGlow(0.7, 0.3, 0.7, tX + side * (tw / 2 + 1), th + 2.6, tZ, 0x8fe0ff);
+      }
 
       // Dynamic Windsock Pole
       windsockGroup.position.set(tX - 10, 0, tZ - 12);
@@ -5894,7 +6259,26 @@ export function createCity(): City {
   buildMountainPass(group, colliders);
   buildLakeChad(group, colliders);
   buildLakeCrossing(group);
-  buildSouthCity(group, colliders, buildings);
+  for (const [index, centre] of DUPLICATE_CITY_CENTER_ZS.entries()) {
+    buildSouthCity(group, colliders, buildings, centre, 77200261 + index * 9173);
+  }
+  // The second grid is reached by a straight boulevard continuation, drawn in
+  // the same instanced road batch so it adds no extra draw call.
+  {
+    const [fromX, fromZ] = INTERCITY_CONNECTOR_POINTS[0];
+    const [toX, toZ] = INTERCITY_CONNECTOR_POINTS[INTERCITY_CONNECTOR_POINTS.length - 1];
+    const length = Math.hypot(toX - fromX, toZ - fromZ);
+    const midX = (fromX + toX) / 2;
+    const midZ = (fromZ + toZ) / 2;
+    const yaw = -Math.atan2(toZ - fromZ, toX - fromX);
+    box(0x3f4246, 1, ROAD_HALF * 2, 0.2, length, midX, -0.1, midZ, { ry: yaw });
+    for (const offset of [-0.22, 0.22]) {
+      box(0xe6c445, 0.95, 0.12, 0.012, length,
+        midX + Math.cos(yaw) * offset, 0.013, midZ - Math.sin(yaw) * offset, { ry: yaw });
+    }
+  }
+  buildFootballFields(group);
+  buildCheckpoints(group);
   // State border gantries. The wide spans straddle the highways so they read
   // as proper welcome structures rather than floating sign boards.
   addWelcomeGantry(group, 'WELCOME TO PLATEAU STATE', 'HIGHLANDS · WATCH THE BENDS',
@@ -5962,6 +6346,8 @@ export function createCity(): City {
     { name: 'South Lake State', x: 0, z: SOUTH_CITY_CENTER_Z, radius: 420 },
     { name: 'Lake City', x: 0, z: SOUTH_CITY_CENTER_Z + 40, radius: 160 },
     { name: 'Malafo South', x: -300, z: SOUTH_CITY_CENTER_Z + 260, radius: 150 },
+    { name: 'New Lake City', x: 0, z: EXTRA_CITY_CENTER_Z, radius: 420 },
+    { name: 'New Lake City Centre', x: 0, z: EXTRA_CITY_CENTER_Z + 40, radius: 160 },
     { name: 'Kaduna State', x: -980, z: 0, radius: 340 },
     { name: 'Katsina State', x: -330, z: -1000, radius: 340 }
   ];
@@ -6011,9 +6397,9 @@ export function createCity(): City {
       (x >= SAVANNA_MIN_X && x <= SAVANNA_MAX_X && z >= SAVANNA_MIN_Z && z <= SAVANNA_MAX_Z) ||
       (x >= DUNES_MIN_X && x <= DUNES_MAX_X && z >= DUNES_MIN_Z && z <= DUNES_MAX_Z)
     ) return terrainHeightAt(x, z);
-    // Flat bridge corridors stay above the water even when scenic terrain
-    // heights are excluded for vehicle surface resolution.
-    if (onLakeCrossing(x, z)) return LAKE_DECK_Y + 0.08;
+    // Ground queries under the high bridge see lake bottom; vehicle surface
+    // queries add the deck back in resolveRoadSurface when the layer commits.
+    if (onLakeCrossing(x, z)) return LAKE_BOTTOM_Y;
     if (onCauseway(x, z)) return CAUSEWAY_DECK_Y + 0.08;
     if (inLakeChad(x, z)) return LAKE_BOTTOM_Y;
     if (onCrossBayBridge(x, z)) return 0.08;
@@ -6055,7 +6441,11 @@ export function createCity(): City {
     sites,
     properties,
     propertySigns,
-    scenicRoads: SCENIC_ROADS.map((road) => ({ points: road.points, halfWidth: road.halfWidth })),
+    scenicRoads: SCENIC_ROADS.map((road) => ({
+      points: road.points,
+      halfWidth: road.halfWidth,
+      elevated: road.heightAt === lakeBridgeHeightAt
+    })),
     districts,
     atms,
     posStands,
@@ -6065,8 +6455,10 @@ export function createCity(): City {
     ],
     railStations,
     parkingSpaces,
-    crossZs: [...CROSS_ZS, ...SOUTH_CROSS_ZS],
+    crossZs: [...CROSS_ZS, ...ALL_DUPLICATE_CROSS_ZS],
     sideRoads: SIDE_ROADS,
+    checkpoints: CHECKPOINTS,
+    footballFields: FOOTBALL_FIELDS,
     airportGate,
     radarGroup,
     windsockGroup,
@@ -6081,13 +6473,18 @@ export function createCity(): City {
       x: number,
       z: number,
       _axis?: 'x' | 'z',
-      _referenceY?: number,
-      _layer?: RoadLayer
+      referenceY?: number,
+      layer?: RoadLayer
     ) => {
-      // The inland sea, and dry land of the new states, take priority over ocean.
-      // The lake crossing is a real road at street level; only open water
-      // outside its ribbon stays impassable.
-      if (inLakeChad(x, z)) return onLakeCrossing(x, z) ? null : LAKE_SURFACE_Y;
+      // The inland sea stays water under the high bridge; only traffic on the
+      // deck or ramps is treated as dry land. The newer south state is dry.
+      if (inLakeChad(x, z)) {
+        const walkerDeck = lakeHighBridgeWalkHeightAt(x, z, referenceY);
+        // Riders keep the explicit layer all the way down the exit ramp;
+        // walkers follow the ramp height their feet are already standing on.
+        const onDeck = layer === 'lake-high-bridge' || walkerDeck !== null;
+        return onDeck ? null : LAKE_SURFACE_Y;
+      }
       if (
         inPlateau(x, z) ||
         (x >= SAVANNA_MIN_X && x <= SAVANNA_MAX_X && z >= SAVANNA_MIN_Z && z <= SAVANNA_MAX_Z) ||
@@ -6159,12 +6556,13 @@ export function createCity(): City {
     isRoad: isRoadAt,
     groundHeightAt: (x: number, z: number, axis?: 'x' | 'z', referenceY?: number) =>
       computeGroundHeight(x, z, axis, referenceY),
-    roadSurfaceAt: (x, z, axis, layer) => resolveRoadSurface(
+    roadSurfaceAt: (x, z, axis, layer, referenceY) => resolveRoadSurface(
       x,
       z,
       axis,
       layer,
-      computeGroundHeight(x, z, axis, undefined, true)
+      computeGroundHeight(x, z, axis, undefined, true),
+      referenceY
     ),
     deckHeightAt: bridgeDeckYAt,
     districtAt: (x: number, z: number) => {

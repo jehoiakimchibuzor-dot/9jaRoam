@@ -6,8 +6,9 @@ import { defineConfig } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
-  // The single smoke path now covers two full mission flows plus the original
-  // regression suite; give the software-rendered browser enough headroom.
+  // The single smoke path covers two mission flows, three cities and the
+  // original regression suite. The diag hook freezes rAF so SwiftShader does
+  // not starve Playwright; 8 minutes is ample headroom.
   timeout: 480_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

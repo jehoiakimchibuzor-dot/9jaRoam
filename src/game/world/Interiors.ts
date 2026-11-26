@@ -68,6 +68,11 @@ const ACTOR_RADIUS = 0.42;
 
 const materialCache = new Map<number, THREE.MeshStandardMaterial>();
 
+// Shared by every club's cheap ceiling rig: one instanced draw call per room,
+// with per-instance colours and no tone mapping so the cans read as neon.
+const DISCO_CAN_GEOMETRY = new THREE.BoxGeometry(0.42, 0.14, 0.42);
+const DISCO_CAN_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+
 function mat(color: number, roughness = 0.85): THREE.MeshStandardMaterial {
   let material = materialCache.get(color);
   if (!material) {
@@ -368,6 +373,22 @@ const AIRPORT_TERMINAL_CONFIG: SiteConfig = {
   signFg: '#8fd8ff'
 };
 
+// Sabon Gari bar keeps the club layout, actors and service; only the palette
+// changes so the appended site reads as a different venue.
+const SABON_GARI_BAR_CONFIG: SiteConfig = {
+  ...SITE_CONFIG.club,
+  wallColor: 0x43243a,
+  floorColor: 0x2b1b26,
+  accent: 0xffa63d,
+  signBg: '#3a1424',
+  signFg: '#ffcf6a'
+};
+
+// The provision store is an ordinary shop, including its 'shop' service point.
+const PROVISION_STORE_CONFIG: SiteConfig = {
+  ...SITE_CONFIG.shop
+};
+
 const HOUSE_CONFIGS: Record<string, SiteConfig> = {
   'house-maple': {
     height: 4.6, roomW: 12, roomD: 9,
@@ -404,6 +425,8 @@ function siteConfig(site: CitySite): SiteConfig {
   if (site.id === 'garage-lobby') return GARAGE_LOBBY_CONFIG;
   if (site.id === 'riverbend-offices') return COMPANY_OFFICE_CONFIG;
   if (site.id === 'airport-terminal') return AIRPORT_TERMINAL_CONFIG;
+  if (site.id === 'sabon-gari-bar') return SABON_GARI_BAR_CONFIG;
+  if (site.id === 'provision-store') return PROVISION_STORE_CONFIG;
   if (HOUSE_CONFIGS[site.id]) return HOUSE_CONFIGS[site.id];
   return SITE_CONFIG[site.kind];
 }
@@ -902,6 +925,37 @@ export class Interiors {
             [baseX - 9, -4.0],
             [baseX - 9, -1.5],
             [baseX - 11, -1.5]
+          ]
+        },
+        {
+          name: 'Captain Nnaemeka',
+          line: 'Cockpit is locked, but the terminal canteen dey open. Fly safe.',
+          shirt: 0x12375d,
+          pants: 0x10243a,
+          cap: true,
+          speed: 0.65,
+          start: [baseX + 3, -1.0],
+          path: [
+            [baseX + 3, -1.0],
+            [baseX + 6, -1.0],
+            [baseX + 6, 2.0],
+            [baseX + 3, 2.0]
+          ]
+        },
+        {
+          name: 'First Officer Ada',
+          line: 'We dey wait for the gate call. Documents all correct now.',
+          shirt: 0x1d5079,
+          pants: 0x16283a,
+          cap: true,
+          glasses: true,
+          speed: 0.7,
+          start: [baseX + 8, -4.0],
+          path: [
+            [baseX + 8, -4.0],
+            [baseX + 10, -4.0],
+            [baseX + 10, -1.5],
+            [baseX + 8, -1.5]
           ]
         }
       );
@@ -1666,6 +1720,38 @@ export class Interiors {
       }
       addBox(group, 0.5, 1.6, 0.5, 0x1a1420, baseX - roomW / 2 + 1.4, 0.8, -roomD / 2 + 1.4);
       addBox(group, 0.5, 1.6, 0.5, 0x1a1420, baseX + roomW / 2 - 1.4, 0.8, -roomD / 2 + 1.4);
+      // Cheap disco rig: four coloured cans in one instanced draw call. The
+      // nested group keeps the InstancedMesh out of mergeDirectMeshes, which
+      // only flattens direct Mesh children and would lose the instances.
+      const rig = new THREE.Group();
+      const cans = new THREE.InstancedMesh(DISCO_CAN_GEOMETRY, DISCO_CAN_MATERIAL, 4);
+      const matrix = new THREE.Matrix4();
+      const color = new THREE.Color();
+      const hues = [0xff4fa3, 0x4ad9ff, 0xffd24a, 0x9b6bff];
+      const spots: Array<[number, number, number]> = [
+        [baseX - roomW * 0.3, WALL_H - 0.32, -roomD * 0.28],
+        [baseX - roomW * 0.1, WALL_H - 0.32, roomD * 0.28],
+        [baseX + roomW * 0.12, WALL_H - 0.32, -roomD * 0.28],
+        [baseX + roomW * 0.3, WALL_H - 0.32, roomD * 0.28]
+      ];
+      for (let i = 0; i < spots.length; i += 1) {
+        const [x, y, z] = spots[i];
+        cans.setMatrixAt(i, matrix.makeTranslation(x, y, z));
+        cans.setColorAt(i, color.setHex(hues[i]));
+      }
+      cans.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      cans.instanceMatrix.needsUpdate = true;
+      if (cans.instanceColor) cans.instanceColor.needsUpdate = true;
+      cans.castShadow = false;
+      cans.receiveShadow = false;
+      cans.computeBoundingSphere();
+      rig.add(cans);
+      group.add(rig);
+      // Exactly one light pool per club; Game.ts's global point-light budget
+      // culls it alongside the other static interior lights.
+      const danceLight = new THREE.PointLight(cfg.accent, 6, 12, 2);
+      danceLight.position.set(baseX, WALL_H - 0.6, 0);
+      group.add(danceLight);
     } else if (kind === 'hotel') {
       const panelMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8 });
       const panelGeo = new THREE.BoxGeometry(2.6, 0.06, 1.2);

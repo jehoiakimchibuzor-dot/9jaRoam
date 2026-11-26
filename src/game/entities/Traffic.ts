@@ -28,6 +28,7 @@ import {
   DESERT_HIGHWAY_Z,
   HIGH_BRIDGE_EAST_END_X,
   HIGH_BRIDGE_WEST_END_X,
+  LAKE_FLYOVER_END_Z,
   LAKE_FLYOVER_X,
   LAKE_FLYOVER_START_Z,
   SIDE_HALF,
@@ -90,6 +91,8 @@ interface TrafficVehicle {
   frontier?: boolean;
   /** Flat bridge route that used to be an elevated deck. */
   bridge?: boolean;
+  /** Drives the elevated Lake Chad bridge. */
+  highBridge?: boolean;
   /** Recycles onto the duplicated city grid south of Lake Chad. */
   south?: boolean;
   /** Centre line of this road, used to mirror into the opposite lane on a U-turn. */
@@ -117,6 +120,12 @@ interface SpawnSpec {
   frontier?: boolean;
   /** Flat bridge lanes formerly carried an elevated layer; keep their traffic. */
   bridge?: boolean;
+  /** Spawns on the new raised Lake Chad deck. */
+  highBridge?: boolean;
+}
+
+function isHighBridgeLane(axis: Axis, fixed: number): boolean {
+  return axis === 'z' && Math.abs(fixed - LAKE_FLYOVER_X) < 1;
 }
 
 // --- Road geometry -------------------------------------------------------
@@ -175,7 +184,7 @@ function laneCenterFor(axis: Axis, fixed: number, frontier: boolean, south = fal
     }
     return nearestNumber(south ? SOUTH_CROSS_ZS : CROSS_ZS, fixed);
   }
-  return nearestNumber([0, CAUSEWAY_X, ...SIDE_ROADS], fixed);
+  return nearestNumber([0, CAUSEWAY_X, LAKE_FLYOVER_X, ...SIDE_ROADS], fixed);
 }
 
 // The fog starts at 85 m, so drawing traffic much beyond that is wasted work.
@@ -279,7 +288,7 @@ const SPAWNS: SpawnSpec[] = [
   { kind: 'luxury', color: LUXURY_COLORS[2], axis: 'x', fixed: CROSS_ZS[2] + CROSS_LANE, dir: 1, along: HIGH_BRIDGE_WEST_END_X + 3, cruise: 25, bridge: true },
   { kind: 'danfo', axis: 'x', fixed: CROSS_ZS[0] + CROSS_LANE, dir: 1, along: -411, cruise: 16, bridge: true },
   { kind: 'sedan', color: SEDAN_COLORS[3], axis: 'x', fixed: CROSS_ZS[6] - CROSS_LANE, dir: -1, along: -242, cruise: 20, bridge: true },
-  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 30, min: LAKE_FLYOVER_START_Z + 2, max: 1378, bridge: true },
+  { kind: 'sport', color: SPORT_COLORS[1], axis: 'z', fixed: LAKE_FLYOVER_X, dir: 1, along: LAKE_FLYOVER_START_Z + 2, cruise: 30, min: LAKE_FLYOVER_START_Z + 2, max: LAKE_FLYOVER_END_Z - 2, bridge: true, highBridge: true },
 
   // West-bay causeway: traffic runs the flat length of the bridge over water.
   { kind: 'danfo', axis: 'z', fixed: CAUSEWAY_X - 3.4, dir: 1, along: -260, cruise: 15 },
@@ -419,7 +428,9 @@ export class Traffic {
 
       const axisLength = spec.axis === 'z' ? Z_LIMIT : X_LIMIT;
       const yaw = yawForHeading(spec.axis, spec.dir);
-      const spawnLayer: RoadLayer = 'ground';
+      const spawnLayer: RoadLayer = isHighBridgeLane(spec.axis, spec.fixed)
+        ? 'lake-high-bridge'
+        : 'ground';
       if (spec.axis === 'z') {
         const surface = this.city.roadSurfaceAt(spec.fixed, spec.along, 'z', spawnLayer);
         rig.group.position.set(spec.fixed, surface.height, spec.along);
@@ -453,6 +464,7 @@ export class Traffic {
         wreckedAt: -1,
         frontier: spec.frontier,
         bridge: spec.bridge,
+        highBridge: spec.highBridge,
         south: false,
         center: laneCenterFor(spec.axis, spec.fixed, Boolean(spec.frontier)),
         yaw,
@@ -537,7 +549,7 @@ export class Traffic {
           v.rig.group.position.x - playerPos.x,
           v.rig.group.position.z - playerPos.z
         );
-        if (distance > this.recycleDistance && !v.frontier) {
+        if (distance > this.recycleDistance && !v.frontier && !v.highBridge) {
           this.recycle(v, playerPos);
         }
       }
@@ -697,7 +709,7 @@ export class Traffic {
           v.along = atMax ? v.max - 5 : v.min + 5;
           v.speed = v.cruise * 0.3;
           v.yaw = yawForHeading(v.axis, v.dir);
-          v.center = laneCenterFor(v.axis, v.fixed, Boolean(v.frontier));
+          v.center = laneCenterFor(v.axis, v.fixed, Boolean(v.frontier), Boolean(v.south));
         }
       } else {
         const rate = target < v.speed ? 4.6 : 1.8;

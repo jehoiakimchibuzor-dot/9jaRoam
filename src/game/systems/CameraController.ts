@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Collider } from '../world/City.ts';
 import { clamp, rayWallDistance } from './Physics.ts';
 
-export type CameraMode = 'foot' | 'drive' | 'entering' | 'exiting' | 'falling';
+export type CameraMode = 'foot' | 'drive' | 'passenger' | 'entering' | 'exiting' | 'falling';
 
 export interface CameraInteriorBounds {
   center: THREE.Vector3;
@@ -33,6 +33,8 @@ export interface CameraUpdateContext {
   playerPosition: THREE.Vector3;
   playerCrouched: boolean;
   vehicle: CameraVehicle | null;
+  /** World-space seat the passenger occupies, when riding along. */
+  passengerSeatPosition?: THREE.Vector3;
   isBike: boolean;
   nitroBoostInput: number;
   interiorCeiling: number;
@@ -76,11 +78,17 @@ export class CameraController {
   update(camera: THREE.PerspectiveCamera, ctx: CameraUpdateContext): void {
     const dt = ctx.dt;
     const falling = ctx.mode === 'falling';
+    const passenger = ctx.mode === 'passenger';
     const driving = ctx.mode === 'drive' || ctx.mode === 'entering' || ctx.mode === 'exiting';
+    const chasing = driving || passenger;
     const vehicle = ctx.vehicle;
-    const base = driving && vehicle ? vehicle.group.position : ctx.playerPosition;
+    const base = chasing && vehicle
+      ? passenger ? (ctx.passengerSeatPosition ?? vehicle.group.position) : vehicle.group.position
+      : ctx.playerPosition;
     const baseY = base.y;
-    const height = driving ? vehicle?.access?.cameraHeight ?? 1.75 : ctx.playerCrouched ? 1.05 : 1.5;
+    const height = passenger
+      ? 1.15
+      : driving ? vehicle?.access?.cameraHeight ?? 1.75 : ctx.playerCrouched ? 1.05 : 1.5;
     this.target.set(base.x, baseY + height, base.z);
 
     const inside = ctx.inside;
@@ -113,13 +121,15 @@ export class CameraController {
           isPlane ? planeMin : isBike ? 4.5 : 7,
           bridgeBlend > 0.95 ? 26 : isPlane ? planeMax : 16
         )
-      : inside
+      : passenger
+        ? clamp(this.distance + 3.2, 4.5, 12)
+        : inside
         ? clamp(this.distance, 2.2, 3.0)
         : falling
           ? Math.max(this.distance, 7.5)
           : this.distance + pitchBoom;
     const offX = Math.sin(this.yaw) * Math.cos(pitch) * dist;
-    const offY = Math.sin(pitch) * dist + (driving ? 0.25 : inside ? 0.35 : 0.65);
+    const offY = Math.sin(pitch) * dist + (driving ? 0.25 : passenger ? 0.45 : inside ? 0.35 : 0.65);
     const offZ = Math.cos(this.yaw) * Math.cos(pitch) * dist;
     const desired = this.desired.set(
       base.x + offX,
@@ -159,7 +169,7 @@ export class CameraController {
       }
     }
 
-    const damp = this.snapNext ? 1 : 1 - Math.exp(-(driving ? 7 : 9) * dt);
+    const damp = this.snapNext ? 1 : 1 - Math.exp(-(chasing ? 7 : 9) * dt);
     this.snapNext = false;
     this.position.lerp(desired, damp);
     camera.position.copy(this.position);
@@ -169,7 +179,7 @@ export class CameraController {
       camera.position.y += (Math.random() - 0.5) * amp;
       camera.position.z += (Math.random() - 0.5) * amp;
     }
-    camera.lookAt(this.target.x, this.target.y + (driving ? 0.3 : 0.1), this.target.z);
+    camera.lookAt(this.target.x, this.target.y + (chasing ? 0.3 : 0.1), this.target.z);
 
     // Nitro widens the field of view to sell the speed, then eases back when
     // the boost ends. Flames are hidden whenever the player leaves the car.

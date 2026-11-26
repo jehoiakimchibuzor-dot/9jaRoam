@@ -622,7 +622,7 @@ export class MapRenderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const road of city.scenicRoads) {
-      ctx.strokeStyle = palette.scenic;
+      ctx.strokeStyle = road.elevated ? palette.miniBridge : palette.scenic;
       ctx.lineWidth = Math.max(2, road.halfWidth * 2 * scale);
       ctx.beginPath();
       road.points.forEach(([x, z], index) => {
@@ -904,7 +904,7 @@ export class MapRenderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const road of city.scenicRoads) {
-      ctx.strokeStyle = palette.miniScenic;
+      ctx.strokeStyle = road.elevated ? palette.miniBridge : palette.miniScenic;
       ctx.lineWidth = Math.max(1.5, road.halfWidth * scale * 1.6);
       ctx.beginPath();
       road.points.forEach(([x, z], index) => {

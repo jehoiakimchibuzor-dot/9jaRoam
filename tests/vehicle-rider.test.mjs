@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createBike } from '../src/game/entities/Vehicle.ts';
+import {
+  createAzureGTCar,
+  createBike,
+  createDanfo,
+  createKeke,
+  createLuxuryCar,
+  createMaverickHelicopter,
+  createPoliceCar,
+  createSedan,
+  createShamalJet,
+  createSportCar,
+  createStuntPlane,
+  setVehicleCrewVisible
+} from '../src/game/entities/Vehicle.ts';
 import { Player } from '../src/game/entities/Player.ts';
 import { DEFAULT_PLAYER_APPEARANCE } from '../src/game/entities/PlayerAppearance.ts';
 
@@ -101,4 +114,91 @@ test('the generic okada rider is a full straddled body in one draw call', () => 
     assert.ok(bounds.containsPoint(control), 'rider geometry covers the bars and pegs');
   }
   assert.ok(bounds.max.y - bounds.min.y > 1.2, 'rider is a full body, not a floating head');
+});
+
+test('every drivable rig exposes scaled passenger seats and a boarding point', () => {
+  const rigs = [
+    createDanfo(),
+    createSedan(),
+    createLuxuryCar(),
+    createKeke(),
+    createBike(),
+    createSportCar(),
+    createAzureGTCar(),
+    createShamalJet(),
+    createMaverickHelicopter(),
+    createStuntPlane()
+  ];
+  for (const rig of rigs) {
+    const access = rig.access;
+    assert.ok(access, 'drivable rigs keep their access descriptor');
+    assert.ok(access.passengerEntry instanceof THREE.Vector3, 'passenger entry is a point');
+    assert.ok(access.passengerLabel, 'passenger boarding has a label');
+    assert.ok(access.seats && access.seats.length >= 2, 'at least two passenger seats');
+    for (const seat of access.seats) {
+      assert.ok(
+        [seat.x, seat.y, seat.z].every(Number.isFinite),
+        'seats are finite local offsets'
+      );
+    }
+  }
+  // Police cars are deliberately access-free, so they stay save-compatible.
+  assert.equal(createPoliceCar().access, undefined);
+});
+
+test('the airliner is full size with usable scaled camera height and boarding range', () => {
+  const jet = createShamalJet();
+  assert.equal(jet.group.scale.x, 4.3, 'airliner uses the full-size scale');
+  assert.ok(Math.abs(jet.length - 71) < 1, 'about 71 m long after scaling');
+  assert.ok(Math.abs(jet.width - 64.5) < 1, 'about 64 m wingspan after scaling');
+  assert.ok(jet.access.cameraHeight >= 10 && jet.access.cameraHeight <= 12, 'camera stays usable');
+  assert.ok(
+    jet.access.interactionRange >= 14 && jet.access.interactionRange <= 18,
+    'boarding range stays reasonable'
+  );
+  assert.ok(jet.access.seats.length >= 6 && jet.access.seats.length <= 8, 'a full cabin');
+  assert.ok(
+    Math.abs(jet.access.passengerEntry.x - -2.6 * 4.3) < 1e-6,
+    'passenger entry scales with the shell'
+  );
+  assert.ok(
+    Math.abs(jet.access.seats[0].x - -0.55 * 4.3) < 1e-6,
+    'cabin seats scale with the shell'
+  );
+});
+
+test('crew visibility toggles the driver and any merged cabin passengers', () => {
+  for (const rig of [createDanfo(), createShamalJet()]) {
+    const passengers = rig.group.userData.passengers;
+    assert.ok(Array.isArray(passengers) && passengers.length > 0, 'cabin bodies exist');
+    for (const passenger of passengers) {
+      assert.equal(
+        passenger.children.filter((child) => child.isMesh).length,
+        1,
+        'each passenger stays one draw call'
+      );
+    }
+
+    setVehicleCrewVisible(rig, false, 0);
+    assert.equal(rig.driver.visible, false);
+    assert.ok(passengers.every((passenger) => !passenger.visible));
+
+    setVehicleCrewVisible(rig, true, 1);
+    assert.equal(rig.driver.visible, true);
+    assert.deepEqual(
+      passengers.map((passenger) => passenger.visible),
+      passengers.map((_, index) => index < 1)
+    );
+
+    setVehicleCrewVisible(rig, false, passengers.length);
+    assert.equal(rig.driver.visible, false);
+    assert.ok(passengers.every((passenger) => passenger.visible));
+  }
+
+  // Rigs without passenger meshes still compile and toggle their driver.
+  const bike = createBike();
+  setVehicleCrewVisible(bike, false, 3);
+  assert.equal(bike.driver.visible, false);
+  setVehicleCrewVisible(bike, true, 3);
+  assert.equal(bike.driver.visible, true);
 });

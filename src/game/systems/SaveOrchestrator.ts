@@ -44,9 +44,11 @@ export interface SavedPlayerState {
 
 export interface SavedResumeState {
   player: SavedPlayerState | null;
-  mode: 'foot' | 'drive';
+  mode: 'foot' | 'drive' | 'passenger';
   insideSiteId: string | null;
   vehicle: SavedVehicleState | null;
+  /** Seat index used when resuming in passenger mode. */
+  passengerSeat?: number;
   health: number;
   armour: number;
   wanted: number;
@@ -101,10 +103,11 @@ export function vehicleSignature(vehicle: VehicleRig): string {
 }
 
 /**
- * Version 1 saves may still name an old elevated layer. Accept every known
- * value but restore it as ground, because the decks no longer exist.
+ * Version 1 saves may still name an old elevated layer. Those four names stay
+ * flat; only the real `lake-high-bridge` layer keeps its deck height.
  */
 function parseRoadLayer(value: unknown): RoadLayer | undefined {
+  if (value === 'lake-high-bridge') return value;
   return value === 'ground' ||
     value === 'causeway' ||
     value === 'high-bridge' ||
