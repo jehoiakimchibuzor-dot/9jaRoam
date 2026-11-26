@@ -632,8 +632,41 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         letter: pin.letter
       }));
       const legend = document.querySelectorAll('.map-key-billboard').length;
+      const mansionPin = g.maps.mansionPin;
+      const mansionLegend = document.querySelectorAll('.map-key-mansion').length;
+      const transform = g.maps.worldMapTransform(canvas!.width, canvas!.height);
+      const px = transform.left + (g.city.worldMaxX - mansionPin.x) * transform.scale;
+      const py = transform.top + (g.city.worldMaxZ - mansionPin.z) * transform.scale;
+      const sample = canvas!.getContext('2d')!.getImageData(
+        Math.max(0, Math.floor(px) - 18),
+        Math.max(0, Math.floor(py) - 18),
+        36,
+        36
+      ).data;
+      let goldPixels = 0;
+      for (let i = 0; i < sample.length; i += 4) {
+        if (sample[i] > 220 && sample[i + 1] > 180 && sample[i + 2] > 120 && sample[i] > sample[i + 2] + 30) {
+          goldPixels += 1;
+        }
+      }
+      g.maps.pinnedWaypoint = { x: mansionPin.x, z: mansionPin.z };
+      g.maps.updateMapDestinationLabel();
+      const mansionLabel = document.getElementById('map-destination')?.textContent ?? '';
+      g.maps.clearPin();
       g.maps.setWorldMapOpen(false);
-      return { before, open, sized, pins, legend, after: g.maps.isWorldMapOpen };
+      return {
+        before, open, sized, pins, legend,
+        mansionPin: {
+          x: mansionPin.x,
+          z: mansionPin.z,
+          letter: mansionPin.letter,
+          label: mansionPin.label
+        },
+        mansionLegend,
+        goldPixels,
+        mansionLabel,
+        after: g.maps.isWorldMapOpen
+      };
     });
     expect(map.before).toBe(false);
     expect(map.open).toBe(true);
@@ -643,6 +676,15 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       { x: -14, z: 82, letter: 'S' }
     ]);
     expect(map.legend).toBe(2);
+    expect(map.mansionPin).toEqual({
+      x: 430,
+      z: -258,
+      letter: 'M',
+      label: 'RIJIYAR LEMO MANSION'
+    });
+    expect(map.mansionLegend).toBe(1);
+    expect(map.goldPixels).toBeGreaterThan(5);
+    expect(map.mansionLabel).toBe('PINNED · RIJIYAR LEMO MANSION');
     expect(map.after).toBe(false);
   });
 

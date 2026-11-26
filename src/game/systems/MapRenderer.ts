@@ -16,6 +16,10 @@ import {
   LAKE_MAX_Z,
   LAKE_MIN_X,
   LAKE_MIN_Z,
+  MANSION_PLOT_HALF_X,
+  MANSION_PLOT_HALF_Z,
+  MANSION_X,
+  MANSION_Z,
   PLATEAU_MAX_X,
   PLATEAU_MAX_Z,
   PLATEAU_MIN_X,
@@ -65,6 +69,30 @@ const BILLBOARD_PINS: readonly BillboardPin[] = [
   { ...GANO_BILLBOARD, letter: 'G', label: 'GANO', color: '#55e18c' },
   { ...APP_BILLBOARD, letter: 'S', label: 'APP', color: '#78c6ef' }
 ];
+
+/** Static world-map indicator for the exterior-only mansion plot. */
+export interface MansionMapPin {
+  x: number;
+  z: number;
+  letter: string;
+  label: string;
+  color: string;
+}
+
+export const MANSION_MAP_PIN: MansionMapPin = {
+  x: MANSION_X,
+  z: MANSION_Z,
+  letter: 'M',
+  label: 'RIJIYAR LEMO MANSION',
+  color: '#ffe0a3'
+};
+
+function isMansionPin(x: number, z: number): boolean {
+  return (
+    Math.abs(x - MANSION_X) <= MANSION_PLOT_HALF_X + 4 &&
+    Math.abs(z - MANSION_Z) <= MANSION_PLOT_HALF_Z + 4
+  );
+}
 
 export interface MapPickup {
   x: number;
@@ -228,6 +256,11 @@ export class MapRenderer {
   /** Static billboard destinations shared with the camera presets. */
   get billboardPins(): readonly BillboardPin[] {
     return BILLBOARD_PINS;
+  }
+
+  /** The always-visible mansion indicator used by both map canvases. */
+  get mansionPin(): MansionMapPin {
+    return MANSION_MAP_PIN;
   }
 
   /** Bind the map canvases and controls once the DOM has been built. */
@@ -487,9 +520,12 @@ export class MapRenderer {
   private updateMapDestinationLabel(): void {
     const label = this.elements?.destination;
     if (!label) return;
-    label.textContent = this.pinnedWaypoint
-      ? `PINNED · ${this.deps.getWorld().city.districtAt(this.pinnedWaypoint.x, this.pinnedWaypoint.z)}`
-      : 'Tap anywhere to pin · drag to pan · pinch or −/+ to zoom';
+    const pin = this.pinnedWaypoint;
+    label.textContent = !pin
+      ? 'Tap anywhere to pin · drag to pan · pinch or −/+ to zoom'
+      : isMansionPin(pin.x, pin.z)
+        ? `PINNED · ${MANSION_MAP_PIN.label}`
+        : `PINNED · ${this.deps.getWorld().city.districtAt(pin.x, pin.z)}`;
   }
 
   private worldMapTransform(width: number, height: number): WorldMapTransform {
@@ -696,6 +732,10 @@ export class MapRenderer {
       const [x, y] = point(pin.x, pin.z);
       drawBillboardMapIcon(ctx, x, y, pin, 16, this.worldMapZoom >= 1.4);
     }
+    const [mansionX, mansionY] = point(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
+    // Always labelled: the district label alone was too easy to miss when
+    // hunting for the gated compound on a phone screen.
+    drawMansionMapIcon(ctx, mansionX, mansionY, 17, true);
 
     drawRaceRoute(ctx, world.raceCheckpoints, point, 11, 8, world.markerTime, {
       route: palette.raceRoute,
@@ -974,6 +1014,17 @@ export class MapRenderer {
       }
       drawBillboardMapIcon(ctx, pinX, pinY, pin, 9, false);
     }
+    // The mansion gets the same edge-clamped treatment as a mission marker,
+    // but only within walking/driving range so it does not crowd the minimap.
+    if (!far(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z, 260)) {
+      let [mx, my] = map(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
+      const d = Math.hypot(mx - size / 2, my - size / 2);
+      if (d > size / 2 - 13) {
+        mx = size / 2 + ((mx - size / 2) / d) * (size / 2 - 13);
+        my = size / 2 + ((my - size / 2) / d) * (size / 2 - 13);
+      }
+      drawMansionMapIcon(ctx, mx, my, 11, d < 58);
+    }
 
     for (const pickup of world.armourPickups) {
       if (pickup.taken || far(pickup.x, pickup.z, 170)) continue;
@@ -1122,6 +1173,57 @@ export class MapRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, size - 2, size - 2);
   }
+}
+
+/** A gold house marker that stays visible without a CitySite entry. */
+function drawMansionMapIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  showLabel: boolean
+): void {
+  const color = MANSION_MAP_PIN.color;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(20, 26, 24, 0.96)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, size * 0.12);
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.76, -size * 0.08);
+  ctx.lineTo(0, -size * 0.8);
+  ctx.lineTo(size * 0.76, -size * 0.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(-size * 0.56, -size * 0.06, size * 1.12, size * 0.68);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = `900 ${Math.max(7, size * 0.72)}px Segoe UI, Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(MANSION_MAP_PIN.letter, 0, size * 0.28);
+  ctx.restore();
+
+  if (!showLabel) return;
+  ctx.save();
+  ctx.font = '700 9px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const labelWidth = ctx.measureText(MANSION_MAP_PIN.label).width + 10;
+  // Above the pin: the Rijiyar Lemo district label sits just below it.
+  const labelY = y - size * 0.95 - 8;
+  ctx.fillStyle = 'rgba(17, 26, 29, 0.92)';
+  ctx.fillRect(x - labelWidth / 2, labelY - 7, labelWidth, 14);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x - labelWidth / 2, labelY - 7, labelWidth, 14);
+  ctx.fillStyle = color;
+  ctx.fillText(MANSION_MAP_PIN.label, x, labelY);
+  ctx.restore();
 }
 
 /** A small LED-screen marker for the two branded billboards. */

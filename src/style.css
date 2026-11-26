@@ -468,6 +468,21 @@ body {
   line-height: 1;
 }
 
+.map-key-mansion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px !important;
+  height: 15px !important;
+  border: 1px solid #ffe0a3;
+  background: #172126;
+  color: #ffe0a3;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 900;
+  line-height: 1;
+}
+
 .map-key-site {
   display: inline-flex;
   align-items: center;
