@@ -369,8 +369,10 @@ export function airportBlocksZLane(x: number): boolean {
  */
 export const MANSION_X = 430;
 export const MANSION_Z = -258;
-export const MANSION_PLOT_HALF_X = 26;
-export const MANSION_PLOT_HALF_Z = 24;
+export const MANSION_PLOT_HALF_X = 34;
+export const MANSION_PLOT_HALF_Z = 32;
+/** Keeps street blocks from crowding the compound on any side. */
+export const MANSION_SETBACK = 24;
 export function inMansionPlot(x: number, z: number, margin = 0): boolean {
   return (
     Math.abs(x - MANSION_X) <= MANSION_PLOT_HALF_X + margin &&
@@ -4830,8 +4832,9 @@ export function createCity(): City {
           z += depth + gap;
           continue;
         }
-        // The gated mansion keeps its whole plot clear of procedural rows.
-        if (inMansionPlot(x, centreZ, width / 2 + 3)) {
+        // The gated mansion keeps its plot and the houses beside its fence
+        // clear of procedural rows.
+        if (inMansionPlot(x, centreZ, width / 2 + MANSION_SETBACK + 6)) {
           z += depth + gap;
           continue;
         }
@@ -4908,7 +4911,7 @@ export function createCity(): City {
             (estate) => Math.abs(centreX - estate.x) < 27 && Math.abs(centreZ - estate.z) < 22
           ) || busStations.some(
             (station) => Math.abs(centreX - station.x) < 16 && Math.abs(centreZ - station.z) < 22
-          ) || inMansionPlot(centreX, centreZ, 8);
+          ) || inMansionPlot(centreX, centreZ, width / 2 + MANSION_SETBACK + 6);
           if (reserved) continue;
           addBuilding(
             colliders,
@@ -4986,10 +4989,11 @@ export function createCity(): City {
     addPalm(colliders, x, westEstate.z + 10, rnd, 0);
   }
 
-  // Rijiyar Lemo mansion: a gated modern villa in the east GRA. Everything is
-  // built through the shared box batches, and the fence uses a handful of
-  // explicit colliders. It is intentionally NOT a CitySite yet — the entrance
-  // and rooms come in a later slice once the interior design is confirmed.
+  // Rijiyar Lemo mansion: a gated modern villa in the east GRA. The shell is
+  // deliberately oversized so a future interior can carry a staircase and
+  // several rooms. Everything is built through the shared box batches, and the
+  // fence uses a handful of explicit colliders. It is intentionally NOT a
+  // CitySite yet — the entrance and rooms come in a later slice.
   {
     const mx = MANSION_X;
     const mz = MANSION_Z;
@@ -4997,10 +5001,12 @@ export function createCity(): City {
     const plotX1 = mx + MANSION_PLOT_HALF_X;
     const plotZ0 = mz - MANSION_PLOT_HALF_Z;
     const plotZ1 = mz + MANSION_PLOT_HALF_Z;
-    const houseW = 30;
-    const houseD = 18;
-    const houseH = 10.4;
+    const houseW = 42;
+    const houseD = 28;
+    const houseH = 15.2;
     const houseWest = mx - houseW / 2;
+    const porticoSpan = houseD - 6;
+    const gateHalf = 4;
 
     // Main house, with a raised plinth and a grand west-facing portico.
     addBuilding(colliders, buildings, mx, mz, {
@@ -5013,39 +5019,43 @@ export function createCity(): City {
       style: 3
     }, rnd);
     box(0xb7a98a, 0.92, houseW + 4, 0.42, houseD + 3, mx, 0.21, mz + 1);
-    box(0x4d4b44, 0.86, 5.2, 0.42, 15, houseWest - 2.6, 5.3, mz);
-    for (const zOff of [-6, -2, 2, 6]) {
-      box(0xefe5cb, 0.86, 0.78, 5.1, 0.78, houseWest - 2.6, 2.65, mz + zOff);
-      box(0x4d4b44, 0.84, 1.1, 0.24, 1.1, houseWest - 2.6, 5.2, mz + zOff);
+    box(0x4d4b44, 0.86, houseW + 0.9, 0.4, houseD + 0.9, mx, houseH - 0.45, mz);
+    box(0xe8dfc9, 0.9, houseW + 1.5, 0.26, houseD + 1.5, mx, houseH - 0.12, mz);
+
+    box(0x4d4b44, 0.86, 6.6, 0.5, porticoSpan, houseWest - 3.3, 7.2, mz);
+    for (const zOff of [-9, -3, 3, 9]) {
+      box(0xefe5cb, 0.86, 0.9, 6.6, 0.9, houseWest - 3.3, 3.5, mz + zOff);
+      box(0xb7a98a, 0.86, 1.3, 0.3, 1.3, houseWest - 3.3, 0.35, mz + zOff);
+      box(0x4d4b44, 0.84, 1.3, 0.3, 1.3, houseWest - 3.3, 6.85, mz + zOff);
     }
-    box(0x26323a, 0.7, 0.14, 4.4, 3.2, houseWest - 0.08, 2.4, mz);
-    box(0xcbb37f, 0.7, 0.08, 4.2, 0.13, houseWest - 0.17, 2.4, mz);
-    box(0xe4d8ba, 0.9, 5.8, 0.28, 15, houseWest - 3.1, 6.15, mz);
-    box(0x4d4b44, 0.84, 0.16, 0.85, 15, houseWest - 5.9, 6.65, mz);
-    for (let zOff = -7; zOff <= 7; zOff += 2) {
-      box(0x4d4b44, 0.84, 0.14, 0.9, 0.14, houseWest - 5.9, 6.65, mz + zOff);
+    box(0x26323a, 0.7, 0.14, 5.2, 3.6, houseWest - 0.08, 2.8, mz);
+    box(0xcbb37f, 0.7, 0.08, 5, 0.15, houseWest - 0.17, 2.8, mz);
+    box(0xe4d8ba, 0.9, 7.2, 0.32, porticoSpan, houseWest - 3.6, 8, mz);
+    box(0x4d4b44, 0.84, 0.18, 0.9, porticoSpan, houseWest - 6.9, 8.55, mz);
+    for (let zOff = -porticoSpan / 2 + 1; zOff <= porticoSpan / 2 - 1; zOff += 2.2) {
+      box(0x4d4b44, 0.84, 0.16, 1, 0.16, houseWest - 6.9, 8.55, mz + zOff);
     }
-    for (const zOff of [-8, -4, 4, 8]) {
-      box(0x537083, 0.45, 0.14, 2.1, 2.3, houseWest - 0.08, 7.6, mz + zOff);
-      box(0xf2e8cf, 0.75, 0.2, 0.22, 2.7, houseWest - 0.16, 8.8, mz + zOff);
+    for (const zOff of [-10, -5, 5, 10]) {
+      box(0x537083, 0.45, 0.16, 2.8, 2.6, houseWest - 0.08, 11.4, mz + zOff);
+      box(0xf2e8cf, 0.75, 0.22, 0.25, 3.1, houseWest - 0.17, 12.9, mz + zOff);
     }
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const tx = mx + sx * (houseW / 2 - 2);
-        const tz = mz + sz * (houseD / 2 - 2);
-        box(0xe8dfc9, 0.9, 4, 9.4, 4, tx, 4.7, tz);
-        box(0x4d4b44, 0.86, 5.2, 0.36, 5.2, tx, 9.7, tz);
-        box(0x4d4b44, 0.86, 3.6, 0.4, 3.6, tx, 10.1, tz, { ry: Math.PI / 4 });
+        const tx = mx + sx * (houseW / 2 - 2.5);
+        const tz = mz + sz * (houseD / 2 - 2.5);
+        box(0xe8dfc9, 0.9, 5, houseH - 2.2, 5, tx, (houseH - 2.2) / 2, tz);
+        box(0x4d4b44, 0.86, 6.2, 0.4, 6.2, tx, houseH - 2, tz);
+        box(0x4d4b44, 0.86, 4.6, 0.5, 4.6, tx, houseH - 1.55, tz, { ry: Math.PI / 4 });
       }
     }
-    addSign(group, 'LEMO MANSION', '#1b2b33', '#ffe0a3', houseWest - 0.22, 9.2, mz, -Math.PI / 2, 10);
+    addSign(group, 'LEMO MANSION', '#1b2b33', '#ffe0a3', houseWest - 0.24, 12.2, mz, -Math.PI / 2, 11);
 
-    // Courtyard, driveway and a small fountain in front of the portico.
-    box(0x4f7a4c, 0.95, 22, 0.08, 20, mx - 6, 0.05, mz);
-    box(0x8b806a, 0.95, 12, 0.12, 6, plotX0 + 6, 0.07, mz);
-    box(0xb9ab8f, 0.9, 4.8, 0.5, 4.8, mx, 0.3, mz - 12);
-    box(0x3f82a0, 0.28, 3.6, 0.08, 3.6, mx, 0.58, mz - 12);
-    box(0xf0e5c8, 0.8, 0.34, 1.1, 0.34, mx, 1.05, mz - 12);
+    // Courtyard, driveway and a small fountain beyond the portico.
+    box(0x4f7a4c, 0.95, 30, 0.08, 28, mx - 4, 0.05, mz);
+    box(0x8b806a, 0.95, 16, 0.12, 8, plotX0 + 8, 0.07, mz);
+    box(0xb9ab8f, 0.9, 6, 0.5, 6, mx - 2, 0.3, mz - 18);
+    box(0x3f82a0, 0.28, 4.6, 0.08, 4.6, mx - 2, 0.58, mz - 18);
+    box(0xf0e5c8, 0.8, 0.4, 1.3, 0.4, mx - 2, 1.1, mz - 18);
 
     // Wall and rail fence. The west side keeps a clear gate opening so a
     // future interior entrance can sit on the same axis as the portico.
@@ -5080,32 +5090,33 @@ export function createCity(): City {
         ? { minX, maxX, minZ: cz - 0.24, maxZ: cz + 0.24 }
         : { minX: cx - 0.24, maxX: cx + 0.24, minZ, maxZ });
     };
-    addFenceWall(plotX0, plotZ0, plotX0, mz - 3);
-    addFenceWall(plotX0, mz + 3, plotX0, plotZ1);
+    addFenceWall(plotX0, plotZ0, plotX0, mz - gateHalf);
+    addFenceWall(plotX0, mz + gateHalf, plotX0, plotZ1);
     addFenceWall(plotX1, plotZ0, plotX1, plotZ1);
     addFenceWall(plotX0, plotZ0, plotX1, plotZ0);
     addFenceWall(plotX0, plotZ1, plotX1, plotZ1);
 
-    for (const gateZ of [mz - 3, mz + 3]) {
-      box(0x6e6557, 0.88, 0.9, 4.2, 0.9, plotX0, 2.1, gateZ);
+    for (const gateZ of [mz - gateHalf, mz + gateHalf]) {
+      box(0x6e6557, 0.88, 1, 5, 1, plotX0, 2.5, gateZ);
       colliders.push({
-        minX: plotX0 - 0.45,
-        maxX: plotX0 + 0.45,
-        minZ: gateZ - 0.45,
-        maxZ: gateZ + 0.45
+        minX: plotX0 - 0.5,
+        maxX: plotX0 + 0.5,
+        minZ: gateZ - 0.5,
+        maxZ: gateZ + 0.5
       });
-      addFeatureGlow(0.45, 0.7, 0.45, plotX0, 4.55, gateZ, 0xffe2a3);
+      addFeatureGlow(0.5, 0.75, 0.5, plotX0, 5.35, gateZ, 0xffe2a3);
     }
-    box(0x514c43, 0.84, 0.9, 0.7, 8, plotX0, 4.55, mz);
-    addSign(group, 'LEMO ESTATE', '#1b2b33', '#ffe0a3', plotX0 - 0.48, 4.55, mz, -Math.PI / 2, 7);
+    box(0x514c43, 0.84, 1, 0.8, gateHalf * 2 + 1, plotX0, 5.35, mz);
+    addSign(group, 'LEMO ESTATE', '#1b2b33', '#ffe0a3', plotX0 - 0.52, 5.35, mz, -Math.PI / 2, 8);
     // Open gate leaves sit inside the plot and have no colliders, so the
     // courtyard stays walkable until an interior entrance is added.
-    box(0x514c43, 0.8, 4.2, 0.14, 0.14, plotX0 + 2.1, 1.5, mz - 3.45, { ry: 0.16 });
-    box(0x514c43, 0.8, 4.2, 0.14, 0.14, plotX0 + 2.1, 1.5, mz + 3.45, { ry: -0.16 });
+    box(0x514c43, 0.8, 5, 0.14, 0.14, plotX0 + 2.5, 1.5, mz - gateHalf - 0.45, { ry: 0.16 });
+    box(0x514c43, 0.8, 5, 0.14, 0.14, plotX0 + 2.5, 1.5, mz + gateHalf + 0.45, { ry: -0.16 });
 
     for (const [px, pz] of [
-      [plotX0 + 4, plotZ0 + 4], [plotX1 - 4, plotZ0 + 4],
-      [plotX0 + 4, plotZ1 - 4], [plotX1 - 4, plotZ1 - 4]
+      [plotX0 + 5, plotZ0 + 5], [plotX1 - 5, plotZ0 + 5],
+      [plotX0 + 5, plotZ1 - 5], [plotX1 - 5, plotZ1 - 5],
+      [plotX1 - 5, mz]
     ] as Array<[number, number]>) {
       addPalm(colliders, px, pz, rnd, 0);
     }
@@ -5200,11 +5211,16 @@ export function createCity(): City {
           }
           const depth = 7 + rnd() * 4;
           const height = 4 + rnd() * 11;
+          const centreZ = cz + side * (CROSS_HALF + 4 + depth / 2);
+          if (inMansionPlot(sign * centre, centreZ, width / 2 + MANSION_SETBACK + 6)) {
+            x += width + 2 + rnd() * 2;
+            continue;
+          }
           addBuilding(
             colliders,
             buildings,
             sign * (x + width / 2),
-            cz + side * (CROSS_HALF + 4 + depth / 2),
+            centreZ,
             {
               width,
               depth,
@@ -5240,6 +5256,11 @@ export function createCity(): City {
         const depth = 7 + rnd() * 4;
         const height = 5 + rnd() * 14;
         const centreZ = cz + side * (CROSS_HALF + 4 + depth / 2);
+        // Keep the east-bank cross-street blocks clear of the mansion approach.
+        if (inMansionPlot(centre, centreZ, width / 2 + MANSION_SETBACK + 6)) {
+          x += width + 2 + rnd() * 2;
+          continue;
+        }
         // Blocks that would land on the airport apron are simply not built.
         if (!inAirportGrounds(centre, centreZ)) {
           addBuilding(

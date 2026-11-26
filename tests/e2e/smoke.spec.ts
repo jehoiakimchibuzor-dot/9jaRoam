@@ -251,21 +251,30 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     const mansion = await page.evaluate(() => {
       const city: any = (window as any).__roam.game.city;
       const plotColliders = city.colliders.filter((c: any) =>
-        c.minX >= 400 && c.maxX <= 460 && c.minZ >= -285 && c.maxZ <= -231
+        c.minX >= 394 && c.maxX <= 466 && c.minZ >= -292 && c.maxZ <= -224
       );
+      const isMansion = (b: any): boolean =>
+        b.minX <= 409 && b.maxX >= 451 && b.minZ <= -272 && b.maxZ >= -244;
       return {
-        footprint: city.buildings.some((b: any) =>
-          b.minX <= 415 && b.maxX >= 445 && b.minZ <= -267 && b.maxZ >= -249
+        footprint: city.buildings.some(isMansion),
+        bigShell: city.buildings.some((b: any) =>
+          isMansion(b) && b.maxX - b.minX >= 40 && b.maxZ - b.minZ >= 26
         ),
+        sideHouses: city.buildings.filter((b: any) =>
+          !isMansion(b) &&
+          b.maxX > 372 && b.minX < 488 && b.maxZ > -314 && b.minZ < -202
+        ).length,
         fenceParts: plotColliders.length,
         gateGapClear: !plotColliders.some((c: any) =>
-          c.minX <= 404 && c.maxX >= 404 && c.minZ <= -261 && c.maxZ >= -255
+          c.minX <= 396 && c.maxX >= 396 && c.minZ <= -262 && c.maxZ >= -254
         ),
         siteIds: city.sites.map((site: any) => site.id),
         onRoad: city.isRoad(430, -258)
       };
     });
     expect(mansion.footprint).toBe(true);
+    expect(mansion.bigShell).toBe(true);
+    expect(mansion.sideHouses).toBe(0);
     expect(mansion.fenceParts).toBeGreaterThan(8);
     expect(mansion.gateGapClear).toBe(true);
     expect(mansion.siteIds).not.toContain('lemo-mansion');
