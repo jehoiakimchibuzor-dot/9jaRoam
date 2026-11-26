@@ -113,3 +113,23 @@ test('interior updates clamp the camera inside the room and under the ceiling', 
   assert.ok(Math.abs(ctl.position.z) <= 1.45 + 1e-9);
   assert.ok(ctl.position.y <= 3.35 + 1e-9);
 });
+
+test('tall interiors let the camera rise above the normal ceiling', () => {
+  const ctl = new CameraController();
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+  ctl.applyLook(0, -1000, 0);
+  ctl.snapNext = true;
+
+  ctl.update(camera, context({
+    inside: true,
+    playerPosition: new THREE.Vector3(0, 3.64, 0),
+    activeInterior: {
+      center: new THREE.Vector3(0, 0, 0),
+      roomW: 60,
+      roomD: 34,
+      ceilingY: 7.6
+    }
+  }));
+
+  approx(ctl.position.y, 7.15);
+});

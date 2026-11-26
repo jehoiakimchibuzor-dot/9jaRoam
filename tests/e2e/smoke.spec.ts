@@ -247,7 +247,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(world.featureGlow).toBeGreaterThan(50);
   });
 
-  await test.step('the gated mansion has a fence but no interior yet', async () => {
+  await test.step('the gated mansion sits clear of the road', async () => {
     const mansion = await page.evaluate(() => {
       const city: any = (window as any).__roam.game.city;
       const plotColliders = city.colliders.filter((c: any) =>
@@ -1963,7 +1963,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(office.outside).toBe(true);
   expect(office.exitDistance).toBeLessThan(4);
 
-  const mansionEntry = await test.step('Rijiyar Lemo mansion opens from its gate-side door', async () =>
+  const mansionEntry = await test.step('Rijiyar Lemo mansion has stairs and opens from its gate-side door', async () =>
     page.evaluate(() => {
       const g: any = (window as any).__roam.game;
       const site = g.city.sites.find((candidate: any) => candidate.id === 'lemo-mansion');
@@ -1988,6 +1988,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       for (let i = 0; i < 90; i += 1) g.update(1 / 60);
       const interior = g.activeInterior;
       const pos = p.group.position.clone();
+      const baseX = interior.center.x;
+      const stairZ = -interior.roomD / 2 + 3.2;
+      const stairStartX = baseX - interior.roomW / 2 + 8;
       const entered = {
         inside: g.inside,
         siteId: interior?.site.id ?? null,
@@ -2000,11 +2003,60 @@ test('boot → walk → run → air pose → fire → drive → save → restore
           Math.abs(pos.z - interior.center.z) <= interior.roomD / 2 + 1,
         spawnY: pos.y
       };
+      const features = {
+        roomW: interior.roomW,
+        roomD: interior.roomD,
+        ceilingY: interior.ceilingY,
+        lightStrips: interior.group.getObjectByName('mansion-light-strips')?.count ?? 0,
+        floorAtFoyer: interior.floorHeightAt(baseX - interior.roomW / 2 + 4, 0, 0.02),
+        floorUnderSlab: interior.floorHeightAt(baseX + 6, 0, 0.02),
+        floorAtStairMid: interior.floorHeightAt(stairStartX + 9, stairZ, 1.8),
+        floorAtStairTop: interior.floorHeightAt(stairStartX + 18, stairZ, 3.62),
+        pointIds: interior.points.map((point: any) => point.id)
+      };
+
+      // Walk the actual ramp: the floor resolver should lift the player from
+      // the foyer level to the upper landing without a teleport.
+      const cameraYaw = g.cameraCtl.yaw;
+      p.group.position.set(stairStartX + 0.6, 0.02, stairZ);
+      p.velocity.set(0, 0, 0);
+      p.onGround = true;
+      g.cameraCtl.yaw = 0;
+      g.input.state.moveX = 1;
+      g.input.state.moveY = 0;
+      g.input.state.sprintHeld = true;
+      for (let i = 0; i < 240; i += 1) g.update(1 / 60);
+      const climb = {
+        y: p.group.position.y,
+        floor: interior.floorHeightAt(p.group.position.x, p.group.position.z, p.group.position.y)
+      };
+      g.input.state.moveX = 0;
+      g.input.state.sprintHeld = false;
+      g.cameraCtl.yaw = cameraYaw;
+
+      // A loot point directly below an upstairs position must not be used.
+      p.group.position.set(baseX + 24, 3.64, interior.roomD / 2 - 3.8);
+      g.currentInteriorPoint = g.findInteriorPoint();
+      const upstairsPoint = g.currentInteriorPoint?.id ?? null;
+
+      // A version:1 save keeps the upstairs floor on restore.
+      p.group.position.set(baseX + 6, 3.64, stairZ);
+      g.saveProgress();
+      const key = `9ja-roam.progress.v1.user.${encodeURIComponent(g.user.id)}`;
+      const data = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const restored = data ? g.restoreWorldState(data.resume, data.vehicleStates) : false;
+      const restoredY = p.group.position.y;
+      const restoredInside = g.inside;
+
       g.beginSiteExit();
       for (let i = 0; i < 90; i += 1) g.update(1 / 60);
       const outside = p.group.position.clone();
       return {
         entered,
+        features,
+        climb,
+        upstairsPoint,
+        restored: { ok: restored, inside: restoredInside, y: restoredY },
         outside: !g.inside,
         exitDistance: Math.hypot(outside.x - site.entranceX, outside.z - site.entranceZ)
       };
@@ -2019,6 +2071,23 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(mansionEntry.entered.exteriorDoor).toBe(true);
   expect(mansionEntry.entered.withinRoom).toBe(true);
   expect(mansionEntry.entered.spawnY).toBeCloseTo(0.02, 2);
+  expect(mansionEntry.features.roomW).toBeGreaterThanOrEqual(56);
+  expect(mansionEntry.features.roomD).toBeGreaterThanOrEqual(30);
+  expect(mansionEntry.features.ceilingY).toBeGreaterThan(6);
+  expect(mansionEntry.features.lightStrips).toBe(8);
+  expect(mansionEntry.features.floorAtFoyer).toBeCloseTo(0.02, 2);
+  expect(mansionEntry.features.floorUnderSlab).toBeCloseTo(0.02, 2);
+  expect(mansionEntry.features.floorAtStairMid).toBeGreaterThan(1.5);
+  expect(mansionEntry.features.floorAtStairMid).toBeLessThan(2.1);
+  expect(mansionEntry.features.floorAtStairTop).toBeCloseTo(3.62, 2);
+  expect(mansionEntry.features.pointIds).toContain('lemo-mansion-gallery');
+  expect(mansionEntry.features.pointIds).toContain('lemo-mansion-loot');
+  expect(mansionEntry.climb.y).toBeGreaterThan(3.4);
+  expect(mansionEntry.climb.floor).toBeCloseTo(3.62, 2);
+  expect(mansionEntry.upstairsPoint).not.toBe('lemo-mansion-loot');
+  expect(mansionEntry.restored.ok).toBe(true);
+  expect(mansionEntry.restored.inside).toBe(true);
+  expect(mansionEntry.restored.y).toBeCloseTo(3.62, 2);
   expect(mansionEntry.outside).toBe(true);
   expect(mansionEntry.exitDistance).toBeLessThan(4);
 

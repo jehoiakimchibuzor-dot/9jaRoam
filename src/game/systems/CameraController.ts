@@ -8,6 +8,8 @@ export interface CameraInteriorBounds {
   center: THREE.Vector3;
   roomW: number;
   roomD: number;
+  /** Optional taller ceiling, used by the mansion's upper floor. */
+  ceilingY?: number;
 }
 
 export type CameraColliderQuery = (
@@ -150,7 +152,7 @@ export class CameraController {
         room.center.z - room.roomD / 2 + margin,
         room.center.z + room.roomD / 2 - margin
       );
-      desired.y = Math.min(desired.y, ctx.interiorCeiling - 0.45);
+      desired.y = Math.min(desired.y, (room.ceilingY ?? ctx.interiorCeiling) - 0.45);
     } else {
       const ox = desired.x - base.x;
       const oz = desired.z - base.z;

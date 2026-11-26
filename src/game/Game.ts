@@ -1850,6 +1850,18 @@ export class Game {
     this.setHint('Getting out…');
   }
 
+  /** Walkable height for the active room; mansions expose a stair ramp and upper floor. */
+  private interiorFloorHeight(referenceY?: number): number {
+    const interior = this.activeInterior;
+    if (!interior?.floorHeightAt) return INTERIOR_GROUND;
+    const position = this.player.group.position;
+    return interior.floorHeightAt(
+      position.x,
+      position.z,
+      referenceY ?? position.y - this.player.jumpOffset
+    );
+  }
+
   private updateInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
     const state = this.input.state;
     const sprint = !this.player.crouched && state.sprintHeld;
@@ -1857,7 +1869,7 @@ export class Game {
     const colliders = this.interiors.activeColliders;
     pushOutColliders(colliders, this.player.group.position, this.player.crouched ? 0.28 : 0.34);
     this.interiors.pushOutActors(this.player.group.position, this.player.crouched ? 0.28 : 0.34);
-    this.player.group.position.y = INTERIOR_GROUND + this.player.jumpOffset;
+    this.player.group.position.y = this.interiorFloorHeight() + this.player.jumpOffset;
 
     if (d) this.player.toggleCrouch();
     if (c) this.player.jump();
@@ -3540,6 +3552,9 @@ export class Game {
     let bestDistance = Infinity;
     for (const point of this.interiors.points) {
       if (point.kind === 'loot' && this.looted.has(point.id)) continue;
+      // The mansion has rooms stacked vertically; never use a point on the
+      // other floor just because its X/Z happens to line up.
+      if (Math.abs(position.y - point.position.y) > 1.6) continue;
       const distance = Math.hypot(position.x - point.position.x, position.z - point.position.z);
       const range = point.kind === 'exit' ? 2.0 : 2.5;
       if (distance <= range && distance < bestDistance) {
@@ -3550,7 +3565,7 @@ export class Game {
     if (best) return best;
 
     const actor = this.interiors.actorNear(position, 1.9);
-    if (actor) {
+    if (actor && Math.abs(position.y - actor.group.position.y) <= 1.6) {
       return {
         id: `actor-${actor.id}`,
         label: `TALK TO ${actor.name.toUpperCase()}`,
@@ -4403,11 +4418,12 @@ export class Game {
           const interior = this.activeInterior;
           const halfW = interior.roomW / 2 - 0.6;
           const halfD = interior.roomD / 2 - 0.6;
-          this.player.group.position.set(
-            clamp(playerPosition.x, interior.center.x - halfW, interior.center.x + halfW),
-            INTERIOR_GROUND,
-            clamp(playerPosition.z, interior.center.z - halfD, interior.center.z + halfD)
-          );
+          const x = clamp(playerPosition.x, interior.center.x - halfW, interior.center.x + halfW);
+          const z = clamp(playerPosition.z, interior.center.z - halfD, interior.center.z + halfD);
+          // Saved Y picks the nearest walkable surface, so an upstairs save comes
+          // back upstairs while older ground-floor saves stay unchanged.
+          const y = interior.floorHeightAt?.(x, z, playerPosition.y) ?? INTERIOR_GROUND;
+          this.player.group.position.set(x, y, z);
           this.player.faceYaw(playerYaw);
           this.resolveFootCollisions();
           this.cameraCtl.snapNext = true;
@@ -5681,7 +5697,7 @@ export class Game {
   private applyPlayerHeight(dt = 0.016): void {
     const position = this.player.group.position;
     if (this.inside) {
-      position.y = INTERIOR_GROUND + this.player.jumpOffset;
+      position.y = this.interiorFloorHeight() + this.player.jumpOffset;
       this.swimming = false;
       return;
     }
@@ -6281,7 +6297,7 @@ export class Game {
         : undefined,
       isBike: driving && this.activeVehicle ? isMotorcycle(this.activeVehicle) : false,
       nitroBoostInput: this.nitroBoostInput,
-      interiorCeiling: INTERIOR_CEILING,
+      interiorCeiling: this.activeInterior?.ceilingY ?? INTERIOR_CEILING,
       queryCameraColliders: (ax, az, bx, bz, pad) =>
         this.collision.cameraCandidates(ax, az, bx, bz, pad)
     });

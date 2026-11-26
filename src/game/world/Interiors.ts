@@ -57,6 +57,18 @@ export interface InteriorInstance {
   roomW: number;
   roomD: number;
   actors: InteriorActor[];
+  /** Taller rooms raise the camera ceiling so an upper floor is visible. */
+  ceilingY?: number;
+  /** Walkable height, used by mansions with a real staircase and upper floor. */
+  floorHeightAt?: (x: number, z: number, referenceY: number) => number;
+}
+
+interface InteriorWalkable {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  heightAt: (x: number, z: number) => number;
 }
 
 const BASE_X = 700;
@@ -423,13 +435,13 @@ const HOUSE_CONFIGS: Record<string, SiteConfig> = {
     npcLine: 'Estate Gate is yours now. Park any ride out front.',
     signBg: '#152b45', signFg: '#dcecff'
   },
-  // Placeholder hall for the mansion. The final rooms and staircase come in a
-  // later slice, so this stays intentionally plain and save-stable.
+  // Ground and upper floors share one tall shell so the staircase stays inside
+  // the same save-stable room index. Emissive fixtures keep the light budget low.
   'lemo-mansion': {
-    height: 6.4, roomW: 20, roomD: 14,
-    wallColor: 0xefe4c8, floorColor: 0x9a7b52, accent: 0xd4af63,
+    height: 8.2, roomW: 34, roomD: 20,
+    wallColor: 0xefe4c8, floorColor: 0xa98a60, accent: 0xd4af63,
     service: 'none', npcName: 'Caretaker Tunde',
-    npcLine: 'Welcome to Rijiyar Lemo. The hall is ready; the upstairs is still being prepared.',
+    npcLine: 'Welcome to Rijiyar Lemo. The parlour is downstairs; the family rooms are up the stairs.',
     signBg: '#1b2b33', signFg: '#ffe0a3'
   }
 };
@@ -1185,6 +1197,40 @@ export class Interiors {
           path: ring
         }
       );
+    } else if (site.id === 'lemo-mansion') {
+      // Keep the household staff in the open eastern half of the ground floor;
+      // the generic house ring would walk them through the new partitions.
+      specs.push(
+        {
+          name: 'Steward Chidi',
+          line: 'Welcome to Rijiyar Lemo. Mind the stairs, the upper hall is still being furnished.',
+          shirt: 0x24465c,
+          pants: 0x2f3540,
+          speed: 0.5,
+          start: [baseX + 8, 6],
+          path: [
+            [baseX + 6, 6],
+            [baseX + 16, 6],
+            [baseX + 16, 11],
+            [baseX + 6, 11]
+          ]
+        },
+        {
+          name: 'Maid Halima',
+          line: 'The parlour is through the arch. Upstairs is for the family.',
+          shirt: 0x7c3a5c,
+          pants: 0x4a3a63,
+          headwrap: true,
+          speed: 0.45,
+          start: [baseX + 4, -6],
+          path: [
+            [baseX + 4, -6],
+            [baseX + 14, -6],
+            [baseX + 14, -1],
+            [baseX + 4, -1]
+          ]
+        }
+      );
     } else if (site.kind === 'house') {
       specs.push(
         {
@@ -1292,6 +1338,9 @@ export class Interiors {
     const roomD = Math.round(cfg.roomD * ROOM_SCALE_D);
     const floorY = 0.02;
     const colliders: InteriorInstance['colliders'] = [];
+    const isMansion = site.id === 'lemo-mansion';
+    const wallH = isMansion ? 7.6 : WALL_H;
+    const walkables: InteriorWalkable[] = [];
 
     addBox(group, roomW, 0.2, roomD, cfg.floorColor, baseX, floorY - 0.1, 0);
 
@@ -1309,13 +1358,13 @@ export class Interiors {
     const exitSeg = (roomD - exitWidth) / 2;
     const exitX = baseX - roomW / 2;
 
-    wall(roomW, WALL_H, 0.3, baseX, WALL_H / 2, -roomD / 2);
-    wall(roomW, WALL_H, 0.3, baseX, WALL_H / 2, roomD / 2);
-    wall(0.3, WALL_H, roomD, baseX + roomW / 2, WALL_H / 2, 0);
+    wall(roomW, wallH, 0.3, baseX, wallH / 2, -roomD / 2);
+    wall(roomW, wallH, 0.3, baseX, wallH / 2, roomD / 2);
+    wall(0.3, wallH, roomD, baseX + roomW / 2, wallH / 2, 0);
     // Left wall is split around a real exit doorway.
-    wall(0.3, WALL_H, exitSeg, exitX, WALL_H / 2, -roomD / 2 + exitSeg / 2);
-    wall(0.3, WALL_H, exitSeg, exitX, WALL_H / 2, roomD / 2 - exitSeg / 2);
-    wall(0.3, WALL_H - 2.35, exitWidth, exitX, 2.35 + (WALL_H - 2.35) / 2, 0);
+    wall(0.3, wallH, exitSeg, exitX, wallH / 2, -roomD / 2 + exitSeg / 2);
+    wall(0.3, wallH, exitSeg, exitX, wallH / 2, roomD / 2 - exitSeg / 2);
+    wall(0.3, wallH - 2.35, exitWidth, exitX, 2.35 + (wallH - 2.35) / 2, 0);
     // Invisible collider keeps the player from walking through the open door.
     colliders.push({
       minX: exitX - 0.15,
@@ -1325,7 +1374,7 @@ export class Interiors {
     });
 
     addBox(group, 0.3, 0.06, 2.2, cfg.accent, baseX - roomW / 2 + 0.18, 0.08, 0);
-    addLabel(group, site.label, baseX, WALL_H - 0.62, roomD / 2 - 0.18, 4.2, Math.PI);
+    addLabel(group, site.label, baseX, wallH - 0.62, roomD / 2 - 0.18, 4.2, Math.PI);
 
     this.buildInteriorDoor(group, site, exitX, exitWidth);
 
@@ -1335,8 +1384,8 @@ export class Interiors {
     const doorLight = new THREE.PointLight(cfg.accent, 7, 12, 1.8);
     doorLight.position.set(baseX - roomW / 2 + 1.3, 2.4, 0);
     group.add(doorLight);
-    const roomLight = new THREE.PointLight(0xfff2d0, 9, 20, 1.6);
-    roomLight.position.set(baseX + roomW * 0.15, 3.1, 0);
+    const roomLight = new THREE.PointLight(0xfff2d0, 9, isMansion ? 34 : 20, 1.6);
+    roomLight.position.set(baseX + roomW * 0.15, isMansion ? 4.4 : 3.1, 0);
     group.add(roomLight);
 
     const points: InteriorPointDef[] = [];
@@ -1365,21 +1414,27 @@ export class Interiors {
         npcLine: cfg.npcLine
       });
     } else {
-      this.addNpc(group, cfg, baseX + 0.8, -roomD / 2 + 0.8);
+      const npcX = isMansion ? baseX + 6 : baseX + 0.8;
+      const npcZ = isMansion ? roomD / 2 - 4 : -roomD / 2 + 0.8;
+      this.addNpc(group, cfg, npcX, npcZ);
       points.push({
         id: `${site.id}-npc`,
         label: `TALK TO ${cfg.npcName.toUpperCase()}`,
-        position: new THREE.Vector3(baseX + 0.8, 0, -roomD / 2 + 1.6),
+        position: new THREE.Vector3(npcX, 0, npcZ + 0.8),
         kind: 'npc',
         npcName: cfg.npcName,
         npcLine: cfg.npcLine
       });
     }
 
-    this.addProps(group, site.id, site.kind, cfg, baseX, roomW, roomD, colliders);
+    if (isMansion) {
+      this.buildMansionInterior(group, site, cfg, colliders, points, walkables, baseX, roomW, roomD, wallH);
+    } else {
+      this.addProps(group, site.id, site.kind, cfg, baseX, roomW, roomD, colliders);
+    }
     const actors = this.buildActors(site, cfg, group, baseX, roomW, roomD);
 
-    if (site.kind === 'house') {
+    if (site.kind === 'house' && !isMansion) {
       addBox(group, 0.6, 0.4, 0.4, 0x2b2b2b, baseX + roomW / 2 - 1.4, 0.2, roomD / 2 - 1.2);
       points.push({
         id: `${site.id}-loot`,
@@ -1394,10 +1449,31 @@ export class Interiors {
     const center = new THREE.Vector3(baseX, 0, 0);
 
     // Solid ceiling so the outdoor sky never shows above the interior walls.
-    addBox(group, roomW, 0.25, roomD, cfg.wallColor, baseX, WALL_H + 0.125, 0);
+    addBox(group, roomW, 0.25, roomD, cfg.wallColor, baseX, wallH + 0.125, 0);
 
-    // Batch the static room geometry; doors and walking actors remain separate groups.
-    mergeDirectMeshes(group, 'material');
+    // Batch the static room geometry; doors, actors and instanced light strips
+    // stay separate so their per-instance transforms survive.
+    mergeDirectMeshes(
+      group,
+      'material',
+      new Set(group.children.filter((child) => child.name === 'mansion-light-strips'))
+    );
+
+    const floorHeightAt = isMansion
+      ? (x: number, z: number, referenceY: number): number => {
+        // Walkables are layered: ground floor, stair ramp, upper slabs. Prefer
+        // the last surface within a short step of the player's current height;
+        // a whole storey away is ignored so walking under the gallery stays
+        // downstairs while climbing the ramp lifts the player smoothly.
+        let best = floorY;
+        for (const area of walkables) {
+          if (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ) continue;
+          const height = area.heightAt(x, z);
+          if (Math.abs(referenceY - height) <= 0.6) best = height;
+        }
+        return best;
+      }
+      : undefined;
 
     return {
       site,
@@ -1409,8 +1485,205 @@ export class Interiors {
       center,
       roomW,
       roomD,
-      actors
+      actors,
+      ceilingY: isMansion ? wallH : undefined,
+      floorHeightAt
     };
+  }
+
+  /**
+   * Rijiyar Lemo's own ground and upper floor. Partitions stay west of the
+   * upper slab because interior colliders are 2D; upstairs dividers are visual
+   * only so they cannot block the rooms below them.
+   */
+  private buildMansionInterior(
+    group: THREE.Group,
+    site: CitySite,
+    cfg: SiteConfig,
+    colliders: InteriorInstance['colliders'],
+    points: InteriorPointDef[],
+    walkables: InteriorWalkable[],
+    baseX: number,
+    roomW: number,
+    roomD: number,
+    wallH: number
+  ): void {
+    const floorY = 0.02;
+    const upperY = 3.62;
+    const x0 = baseX - roomW / 2;
+    const x1 = baseX + roomW / 2;
+    const z0 = -roomD / 2;
+    const z1 = roomD / 2;
+    const trim = 0x8e7852;
+
+    walkables.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, heightAt: () => floorY });
+
+    const solidWall = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
+      addBox(group, w, h, d, cfg.wallColor, x, y, z);
+      colliders.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minZ: z - d / 2,
+        maxZ: z + d / 2
+      });
+    };
+    const partitionX = (x: number, za: number, zb: number, gapZ?: number): void => {
+      const h = 3.35;
+      const y = h / 2;
+      if (gapZ === undefined) {
+        if (zb > za) solidWall(0.3, h, zb - za, x, y, (za + zb) / 2);
+        return;
+      }
+      const halfGap = 1.5;
+      if (gapZ - halfGap > za) {
+        solidWall(0.3, h, gapZ - halfGap - za, x, y, (za + gapZ - halfGap) / 2);
+      }
+      if (zb > gapZ + halfGap) {
+        solidWall(0.3, h, zb - gapZ - halfGap, x, y, (zb + gapZ + halfGap) / 2);
+      }
+    };
+    const partitionZ = (z: number, xa: number, xb: number, gapX?: number): void => {
+      const h = 3.35;
+      const y = h / 2;
+      if (gapX === undefined) {
+        if (xb > xa) solidWall(xb - xa, h, 0.3, (xa + xb) / 2, y, z);
+        return;
+      }
+      const halfGap = 1.5;
+      if (gapX - halfGap > xa) {
+        solidWall(gapX - halfGap - xa, h, 0.3, (xa + gapX - halfGap) / 2, y, z);
+      }
+      if (xb > gapX + halfGap) {
+        solidWall(xb - gapX - halfGap, h, 0.3, (xb + gapX + halfGap) / 2, y, z);
+      }
+    };
+
+    // Ground floor: foyer, parlour, dining area and a small study.
+    addBox(group, 8, 0.05, 12, 0x7d5c3a, x0 + 4, 0.045, 0);
+    addBox(group, 13, 0.05, 9, 0x6f5138, baseX - 10, 0.045, 5);
+    partitionX(baseX - 14, -10, 14, 2);
+    partitionZ(-8, x0 + 8, baseX - 14, baseX - 20);
+    partitionZ(8, baseX - 14, baseX + 0.4, baseX - 6);
+
+    addBox(group, 5.4, 0.85, 1.6, 0x4f5c68, baseX - 18, 0.48, 4);
+    addBox(group, 5.4, 0.12, 1.8, 0xb8c4cb, baseX - 18, 0.95, 4);
+    addBox(group, 1.4, 0.42, 2.6, trim, baseX - 10, 0.24, 4);
+    addBox(group, 1.4, 0.42, 2.6, trim, baseX - 10, 0.24, 8);
+    addBox(group, 4.8, 0.9, 1.5, 0x6d4f37, baseX - 10, 0.5, 6);
+
+    addBox(group, 6.2, 0.16, 3.2, 0xb08a58, baseX + 17, 0.92, -4);
+    for (const dx of [-2.4, 2.4]) {
+      for (const dz of [-1.1, 1.1]) {
+        addBox(group, 0.9, 0.9, 0.9, 0x4c463e, baseX + 17 + dx, 0.47, -4 + dz);
+      }
+    }
+    for (const z of [-12, -8, -4]) {
+      addBox(group, 6, 0.95, 0.8, 0x5b6670, baseX + 25, 0.5, z);
+      addBox(group, 6.2, 0.1, 0.95, 0xd8dee2, baseX + 25, 1.02, z);
+    }
+
+    addBox(group, 1.1, 0.75, 0.8, 0x3b342c, baseX + 24, 0.4, z1 - 3);
+    points.push({
+      id: `${site.id}-loot`,
+      label: 'TAKE CASH',
+      position: new THREE.Vector3(baseX + 24, floorY, z1 - 3.8),
+      kind: 'loot',
+      reward: 240
+    });
+
+    // Grand staircase: eighteen real-height steps leading to the upper landing.
+    const stairStartX = x0 + 8;
+    const stairRun = 18;
+    const stairEndX = stairStartX + stairRun;
+    const stairZ0 = z0 + 1.2;
+    const stairDepth = 4;
+    const stairZ = stairZ0 + stairDepth / 2;
+    const stepCount = 18;
+    const rise = (upperY - floorY) / stepCount;
+    const tread = stairRun / stepCount;
+    for (let i = 0; i < stepCount; i += 1) {
+      const height = (i + 1) * rise;
+      const colour = i % 2 === 0 ? 0xcbb693 : 0xd8c6a5;
+      addBox(
+        group,
+        tread,
+        height,
+        stairDepth,
+        colour,
+        stairStartX + (i + 0.5) * tread,
+        floorY + height / 2,
+        stairZ
+      );
+    }
+    walkables.push({
+      minX: stairStartX,
+      maxX: stairEndX,
+      minZ: stairZ0,
+      maxZ: stairZ0 + stairDepth,
+      heightAt: (x) => floorY + ((x - stairStartX) / stairRun) * (upperY - floorY)
+    });
+
+    const upperSlabs: Array<[number, number, number, number]> = [
+      [stairEndX - 1, baseX + 4, stairZ0, stairZ0 + stairDepth],
+      [baseX + 1, x1 - 0.6, z0 + 0.8, z1 - 0.8]
+    ];
+    for (const [minX, maxX, minZ, maxZ] of upperSlabs) {
+      addBox(
+        group,
+        maxX - minX,
+        0.3,
+        maxZ - minZ,
+        0xbba47e,
+        (minX + maxX) / 2,
+        upperY - 0.15,
+        (minZ + maxZ) / 2
+      );
+      walkables.push({ minX, maxX, minZ, maxZ, heightAt: () => upperY });
+    }
+
+    // Waist-high rails and a family gallery. Visual only: 2D colliders here
+    // would also block the dining room directly underneath.
+    const railY = upperY + 0.55;
+    addBox(group, 0.16, 1.1, stairDepth, trim, baseX + 0.5, railY, stairZ);
+    addBox(group, x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z0 + 0.9);
+    addBox(group, x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z1 - 0.9);
+    addBox(group, 5.2, 0.85, 1.4, 0x7a5d3c, baseX + 20, upperY + 0.46, 2);
+    addBox(group, 1.2, 1.3, 0.16, 0x35404a, baseX + 23, upperY + 0.68, -6);
+    points.push({
+      id: `${site.id}-gallery`,
+      label: 'VIEW THE GRA',
+      position: new THREE.Vector3(baseX + 20, upperY, 0),
+      kind: 'npc',
+      npcName: 'Lemo Gallery',
+      npcLine: 'From up here you can see the whole estate. The stairs were worth the climb.'
+    });
+
+    // Warm emissive strips light both levels without spending extra point lights.
+    const strips = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 0.08, 0.26),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+      8
+    );
+    strips.name = 'mansion-light-strips';
+    strips.castShadow = false;
+    strips.receiveShadow = false;
+    const dummy = new THREE.Object3D();
+    const warm = new THREE.Color(0xffe0a3);
+    let stripIndex = 0;
+    for (const x of [-18, -6, 6, 18]) {
+      for (const z of [-7, 7]) {
+        const y = x > 0 ? wallH - 0.7 : 3.25;
+        dummy.position.set(baseX + x, y, z);
+        dummy.scale.set(4, 1, 1);
+        dummy.updateMatrix();
+        strips.setMatrixAt(stripIndex, dummy.matrix);
+        strips.setColorAt(stripIndex, warm);
+        stripIndex += 1;
+      }
+    }
+    strips.instanceMatrix.needsUpdate = true;
+    if (strips.instanceColor) strips.instanceColor.needsUpdate = true;
+    group.add(strips);
   }
 
   private buildInteriorDoor(group: THREE.Group, site: CitySite, exitX: number, width: number): void {
