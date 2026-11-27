@@ -1,4 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { collectConsoleErrors } from './console-errors';
+import {
+  attachWebglDiagnostics,
+  installWebglDiagnostics,
+  type WebglDiagnostics
+} from './webgl-diagnostics';
 
 /**
  * The game owns requestAnimationFrame, so Playwright's default rAF polling can
@@ -57,11 +63,9 @@ async function withViewport<T>(
  * The game loop is stepped manually because rAF is throttled in a hidden tab.
  */
 test('boot → walk → run → air pose → fire → drive → save → restore', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(`console: ${message.text()}`);
-  });
+  const { errors } = collectConsoleErrors(page);
+  const diagnostics: WebglDiagnostics = { events: [], final: null };
+  await installWebglDiagnostics(page, diagnostics);
 
   // Fresh restored guest on first load; keep the session across the reload.
   // The intro DOM is static while the enlarged city is still constructing, so
@@ -3448,5 +3452,8 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(gear.landed.visible).toBe(true);
   });
 
+  // Diagnostics are attached alongside the failure; the assertion itself is
+  // unchanged and still fails on every error-typed console message.
+  await attachWebglDiagnostics(page, diagnostics, errors);
   expect(errors, errors.join('\n')).toEqual([]);
 });

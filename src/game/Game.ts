@@ -277,6 +277,7 @@ interface HudElements {
   death: HTMLElement | null;
   deathText: HTMLElement | null;
   deathButton: HTMLElement | null;
+  graphicsRecovery: HTMLElement | null;
 }
 
 const CAR_ACCEL = 8.5;
@@ -828,7 +829,8 @@ export class Game {
       dialogActions: byId('dialog-actions'),
       death: byId('death'),
       deathText: byId('death-text'),
-      deathButton: byId('death-button')
+      deathButton: byId('death-button'),
+      graphicsRecovery: byId('graphics-recovery')
     };
 
     // Progress is loaded in setUser(), once the profile id that owns the save
@@ -839,6 +841,29 @@ export class Game {
       if (event.target === this.ui.dialog) this.closeDialogue();
     });
     byId('dialog-close')?.addEventListener('click', () => this.closeDialogue());
+
+    // Three.js listens on this same canvas and restores its own GL state on
+    // 'webglcontextrestored'. Its listener was registered in the renderer
+    // constructor (before these), so it runs first; we only own the gameplay
+    // pause reason and the player-facing message around that lifecycle.
+    const renderCanvas = this.renderer.domElement;
+    renderCanvas.addEventListener('webglcontextlost', (event) => {
+      // Without preventDefault() the browser will never restore the context.
+      event.preventDefault();
+      // Persist synchronously: an interrupted session may never come back.
+      this.saveProgress();
+      this.setPauseReason('webgl-context-lost', true);
+      this.setGraphicsRecoveryVisible(true);
+    }, false);
+    renderCanvas.addEventListener('webglcontextrestored', () => {
+      // Respect Three.js's own restoration; do not recreate the renderer.
+      if (this.renderer.getContext().isContextLost()) return;
+      this.setGraphicsRecoveryVisible(false);
+      // Clear only our reason. Settings, dialogue, manual pause and the
+      // portrait gate keep their own reasons and stay in force.
+      this.setPauseReason('webgl-context-lost', false);
+      this.lastTime = performance.now();
+    }, false);
 
     this.giverMarker = this.createBeacon(0x5ad45a);
     this.objectiveMarker = this.createBeacon(0xffd24a);
@@ -1044,6 +1069,16 @@ export class Game {
 
   get activePauseReasons(): readonly PauseReason[] {
     return this.pauseState.snapshot();
+  }
+
+  /** True only while the graphics context owns its dedicated pause reason. */
+  get webglContextLost(): boolean {
+    return this.pauseState.has('webgl-context-lost');
+  }
+
+  /** Public for the context-recovery E2E and for diagnostics. */
+  get graphicsRecoveryVisible(): boolean {
+    return this.ui.graphicsRecovery?.classList.contains('open') ?? false;
   }
 
   /** Add or remove one overlay's reason without disturbing the others. */
@@ -6578,6 +6613,14 @@ export class Game {
     this.ui.toast.textContent = text;
     this.ui.toast.classList.add('show');
     this.toastTimer = 3.2;
+  }
+
+  /** The recovery card is owned solely by the WebGL context lifecycle. */
+  private setGraphicsRecoveryVisible(visible: boolean): void {
+    const overlay = this.ui.graphicsRecovery;
+    if (!overlay) return;
+    overlay.classList.toggle('open', visible);
+    overlay.setAttribute('aria-hidden', visible ? 'false' : 'true');
   }
 
   /** Photo mode hides the normal HUD toast, so its feedback lives above it. */

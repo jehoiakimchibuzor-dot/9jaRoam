@@ -8,7 +8,8 @@ export type PauseReason =
   | 'settings'
   | 'dialogue'
   | 'portrait-rotate'
-  | 'wardrobe';
+  | 'wardrobe'
+  | 'webgl-context-lost';
 
 export class PauseReasonSet {
   private readonly reasons = new Set<PauseReason>();

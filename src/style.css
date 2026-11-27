@@ -1790,6 +1790,63 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
   color: #ffd6ce;
 }
 
+#graphics-recovery {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(10, 18, 24, 0.74) 20%, rgba(4, 7, 10, 0.94) 100%);
+  transition: opacity 0.18s ease;
+}
+
+#graphics-recovery.open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.graphics-recovery-card {
+  width: min(420px, 86vw);
+  padding: 18px 24px 20px;
+  border-radius: 16px;
+  text-align: center;
+  border: 1px solid var(--hud-line, rgba(255, 210, 74, 0.45));
+  background: linear-gradient(160deg, rgba(18, 26, 30, 0.97), rgba(10, 14, 18, 0.97));
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--hud-text, #f2efe9);
+}
+
+.graphics-recovery-icon {
+  font-size: clamp(22px, 5vw, 34px);
+  line-height: 1;
+  color: var(--hud-gold, #ffd24a);
+}
+
+.graphics-recovery-card h2 {
+  margin: 8px 0 6px;
+  font-size: clamp(15px, 3vw, 21px);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-gold, #ffd24a);
+}
+
+.graphics-recovery-card p {
+  margin: 0;
+  font-size: clamp(11px, 2vw, 13px);
+  line-height: 1.45;
+  color: #dcd8d0;
+}
+
+.graphics-recovery-note {
+  margin-top: 10px !important;
+  color: rgba(220, 216, 208, 0.68) !important;
+  font-size: clamp(10px, 1.8vw, 12px) !important;
+}
+
 @media (max-height: 430px) {
   #hud-top {
     right: calc(204px + env(safe-area-inset-right));

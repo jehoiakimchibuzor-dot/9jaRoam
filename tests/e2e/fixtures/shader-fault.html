@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Isolated shader fault fixture</title>
+</head>
+<body>
+  <canvas id="fault" width="128" height="128"></canvas>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const result = {
+      threeRevision: THREE.REVISION,
+      webglVersion: '',
+      compileStatus: null,
+      infoLog: '',
+      rendered: false,
+      error: ''
+    };
+
+    try {
+      const renderer = new THREE.WebGLRenderer({
+        canvas: document.getElementById('fault'),
+        antialias: false
+      });
+      renderer.setSize(128, 128, false);
+      result.webglVersion = renderer.getContext().getParameter(renderer.getContext().VERSION);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 10);
+      camera.position.z = 2;
+      const material = new THREE.ShaderMaterial({
+        vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        // Deliberately invalid: Three.js must link-fail and report the real
+        // compiler log. Nothing here is synthetic console output.
+        fragmentShader: 'void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, not_a_real_glsl_identifier); }'
+      });
+      scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material));
+      renderer.render(scene, camera);
+      result.rendered = true;
+
+      const gl = renderer.getContext();
+      const shader = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(shader, material.fragmentShader);
+      gl.compileShader(shader);
+      result.compileStatus = gl.getShaderParameter(shader, gl.COMPILE_STATUS);
+      result.infoLog = gl.getShaderInfoLog(shader) || '';
+    } catch (cause) {
+      result.error = cause instanceof Error ? cause.message : String(cause);
+    }
+
+    window.__shaderFaultResult = result;
+  </script>
+</body>
+</html>

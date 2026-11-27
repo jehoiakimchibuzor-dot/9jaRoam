@@ -38,3 +38,24 @@ test('settings and dialogue reasons survive unrelated reason changes', () => {
   pauses.set('wardrobe', false);
   assert.equal(pauses.paused, false);
 });
+
+test('webgl context loss is idempotent and never clears an unrelated pause', () => {
+  const pauses = new PauseReasonSet();
+  pauses.set('manual', true);
+
+  assert.equal(pauses.set('webgl-context-lost', true), true);
+  assert.equal(pauses.set('webgl-context-lost', true), false);
+  assert.equal(pauses.has('webgl-context-lost'), true);
+  assert.deepEqual(pauses.snapshot(), ['manual', 'webgl-context-lost']);
+
+  // Restoration clears only the graphics reason; the player's own pause and
+  // every other overlay reason must stay in force.
+  assert.equal(pauses.set('webgl-context-lost', false), true);
+  assert.equal(pauses.paused, true);
+  assert.equal(pauses.has('manual'), true);
+  assert.equal(pauses.has('webgl-context-lost'), false);
+  assert.equal(pauses.set('webgl-context-lost', false), false);
+
+  pauses.set('manual', false);
+  assert.equal(pauses.paused, false);
+});
