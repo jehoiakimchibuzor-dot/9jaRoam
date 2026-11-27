@@ -36,6 +36,21 @@ async function bootAndFreezeGame(page: Page, label: string): Promise<void> {
   });
 }
 
+/** Run viewport-sensitive assertions and always restore the original viewport. */
+async function withViewport<T>(
+  page: Page,
+  size: { width: number; height: number },
+  body: () => Promise<T>
+): Promise<T> {
+  const original = page.viewportSize();
+  await page.setViewportSize(size);
+  try {
+    return await body();
+  } finally {
+    if (original) await page.setViewportSize(original);
+  }
+}
+
 /**
  * End-to-end guard for the regressions that keep reaching production:
  * walk vs run, skydiving limb signs, firing, vehicle entry, and save/restore.
@@ -53,6 +68,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   // seed a complete guest identity and verify the restored gameplay boot
   // instead of racing the splash/onboarding state machine under SwiftShader.
   await page.addInitScript(() => {
+    // Seed the restored guest before installing mocks. A browser that exposes a
+    // partially writable fullscreen/orientation API must never strand the intro
+    // flow simply because an optional mock failed to install.
     if (!sessionStorage.getItem('__smoke_seeded')) {
       localStorage.setItem('9ja_roam_onboard_seen', 'true');
       localStorage.setItem('9ja_roam_persona_seen', 'true');
@@ -68,6 +86,92 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       }));
       sessionStorage.setItem('__smoke_seeded', '1');
     }
+
+    // Deterministic fullscreen/orientation mocks. The game treats these APIs as
+    // best-effort; counting calls lets the rotate-recovery regression prove the
+    // retry path without depending on the headless browser's real UI.
+    const counters: any = {
+      requests: 0,
+      exits: 0,
+      locks: 0,
+      unlocks: 0,
+      installed: { fullscreenElement: false, request: false, exit: false, orientation: false }
+    };
+    (window as any).__smokeFullscreen = counters;
+    let mockFullscreenElement: Element | null = null;
+    const requestFullscreen = () => {
+      counters.requests += 1;
+      mockFullscreenElement = document.documentElement;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    };
+    const exitFullscreen = () => {
+      counters.exits += 1;
+      mockFullscreenElement = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    };
+    try {
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => mockFullscreenElement
+      });
+      counters.installed.fullscreenElement = true;
+    } catch { /* the real API already reports fullscreen state */ }
+    try {
+      Object.defineProperty(document.documentElement, 'requestFullscreen', {
+        configurable: true,
+        value: requestFullscreen
+      });
+      counters.installed.request = true;
+    } catch {
+      // Chromium can expose requestFullscreen as a non-configurable own member
+      // on the element; the prototype is the next reliable installation point.
+      try {
+        Object.defineProperty(Element.prototype, 'requestFullscreen', {
+          configurable: true,
+          value: requestFullscreen
+        });
+        counters.installed.request = true;
+      } catch {
+        try {
+          (document.documentElement as any).requestFullscreen = requestFullscreen;
+          counters.installed.request = (document.documentElement as any).requestFullscreen === requestFullscreen;
+        } catch { /* leave the platform API in place */ }
+      }
+    }
+    try {
+      Object.defineProperty(document, 'exitFullscreen', {
+        configurable: true,
+        value: exitFullscreen
+      });
+      counters.installed.exit = true;
+    } catch {
+      try {
+        (document as any).exitFullscreen = exitFullscreen;
+        counters.installed.exit = (document as any).exitFullscreen === exitFullscreen;
+      } catch { /* leave the platform API in place */ }
+    }
+    try {
+      const orientation = (screen as any).orientation;
+      if (orientation) {
+        Object.defineProperty(orientation, 'lock', {
+          configurable: true,
+          value: (value: string) => {
+            counters.locks += 1;
+            return value === 'landscape' ? Promise.resolve() : Promise.reject(new Error('bad orientation'));
+          }
+        });
+        Object.defineProperty(orientation, 'unlock', {
+          configurable: true,
+          value: () => {
+            counters.unlocks += 1;
+            return Promise.resolve();
+          }
+        });
+        counters.installed.orientation = true;
+      }
+    } catch { /* orientation lock remains best-effort in browsers without it */ }
   });
 
   await test.step('boot through the restored guest flow', async () => {
@@ -75,6 +179,113 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     // city. Commit navigation plus a gameplay-state check keep this bounded.
     await page.goto('/?diag=smoke', { waitUntil: 'commit' });
     await bootAndFreezeGame(page, 'initial boot');
+  });
+
+  await test.step('portrait rotate prompt recovers after fullscreen exits', async () => {
+    const settled = await page.evaluate(async () => {
+      const counters = (window as any).__smokeFullscreen;
+      const wasFullscreen = Boolean((document as any).fullscreenElement);
+      if (wasFullscreen) await (document as any).exitFullscreen();
+      const before = { ...counters };
+      const button = document.getElementById('fullscreen-toggle');
+      // A real tap fires pointerdown before click; both handlers must not race.
+      button?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      button?.click();
+      // enterFullscreen() awaits requestFullscreen, then .then() settles state.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      return {
+        requests: counters.requests - before.requests,
+        fullscreen: Boolean((document as any).fullscreenElement),
+        wasFullscreen,
+        installed: { ...counters.installed }
+      };
+    });
+    expect(
+      settled.requests,
+      `wasFullscreen=${settled.wasFullscreen} installed=${JSON.stringify(settled.installed)}`
+    ).toBe(1);
+    expect(settled.fullscreen).toBe(true);
+
+    await withViewport(page, { width: 600, height: 900 }, async () => {
+      const blocked = await page.evaluate(async () => {
+        window.dispatchEvent(new Event('resize'));
+        await Promise.resolve();
+        const g: any = (window as any).__roam.game;
+        return {
+          overlay: document.getElementById('rotate')?.classList.contains('is-hidden') !== true,
+          portrait: (window as any).__roam.portrait,
+          paused: g.isPaused,
+          reasons: g.activePauseReasons.slice()
+        };
+      });
+      expect(blocked.overlay).toBe(true);
+      expect(blocked.portrait).toBe(true);
+      expect(blocked.paused).toBe(true);
+      expect(blocked.reasons).toContain('portrait-rotate');
+
+      const exited = await page.evaluate(async () => {
+        await (document as any).exitFullscreen();
+        const g: any = (window as any).__roam.game;
+        return {
+          fullscreen: Boolean((document as any).fullscreenElement),
+          overlay: document.getElementById('rotate')?.classList.contains('is-hidden') !== true,
+          paused: g.isPaused,
+          reasons: g.activePauseReasons.slice()
+        };
+      });
+      expect(exited.fullscreen).toBe(false);
+      expect(exited.overlay).toBe(true);
+      expect(exited.paused).toBe(true);
+      expect(exited.reasons).toContain('portrait-rotate');
+
+      const retried = await page.evaluate(async () => {
+        const counters = (window as any).__smokeFullscreen;
+        const before = { ...counters };
+        const button = document.getElementById('rotate-continue');
+        button?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        button?.click();
+        // enterFullscreen().then() then tryLockLandscape().finally() all resolve.
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const g: any = (window as any).__roam.game;
+        return {
+          requests: counters.requests - before.requests,
+          locks: counters.locks - before.locks,
+          fullscreen: Boolean((document as any).fullscreenElement),
+          overlay: document.getElementById('rotate')?.classList.contains('is-hidden') !== true,
+          paused: g.isPaused,
+          reasons: g.activePauseReasons.slice()
+        };
+      });
+      // One tap must produce one request even though both pointerdown and the
+      // button handler are present, and a successful request must lock landscape.
+      expect(retried.requests).toBe(1);
+      expect(retried.locks).toBe(1);
+      expect(retried.fullscreen).toBe(true);
+      expect(retried.overlay).toBe(true);
+      expect(retried.paused).toBe(true);
+      expect(retried.reasons).toContain('portrait-rotate');
+    });
+
+    const restored = await page.evaluate(async () => {
+      window.dispatchEvent(new Event('resize'));
+      await Promise.resolve();
+      const g: any = (window as any).__roam.game;
+      const result = {
+        portrait: (window as any).__roam.portrait,
+        overlay: document.getElementById('rotate')?.classList.contains('is-hidden') !== true,
+        reasons: g.activePauseReasons.slice()
+      };
+      await (document as any).exitFullscreen();
+      return result;
+    });
+    expect(restored.portrait).toBe(false);
+    expect(restored.overlay).toBe(false);
+    expect(restored.reasons).not.toContain('portrait-rotate');
   });
 
   await test.step('collision index and Y bounds are active', async () => {
@@ -487,6 +698,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const floods = g.pointLights.filter((light: any) => light.userData.isAirportFlood);
       const nightIntensity = Math.max(...floods.map((light: any) => light.intensity));
       g.player.group.position.set(945, g.city.groundHeightAt(945, -300), -300);
+      g.scene.updateMatrixWorld(true);
       g.updatePointLightBudget();
       const visibleAtTerminal = floods.filter((light: any) => light.visible).length;
       const day = sample(12);
@@ -494,6 +706,7 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       g.gameClockMs = savedClock;
       g.lightingMinute = savedMinute;
       g.player.group.position.copy(savedPosition);
+      g.scene.updateMatrixWorld(true);
       g.updatePointLightBudget();
       g.updateTimeOfDay();
       return {
@@ -627,7 +840,13 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(card.toast).toBe(true);
 
     await page.evaluate(() => {
+      // V now belongs to passenger boarding and must not touch photo mode.
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', bubbles: true }));
+    });
+    expect(await page.evaluate(() => document.body.classList.contains('photo-active'))).toBe(true);
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
     });
     const exited = await page.evaluate(() => ({
       active: document.body.classList.contains('photo-active'),
@@ -635,6 +854,34 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     }));
     expect(exited.active).toBe(false);
     expect(exited.locked).toBe(false);
+  });
+
+  await test.step('V boards passengers and C crouches without opening overlays', async () => {
+    const ownership = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const key = (code: string) =>
+        window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+
+      g.input.reset();
+      key('KeyV');
+      const v = {
+        passenger: g.input.consumePassenger(),
+        photo: document.body.classList.contains('photo-active')
+      };
+
+      g.input.reset();
+      key('KeyC');
+      const c = {
+        crouch: g.input.consumeD(),
+        board: document.getElementById('dialog')?.classList.contains('open') === true
+      };
+      g.input.reset();
+      return { v, c };
+    });
+    expect(ownership.v.passenger).toBe(true);
+    expect(ownership.v.photo).toBe(false);
+    expect(ownership.c.crouch).toBe(true);
+    expect(ownership.c.board).toBe(false);
   });
 
   await test.step('map renderer owns both canvases', async () => {
@@ -739,6 +986,614 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(board.body).toContain('HOT PURSUIT');
     expect(board.options).toBeGreaterThan(1);
     expect(board.closed).toBe(true);
+
+    const shortcuts = await page.evaluate(() => {
+      const dialog = document.getElementById('dialog');
+      const key = (code: string) =>
+        window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+      key('KeyH');
+      const openedByH = dialog?.classList.contains('open') === true;
+      document.getElementById('dialog-close')?.click();
+      key('KeyC');
+      const openedByC = dialog?.classList.contains('open') === true;
+      (window as any).__roam.game.input.reset();
+      return { openedByH, openedByC };
+    });
+    expect(shortcuts.openedByH).toBe(true);
+    expect(shortcuts.openedByC).toBe(false);
+  });
+
+  await test.step('photo and hustle overlays respect blocking states', async () => {
+    const guards = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = g.activePauseReasons.slice();
+      original.forEach((reason: string) => g.setPauseReason(reason, false));
+      g.closeDialogue();
+      g.setPhotoMode(false);
+      g.updateButtonLabels();
+      const key = (code: string) =>
+        window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+
+      g.setPauseReason('manual', true);
+      key('KeyP');
+      document.getElementById('photo-toggle')?.click();
+      const pausedPhoto = document.body.classList.contains('photo-active');
+      document.getElementById('contracts-toggle')?.click();
+      key('KeyH');
+      const pausedBoard = document.getElementById('dialog')?.classList.contains('open') === true;
+      g.setPauseReason('manual', false);
+
+      g.showDialogue('TEST', 'blocked', [{ label: 'LEAVE', action: () => g.closeDialogue() }]);
+      key('KeyP');
+      document.getElementById('photo-toggle')?.click();
+      const dialoguePhoto = document.body.classList.contains('photo-active');
+      g.closeDialogue();
+      g.updateButtonLabels();
+
+      g.setPhotoMode(true);
+      const photoLocked = document.getElementById('controls')?.classList.contains('is-locked') === true;
+      g.setPauseReason('manual', true);
+      g.setPhotoMode(false);
+      const exitIntoPause = {
+        active: document.body.classList.contains('photo-active'),
+        locked: document.getElementById('controls')?.classList.contains('is-locked') === true,
+        reasons: g.activePauseReasons.slice()
+      };
+      g.setPauseReason('manual', false);
+      g.setPhotoMode(false);
+      original.forEach((reason: string) => g.setPauseReason(reason, true));
+      g.updateButtonLabels();
+      return { pausedPhoto, pausedBoard, dialoguePhoto, photoLocked, exitIntoPause };
+    });
+    expect(guards.pausedPhoto).toBe(false);
+    expect(guards.pausedBoard).toBe(false);
+    expect(guards.dialoguePhoto).toBe(false);
+    expect(guards.photoLocked).toBe(true);
+    expect(guards.exitIntoPause.active).toBe(false);
+    expect(guards.exitIntoPause.locked).toBe(true);
+    expect(guards.exitIntoPause.reasons).toEqual(['manual']);
+  });
+
+  await test.step('fall controls are chute-only and help text matches the keys', async () => {
+    const help = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const wasPaused = (g.input as any).paused;
+      const wasMode = g.input.mode;
+      g.input.setControlMode('foot');
+      g.input.setPaused(true);
+      const foot = document.querySelector('#controls-help .help-desktop')?.textContent ?? '';
+      g.input.setControlMode('car');
+      const car = document.querySelector('#controls-help .help-desktop')?.textContent ?? '';
+      g.input.setControlMode('heli');
+      const heli = document.querySelector('#controls-help .help-desktop')?.textContent ?? '';
+      g.input.setControlMode('plane');
+      const plane = document.querySelector('#controls-help .help-desktop')?.textContent ?? '';
+
+      g.input.setControlMode('fall');
+      const fall = document.querySelector('#controls-help .help-desktop')?.textContent ?? '';
+      const primary = document.querySelector('#act-primary .tctrl-label')?.textContent ?? '';
+      const a1Hidden = document.getElementById('act-a1')?.classList.contains('is-hidden') === true;
+      const a1Label = document.querySelector('#act-a1 .tctrl-label')?.textContent ?? '';
+
+      g.input.setControlMode(wasMode);
+      g.input.setPaused(wasPaused);
+      return {
+        foot, car, heli, plane, fall, primary, a1Hidden, a1Label,
+        restored: { mode: g.input.mode, expected: wasMode }
+      };
+    });
+    expect(help.foot).toContain('Space jump');
+    expect(help.foot).toContain('C crouch');
+    expect(help.foot).toContain('V board passenger');
+    expect(help.foot).not.toContain('handbrake');
+    expect(help.car).toContain('Shift handbrake');
+    expect(help.heli).toContain('W/↑ throttle + climb');
+    expect(help.heli).toContain('S/↓ descend');
+    expect(help.heli).toContain('E exit or bail out');
+    expect(help.heli).not.toContain('Space climb');
+    expect(help.plane).toContain('S/↓ brake + dive');
+    expect(help.plane).toContain('E exit or bail out');
+    expect(help.plane).not.toContain('Space climb');
+    expect(help.foot).toContain('KEYBOARD AFTER RESUMING');
+    expect(help.foot).toContain('P photo mode');
+    expect(help.foot).toContain('H hustle board');
+    expect(help.foot).toContain('R reload');
+    expect(help.foot).not.toContain('R eject');
+    expect(help.foot).not.toContain('Space jump or handbrake');
+    expect(help.primary).toBe('CHUTE');
+    expect(help.a1Hidden).toBe(true);
+    expect(help.a1Label).not.toContain('EJECT');
+    expect(help.fall).toContain('CHUTE button opens the parachute');
+    expect(help.fall).not.toContain('eject');
+    expect(help.restored.mode).toBe(help.restored.expected);
+  });
+
+  await test.step('pause reasons combine without duplicated resize state', async () => {
+    const pauses = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = g.activePauseReasons.slice();
+      original.forEach((reason: string) => g.setPauseReason(reason, false));
+
+      const initial = g.paused;
+      g.setPauseReason('portrait-rotate', true);
+      const portrait = { paused: g.paused, reasons: g.activePauseReasons.slice() };
+      g.setPauseReason('portrait-rotate', true);
+      const repeated = g.activePauseReasons.slice();
+
+      g.setPauseReason('settings', true);
+      g.setPauseReason('portrait-rotate', false);
+      const settingsOnly = { paused: g.paused, reasons: g.activePauseReasons.slice() };
+      g.setPauseReason('settings', false);
+      const resumed = !g.paused;
+
+      original.forEach((reason: string) => g.setPauseReason(reason, true));
+      return {
+        initial, portrait, repeated, settingsOnly, resumed,
+        restored: { paused: g.paused, reasons: g.activePauseReasons.slice() }
+      };
+    });
+    expect(pauses.initial).toBe(false);
+    expect(pauses.portrait.paused).toBe(true);
+    expect(pauses.portrait.reasons).toEqual(['portrait-rotate']);
+    expect(pauses.repeated).toEqual(pauses.portrait.reasons);
+    expect(pauses.settingsOnly.paused).toBe(true);
+    expect(pauses.settingsOnly.reasons).toEqual(['settings']);
+    expect(pauses.resumed).toBe(true);
+    expect(pauses.restored.paused).toBe(pauses.initial);
+    expect(pauses.restored.reasons).toEqual([]);
+  });
+
+  await test.step('real overlay owners keep pause reasons independent', async () => {
+    const settings = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = g.activePauseReasons.slice();
+      original.forEach((reason: string) => g.setPauseReason(reason, false));
+
+      g.setPauseReason('manual', true);
+      // The help card's settings button delegates to the real SettingsPanel.
+      (g.input as any).onSettings?.();
+      const opened = {
+        panel: document.getElementById('settings-panel')?.classList.contains('is-active') === true,
+        reasons: g.activePauseReasons.slice(),
+        paused: g.isPaused
+      };
+      document.getElementById('settings-close')?.click();
+      const closed = {
+        panel: document.getElementById('settings-panel')?.classList.contains('is-active') === true,
+        reasons: g.activePauseReasons.slice(),
+        paused: g.isPaused
+      };
+      // Clear every reason this step added before restoring the original set;
+      // otherwise manual pause leaks into every later geometry assertion.
+      g.activePauseReasons
+        .slice()
+        .forEach((reason: string) => g.setPauseReason(reason, false));
+      original.forEach((reason: string) => g.setPauseReason(reason, true));
+      return { opened, closed };
+    });
+    expect(settings.opened.panel).toBe(true);
+    expect(settings.opened.reasons).toEqual(['manual', 'settings']);
+    expect(settings.opened.paused).toBe(true);
+    expect(settings.closed.panel).toBe(false);
+    expect(settings.closed.reasons).toEqual(['manual']);
+    expect(settings.closed.paused).toBe(true);
+
+    await withViewport(page, { width: 600, height: 900 }, async () => {
+      const dialogue = await page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = g.activePauseReasons.slice();
+        original.forEach((reason: string) => g.setPauseReason(reason, false));
+
+        window.dispatchEvent(new Event('resize'));
+        const portrait = g.activePauseReasons.slice();
+        g.showDialogue('TEST', 'pause overlap', [{ label: 'LEAVE', action: () => g.closeDialogue() }]);
+        const opened = {
+          dialog: document.getElementById('dialog')?.classList.contains('open') === true,
+          reasons: g.activePauseReasons.slice()
+        };
+        for (let i = 0; i < 4; i += 1) window.dispatchEvent(new Event('resize'));
+        const resized = {
+          dialog: document.getElementById('dialog')?.classList.contains('open') === true,
+          reasons: g.activePauseReasons.slice()
+        };
+        g.closeDialogue();
+        g.updateButtonLabels();
+        const closed = {
+          dialog: document.getElementById('dialog')?.classList.contains('open') === true,
+          reasons: g.activePauseReasons.slice()
+        };
+        original.forEach((reason: string) => g.setPauseReason(reason, true));
+        return { portrait, opened, resized, closed };
+      });
+      expect(dialogue.portrait).toEqual(['portrait-rotate']);
+      expect(dialogue.opened.dialog).toBe(true);
+      expect(dialogue.opened.reasons).toEqual(['portrait-rotate', 'dialogue']);
+      expect(dialogue.resized.dialog).toBe(true);
+      expect(dialogue.resized.reasons).toEqual(dialogue.opened.reasons);
+      expect(dialogue.closed.dialog).toBe(false);
+      expect(dialogue.closed.reasons).toEqual(['portrait-rotate']);
+    });
+
+    const wardrobe = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = g.activePauseReasons.slice();
+      original.forEach((reason: string) => g.setPauseReason(reason, false));
+      const appearance = JSON.stringify(g.player.appearance);
+      const customized = g.appearanceCustomized;
+
+      g.openPlayerWardrobe();
+      const opened = {
+        creator: document.getElementById('character-creator')?.classList.contains('is-active') === true,
+        reasons: g.activePauseReasons.slice()
+      };
+      g.openPlayerWardrobe();
+      const reentrant = g.activePauseReasons.slice();
+      document.getElementById('creator-cancel')?.click();
+      const cancelled = {
+        creator: document.getElementById('character-creator')?.classList.contains('is-active') === true,
+        reasons: g.activePauseReasons.slice()
+      };
+
+      g.openPlayerWardrobe();
+      document.getElementById('creator-apply')?.click();
+      const applied = {
+        creator: document.getElementById('character-creator')?.classList.contains('is-active') === true,
+        reasons: g.activePauseReasons.slice()
+      };
+
+      g.player.setAppearance(JSON.parse(appearance));
+      g.appearanceCustomized = customized;
+      original.forEach((reason: string) => g.setPauseReason(reason, true));
+      return { opened, reentrant, cancelled, applied };
+    });
+    expect(wardrobe.opened.creator).toBe(true);
+    expect(wardrobe.opened.reasons).toEqual(['wardrobe']);
+    expect(wardrobe.reentrant).toEqual(['wardrobe']);
+    expect(wardrobe.cancelled.creator).toBe(false);
+    expect(wardrobe.cancelled.reasons).toEqual([]);
+    expect(wardrobe.applied.creator).toBe(false);
+    expect(wardrobe.applied.reasons).toEqual([]);
+
+    const legacy = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = g.activePauseReasons.slice();
+      original.forEach((reason: string) => g.setPauseReason(reason, false));
+      g.setPauseReason('settings', true);
+      g.paused = false;
+      const result = { paused: g.isPaused, reasons: g.activePauseReasons.slice() };
+      g.setPauseReason('settings', false);
+      original.forEach((reason: string) => g.setPauseReason(reason, true));
+      return result;
+    });
+    expect(legacy.paused).toBe(true);
+    expect(legacy.reasons).toEqual(['settings']);
+  });
+
+  await test.step('normal frame loop freezes all gameplay while paused', async () => {
+    const loop = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const original = {
+        running: g.running,
+        lastTime: g.lastTime,
+        clock: g.gameClockMs,
+        reasons: g.activePauseReasons.slice(),
+        raf: window.requestAnimationFrame,
+        update: g.update,
+        render: g.renderer.render,
+        expandShadow: g.expandShadow,
+        multiplayer: g.multiplayerCtl.update,
+        updateClock: g.updateClock,
+        night: g.syncBillboardNightFactor,
+        billboard: g.billboard?.update,
+        slideshow: g.slideshowBillboard?.update,
+        lights: g.updatePointLightBudget,
+        photoCamera: g.updatePhotoCamera,
+        adapt: g.adaptResolution
+      };
+      original.reasons.forEach((reason: string) => g.setPauseReason(reason, false));
+
+      const updates: number[] = [];
+      const noop = () => {};
+      window.requestAnimationFrame = () => 0;
+      g.renderer.render = noop;
+      g.expandShadow = noop;
+      g.multiplayerCtl.update = noop;
+      g.updateClock = noop;
+      g.syncBillboardNightFactor = noop;
+      if (g.billboard) g.billboard.update = noop;
+      if (g.slideshowBillboard) g.slideshowBillboard.update = noop;
+      g.updatePointLightBudget = noop;
+      g.updatePhotoCamera = noop;
+      g.adaptResolution = noop;
+      g.update = (dt: number) => { updates.push(dt); };
+
+      g.running = true;
+      g.lastTime = 1000;
+      g.gameClockMs = 10000;
+      g.setPauseReason('manual', true);
+      g.loop(900000);
+      const paused = { updates: updates.length, clock: g.gameClockMs };
+
+      g.setPauseReason('manual', false);
+      g.loop(900016);
+      const resumed = { updates: updates.slice(), clock: g.gameClockMs };
+
+      g.running = original.running;
+      g.lastTime = original.lastTime;
+      g.gameClockMs = original.clock;
+      delete g.update;
+      window.requestAnimationFrame = original.raf;
+      g.renderer.render = original.render;
+      g.expandShadow = original.expandShadow;
+      g.multiplayerCtl.update = original.multiplayer;
+      g.updateClock = original.updateClock;
+      g.syncBillboardNightFactor = original.night;
+      if (g.billboard) g.billboard.update = original.billboard;
+      if (g.slideshowBillboard) g.slideshowBillboard.update = original.slideshow;
+      g.updatePointLightBudget = original.lights;
+      g.updatePhotoCamera = original.photoCamera;
+      g.adaptResolution = original.adapt;
+      original.reasons.forEach((reason: string) => g.setPauseReason(reason, true));
+      return { paused, resumed };
+    });
+    expect(loop.paused.updates).toBe(0);
+    expect(loop.paused.clock).toBe(10000);
+    expect(loop.resumed.updates).toEqual([0.016]);
+    expect(loop.resumed.clock).toBeLessThan(10000 + 1000);
+  });
+
+  await test.step('compact landscape text meets the mobile readability floor', async () => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const fonts = await page.evaluate(() => {
+      const g: any = (window as any).__roam.game;
+      const wasPaused = (g.input as any).paused;
+      g.input.setControlMode('foot');
+      g.input.setPaused(true);
+      const px = (selector: string): number =>
+        parseFloat(getComputedStyle(document.querySelector(selector)!).fontSize);
+      const result = {
+        objectiveTitle: px('#objective-title'),
+        objectiveBody: px('#objective-body'),
+        hint: px('#hint'),
+        helpKey: px('#controls-help .help-key'),
+        helpDesc: px('#controls-help .help-desc'),
+        helpDesktop: px('#controls-help .help-desktop'),
+        touchLabel: px('#controls .tctrl-label'),
+        stickLabel: px('#controls .stick-label')
+      };
+      g.input.setPaused(wasPaused);
+      return result;
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    expect(fonts.objectiveTitle).toBeGreaterThanOrEqual(10);
+    expect(fonts.objectiveBody).toBeGreaterThanOrEqual(11);
+    expect(fonts.hint).toBeGreaterThanOrEqual(10);
+    expect(fonts.helpKey).toBeGreaterThanOrEqual(10);
+    expect(fonts.helpDesc).toBeGreaterThanOrEqual(11);
+    expect(fonts.helpDesktop).toBeGreaterThanOrEqual(10);
+    expect(fonts.touchLabel).toBeGreaterThanOrEqual(10);
+    expect(fonts.stickLabel).toBeGreaterThanOrEqual(10);
+  });
+
+  await test.step('touch labels fit compact landscape viewports in both themes', async () => {
+    const sizes = [
+      { width: 844, height: 390 },
+      { width: 740, height: 360 },
+      { width: 568, height: 320 }
+    ];
+    for (const size of sizes) {
+      await withViewport(page, size, async () => {
+        for (const theme of ['dark', 'light']) {
+          const result = await page.evaluate((themeName: string) => {
+            const g: any = (window as any).__roam.game;
+            const root = document.documentElement;
+            const previousTheme = root.dataset.theme;
+            const previousMode = g.input.mode;
+            const previousReasons = g.activePauseReasons.slice();
+            const violations: string[] = [];
+            let pauseStates: any = null;
+            let resumedState: any = null;
+            root.dataset.theme = themeName;
+
+            const rect = (el: Element) => {
+              const box = el.getBoundingClientRect();
+              return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+            };
+            const intersects = (a: ReturnType<typeof rect>, b: ReturnType<typeof rect>) =>
+              a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+            const adjacentRect = (id: string) => {
+              const element = document.getElementById(id);
+              return element ? rect(element) : null;
+            };
+
+            // The pause disc shows PAUSE while gameplay is running and PLAY
+            // while it is paused. Both are production states, so both are
+            // measured from the real visible label instead of computed fonts.
+            const measurePauseButton = () => {
+              const button = document.getElementById('btn-pause');
+              const label = button?.querySelector<HTMLElement>('.tctrl-label') ?? null;
+              if (!button || !label) {
+                violations.push(`${themeName}: pause button or label missing`);
+                return null;
+              }
+              const buttonRect = rect(button);
+              const labelRect = rect(label);
+              const buttonStyle = getComputedStyle(button);
+              const labelStyle = getComputedStyle(label);
+              const weapon = adjacentRect('btn-weapon');
+              const fullscreen = adjacentRect('fullscreen-toggle');
+              const hudTop = adjacentRect('hud-top');
+              return {
+                text: label.textContent?.trim() ?? '',
+                font: parseFloat(labelStyle.fontSize),
+                clientWidth: label.clientWidth,
+                scrollWidth: label.scrollWidth,
+                height: labelRect.height,
+                buttonWidth: buttonRect.width,
+                buttonHeight: buttonRect.height,
+                visible:
+                  buttonRect.width > 0 && buttonRect.height > 0 &&
+                  labelRect.width > 0 && labelRect.height > 0 &&
+                  buttonStyle.display !== 'none' && buttonStyle.visibility !== 'hidden' &&
+                  labelStyle.display !== 'none' && labelStyle.visibility !== 'hidden',
+                labelInside:
+                  labelRect.top >= buttonRect.top - 1 && labelRect.bottom <= buttonRect.bottom + 1 &&
+                  labelRect.left >= buttonRect.left - 1 && labelRect.right <= buttonRect.right + 1,
+                overlapsWeapon: weapon ? intersects(buttonRect, weapon) : false,
+                overlapsFullscreen: fullscreen ? intersects(buttonRect, fullscreen) : false,
+                overlapsHudTop: hudTop ? intersects(buttonRect, hudTop) : false,
+                weaponGap: weapon ? weapon.left - buttonRect.right : 0,
+                fullscreenGap: fullscreen ? fullscreen.left - buttonRect.right : 0,
+                hudTopGap: hudTop ? hudTop.left - buttonRect.right : 0
+              };
+            };
+
+            try {
+              previousReasons.forEach((reason: string) => g.setPauseReason(reason, false));
+              resumedState = { paused: g.isPaused, reasons: g.activePauseReasons.slice() };
+              const resumed = measurePauseButton();
+              g.setPauseReason('manual', true);
+              const paused = measurePauseButton();
+              pauseStates = { resumed, paused };
+
+              for (const mode of ['foot', 'car']) {
+                g.input.setControlMode(mode);
+                const buttons = Array.from(
+                  document.querySelectorAll<HTMLElement>('#controls .tctrl.has-label')
+                ).filter((button) => {
+                  const box = button.getBoundingClientRect();
+                  return box.width > 0 && box.height > 0 && !button.classList.contains('is-hidden');
+                });
+
+                for (const button of buttons) {
+                  const label = button.querySelector<HTMLElement>('.tctrl-label');
+                  if (!label || !label.textContent?.trim()) {
+                    violations.push(`${themeName}/${mode}: unlabelled visible control ${button.id}`);
+                    continue;
+                  }
+                  const buttonRect = rect(button);
+                  const labelRect = rect(label);
+                  if (buttonRect.width < 40 || buttonRect.height < 40) {
+                    violations.push(`${themeName}/${mode}: ${button.id} target ${buttonRect.width}x${buttonRect.height}`);
+                  }
+                  if (label.scrollWidth > label.clientWidth + 1) {
+                    violations.push(`${themeName}/${mode}: ${button.id} label ellipsized`);
+                  }
+                  if (
+                    labelRect.top < buttonRect.top - 1 || labelRect.bottom > buttonRect.bottom + 1 ||
+                    labelRect.left < buttonRect.left - 1 || labelRect.right > buttonRect.right + 1
+                  ) {
+                    violations.push(`${themeName}/${mode}: ${button.id} label outside its button`);
+                  }
+                  for (const other of buttons) {
+                    if (other === button) continue;
+                    if (intersects(labelRect, rect(other))) {
+                      violations.push(`${themeName}/${mode}: ${button.id} label overlaps ${other.id}`);
+                    }
+                  }
+                }
+
+                for (const stick of document.querySelectorAll<HTMLElement>('#controls .stick-label')) {
+                  const parent = stick.parentElement;
+                  if (!parent) continue;
+                  const parentRect = rect(parent);
+                  const stickRect = rect(stick);
+                  if (parentRect.width === 0 || parentRect.height === 0) continue;
+                  if (stick.scrollWidth > stick.clientWidth + 1) {
+                    violations.push(`${themeName}/${mode}: stick label ellipsized`);
+                  }
+                  if (
+                    stickRect.top < parentRect.top - 1 || stickRect.bottom > parentRect.bottom + 1 ||
+                    stickRect.left < parentRect.left - 1 || stickRect.right > parentRect.right + 1
+                  ) {
+                    violations.push(`${themeName}/${mode}: stick label outside its pad`);
+                  }
+                }
+              }
+            } finally {
+              g.activePauseReasons
+                .slice()
+                .forEach((reason: string) => g.setPauseReason(reason, false));
+              previousReasons.forEach((reason: string) => g.setPauseReason(reason, true));
+              g.input.setControlMode(previousMode);
+              if (previousTheme === undefined) delete root.dataset.theme;
+              else root.dataset.theme = previousTheme;
+            }
+
+            return {
+              violations,
+              pauseStates,
+              resumedState,
+              modeRestored: g.input.mode === previousMode,
+              themeRestored: root.dataset.theme === previousTheme,
+              reasonsRestored: JSON.stringify(g.activePauseReasons.slice()) === JSON.stringify(previousReasons)
+            };
+          }, theme);
+          const assertPauseState = (state: any, expectedText: 'PAUSE' | 'PLAY', label: string) => {
+            expect(state, `${label}: missing pause state`).not.toBeNull();
+            expect(state.text, `${label}: label text`).toBe(expectedText);
+            expect(state.visible, `${label}: label visible`).toBe(true);
+            expect(state.font, `${label}: font floor`).toBeGreaterThanOrEqual(10);
+            expect(state.clientWidth, `${label}: client width`).toBeGreaterThan(0);
+            expect(state.scrollWidth, `${label}: scroll width`).toBeLessThanOrEqual(state.clientWidth + 1);
+            expect(state.height, `${label}: rendered label height`).toBeGreaterThan(0);
+            expect(state.height, `${label}: label within button height`).toBeLessThanOrEqual(state.buttonHeight + 1);
+            expect(state.buttonWidth, `${label}: button width`).toBeGreaterThanOrEqual(40);
+            expect(state.buttonHeight, `${label}: button height`).toBeGreaterThanOrEqual(40);
+            expect(state.labelInside, `${label}: label inside button`).toBe(true);
+            expect(state.overlapsWeapon, `${label}: weapon overlap`).toBe(false);
+            expect(state.overlapsFullscreen, `${label}: fullscreen overlap`).toBe(false);
+            expect(state.overlapsHudTop, `${label}: hud top overlap`).toBe(false);
+            expect(state.weaponGap, `${label}: weapon gap`).toBeGreaterThanOrEqual(0);
+            expect(state.fullscreenGap, `${label}: fullscreen gap`).toBeGreaterThanOrEqual(0);
+            expect(state.hudTopGap, `${label}: hud top gap`).toBeGreaterThanOrEqual(0);
+          };
+          expect(result.resumedState.paused, `${theme}: resumed before geometry`).toBe(false);
+          expect(result.resumedState.reasons, `${theme}: reasons cleared before geometry`).toEqual([]);
+          assertPauseState(result.pauseStates?.resumed, 'PAUSE', `${theme} resumed`);
+          assertPauseState(result.pauseStates?.paused, 'PLAY', `${theme} paused`);
+          expect(result.reasonsRestored, `${theme}: pause reasons restored`).toBe(true);
+          expect(result.violations, result.violations.join('\n')).toEqual([]);
+          expect(result.modeRestored).toBe(true);
+          expect(result.themeRestored).toBe(true);
+        }
+      });
+    }
+  });
+
+  await test.step('pause help card scrolls on short landscape screens', async () => {
+    await withViewport(page, { width: 844, height: 320 }, async () => {
+      const help = await page.evaluate(() => {
+        const g: any = (window as any).__roam.game;
+        const original = g.activePauseReasons.slice();
+        original.forEach((reason: string) => g.setPauseReason(reason, false));
+        g.setPauseReason('manual', true);
+        g.input.setPaused(true);
+        const card = document.getElementById('controls-help') as HTMLElement;
+        card.scrollTop = card.scrollHeight;
+        const result = {
+          hidden: card.hidden,
+          pointerEvents: getComputedStyle(card).pointerEvents,
+          overflow: getComputedStyle(card).overflowY,
+          clientHeight: card.clientHeight,
+          scrollHeight: card.scrollHeight,
+          scrollTop: card.scrollTop,
+          viewport: window.innerHeight
+        };
+        g.input.setPaused(false);
+        g.setPauseReason('manual', false);
+        original.forEach((reason: string) => g.setPauseReason(reason, true));
+        return result;
+      });
+      expect(help.hidden).toBe(false);
+      expect(help.pointerEvents).toBe('auto');
+      expect(help.overflow).toBe('auto');
+      expect(help.clientHeight).toBeLessThanOrEqual(help.viewport - 20);
+      expect(help.scrollHeight).toBeGreaterThan(help.clientHeight);
+      expect(help.scrollTop).toBeGreaterThan(0);
+      expect(help.scrollTop + help.clientHeight).toBeGreaterThanOrEqual(help.scrollHeight - 2);
+    });
   });
 
   const movement = await test.step('walk and run are distinct poses', async () =>
@@ -862,7 +1717,11 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   await test.step('nitro sits above the steering pad and lasts longer than a second', async () => {
     const nitro = await page.evaluate(() => {
       const g: any = (window as any).__roam.game;
-      g.paused = true;
+      // The manual harness froze rAF; refresh the labels the live loop normally
+      // updates before pausing so the car layout is the one being measured.
+      const savedReasons = g.activePauseReasons.slice();
+      savedReasons.forEach((reason: string) => g.setPauseReason(reason, false));
+      g.updateButtonLabels();
       const nitroButton = document.getElementById('act-a1')!;
       const steerBox = document.getElementById('steer-pad')!.getBoundingClientRect();
       const nitroBox = nitroButton.getBoundingClientRect();
@@ -881,6 +1740,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
       const afterRefill = car.nitro ?? 0;
       g.input.touchGas = false;
       g.input.refreshHeldFlags();
+      // Preserve the step's original terminal paused state without letting the
+      // canonical setter reset the held flags used by the boost measurement.
+      g.paused = true;
       return {
         label: nitroButton.getAttribute('aria-label') ?? '',
         reverseLabel: document.getElementById('act-a4')?.getAttribute('aria-label') ?? '',
@@ -890,17 +1752,25 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         ),
         aboveSteer: steerBox.top - nitroBox.bottom,
         afterBoost,
-        afterRefill
+        afterRefill,
+        mode: g.mode,
+        reasons: g.activePauseReasons.slice()
       };
     });
-    expect(nitro.label).toContain('Nitro');
+    expect(
+      nitro.label,
+      `mode=${nitro.mode} reasons=${JSON.stringify(nitro.reasons)}`
+    ).toContain('Nitro');
     expect(nitro.reverseLabel).toContain('Reverse');
     expect(nitro.classes).toContain('nitro-above-steer');
     expect(nitro.centreOffset).toBeLessThan(40);
     expect(nitro.aboveSteer).toBeGreaterThan(-10);
     expect(nitro.aboveSteer).toBeLessThan(70);
     expect(nitro.afterBoost).toBeGreaterThan(0.45);
-    expect(nitro.afterBoost).toBeLessThan(0.75);
+    expect(
+      nitro.afterBoost,
+      `mode=${nitro.mode} reasons=${JSON.stringify(nitro.reasons)}`
+    ).toBeLessThan(0.75);
     expect(nitro.afterRefill).toBeGreaterThan(nitro.afterBoost + 0.04);
   });
 
@@ -926,6 +1796,44 @@ test('boot → walk → run → air pose → fire → drive → save → restore
     expect(hud.overlapsContracts).toBe(false);
     expect(hud.photoGap).toBeGreaterThan(0);
     expect(hud.contractsGap).toBeGreaterThan(hud.photoGap);
+  });
+
+  await test.step('objective card clears the minimap on narrow landscape screens', async () => {
+    for (const size of [
+      { width: 844, height: 390 },
+      { width: 740, height: 360 },
+      { width: 568, height: 320 }
+    ]) {
+      await withViewport(page, size, async () => {
+        const layout = await page.evaluate(() => {
+          const objective = document.getElementById('objective') as HTMLElement;
+          const minimap = document.getElementById('minimap') as HTMLElement;
+          const previousDisplay = objective.style.display;
+          objective.style.display = 'block';
+          const a = objective.getBoundingClientRect();
+          const b = minimap.getBoundingClientRect();
+          const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          const result = {
+            overlaps,
+            objectiveVisible: a.width > 0 && a.height > 0,
+            minimapVisible: b.width > 0 && b.height > 0,
+            objectiveWidth: a.width,
+            gap: b.left - a.right,
+            titleFont: parseFloat(getComputedStyle(document.getElementById('objective-title')!).fontSize),
+            bodyFont: parseFloat(getComputedStyle(document.getElementById('objective-body')!).fontSize)
+          };
+          objective.style.display = previousDisplay;
+          return result;
+        });
+        expect(layout.objectiveVisible).toBe(true);
+        expect(layout.minimapVisible).toBe(true);
+        expect(layout.overlaps).toBe(false);
+        expect(layout.gap).toBeGreaterThan(0);
+        expect(layout.objectiveWidth).toBeGreaterThan(100);
+        expect(layout.titleFont).toBeGreaterThanOrEqual(10);
+        expect(layout.bodyFont).toBeGreaterThanOrEqual(11);
+      });
+    }
   });
 
   const race = await test.step('flat bay sprint stages at the gate and runs the lights on the ground road', async () =>

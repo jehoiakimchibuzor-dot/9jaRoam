@@ -18,7 +18,6 @@ export interface InputState {
   sprintHeld: boolean;
   rPressed: boolean;
   fPressed: boolean;
-  ejectPressed: boolean;
   chutePressed: boolean;
   /** Held while the player wants nitro boost (N key or the car's 5th slot). */
   nitroHeld: boolean;
@@ -60,7 +59,6 @@ const ICON = {
   yawRight: '<path d="M4 12a8 8 0 1 1 2.6 5.9"/><path d="M4 5v6h6"/>',
   flame: '<path d="M12 3c3 3.5 6 6 6 9a6 6 0 0 1-12 0c0-3 2-5 4-7 0 2 1 3 2 4 0-2 0-4 0-6z"/>',
   chute: '<path d="M3 11a9 7 0 0 1 18 0z"/><path d="M12 11v7"/><path d="M8 18l4-7 4 7"/>',
-  eject: '<path d="M12 20V7"/><path d="M6 13l6-6 6 6"/><path d="M4 3h16"/>',
   pause: '<rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
   weapon: '<path d="M4 9h12l4 3-1 2h-4v4h-3v-4H8v3H5v-3H4z"/>'
@@ -96,7 +94,6 @@ export class Input {
     sprintHeld: false,
     rPressed: false,
     fPressed: false,
-    ejectPressed: false,
     chutePressed: false,
     nitroHeld: false
   };
@@ -207,13 +204,13 @@ export class Input {
     this.weaponButton.id = 'btn-weapon';
     this.weaponButton.className = 'tctrl corner-btn has-label';
     this.weaponButton.setAttribute('aria-label', 'Weapon selector');
-    this.weaponButton.innerHTML = `${this.svg('weapon')}<span class="tctrl-label">WEAPON</span>`;
+    this.weaponButton.innerHTML = `${this.svg('weapon')}<span class="tctrl-label">GUN</span>`;
     this.bindWeaponButton();
     this.root.append(this.weaponButton);
   }
 
   private renderPauseButton(): void {
-    this.pauseButton.innerHTML = `${this.svg(this.paused ? 'play' : 'pause')}<span class="tctrl-label">${this.paused ? 'RESUME' : 'PAUSE'}</span>`;
+    this.pauseButton.innerHTML = `${this.svg(this.paused ? 'play' : 'pause')}<span class="tctrl-label">${this.paused ? 'PLAY' : 'PAUSE'}</span>`;
   }
 
   /* Pause doubles as the "how do I play this?" screen. The card is built from
@@ -242,7 +239,7 @@ export class Input {
       passenger: ['PASSENGER', 'Sit back and enjoy the ride · EXIT when you want to get out'],
       heli: ['HELICOPTER', 'Drag MOVE to fly and turn · drag the open screen to look around'],
       plane: ['AIRPLANE', 'Drag MOVE to fly and turn · drag the open screen to look around'],
-      fall: ['FREE FALL', 'Drag MOVE to steer · open the CHUTE before you hit the ground']
+      fall: ['FREE FALL', 'Drag MOVE to steer · tap CHUTE before you hit the ground']
     };
     const [title, subtitle] = titles[this.mode];
     const rows: string[] = [];
@@ -263,12 +260,25 @@ export class Input {
 
     rows.push('<span class="help-key">WEAPON</span><span class="help-desc">Tap to switch weapon · hold to reload</span>');
 
+    const keyboard: Record<ControlMode, string> = {
+      foot: 'WASD / arrows move · Shift sprint · Space jump · C crouch · V board passenger · ' +
+        'J/Enter attack · E enter or exit · Q draw/holster · F cycle weapon · R reload · ' +
+        'H hustle board · P photo mode',
+      car: 'W/↑ gas · S/↓ reverse · A/D steer · Shift handbrake · N nitro · E exit · ' +
+        'H hustle board · P photo mode',
+      passenger: 'E exit · H hustle board · P photo mode',
+      heli: 'W/↑ throttle + climb · A/D turn · S/↓ descend · E exit or bail out · ' +
+        'H hustle board · P photo mode',
+      plane: 'W/↑ throttle + climb · A/D steer · S/↓ brake + dive · E exit or bail out · ' +
+        'H hustle board · P photo mode',
+      fall: 'WASD / arrows steer · E or the CHUTE button opens the parachute'
+    };
+
     this.helpSheet.innerHTML =
       `<p class="help-title">${title} · PAUSED</p>` +
       `<p class="help-sub">${subtitle}</p>` +
       `<div class="help-grid">${rows.join('')}</div>` +
-      '<p class="help-desktop">KEYBOARD: WASD / arrows move · Shift sprint · Space jump or handbrake · ' +
-      `E enter or exit · F fire · R eject or reload${this.mode === 'car' ? ' · N nitro boost' : ''}</p>` +
+      `<p class="help-desktop">KEYBOARD AFTER RESUMING: ${keyboard[this.mode]}</p>` +
       '<button id="btn-settings" class="help-settings" type="button">ACCOUNT &amp; SETTINGS</button>';
 
     this.helpSheet.querySelector('#btn-settings')?.addEventListener('click', (e) => {
@@ -582,7 +592,7 @@ export class Input {
         this.setAction('a2', {
           icon: 'handbrake',
           label: 'Handbrake',
-          short: 'H-BRAKE',
+          short: 'BRAKE',
           down: () => {
             this.touchD = true;
             this.state.dPressed = true;
@@ -597,7 +607,7 @@ export class Input {
         this.setAction('a4', {
           icon: 'back',
           label: 'Reverse / brake',
-          short: 'REVERSE',
+          short: 'REV',
           down: () => {
             this.touchReverse = true;
             this.refreshHeldFlags();
@@ -717,7 +727,6 @@ export class Input {
             this.state.chutePressed = true;
           }
         });
-        this.setAction('a1', { icon: 'eject', label: 'Eject', short: 'EJECT', down: () => (this.state.ejectPressed = true) });
         break;
     }
   }
@@ -997,12 +1006,6 @@ export class Input {
     return pressed;
   }
 
-  consumeEject(): boolean {
-    const pressed = this.state.ejectPressed;
-    this.state.ejectPressed = false;
-    return pressed;
-  }
-
   consumeChute(): boolean {
     const pressed = this.state.chutePressed;
     this.state.chutePressed = false;
@@ -1028,7 +1031,6 @@ export class Input {
     this.state.sprintHeld = false;
     this.state.rPressed = false;
     this.state.fPressed = false;
-    this.state.ejectPressed = false;
     this.state.chutePressed = false;
     this.state.nitroHeld = false;
     this.touchNitro = false;

@@ -670,7 +670,10 @@ body {
   background: rgba(8, 13, 19, 0.94);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
   color: #f2efe9;
-  pointer-events: none;
+  /* Visible only while paused, so the card can own touch scrolling without
+     stealing gameplay gestures. */
+  pointer-events: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 #controls-help[hidden] {
@@ -1237,6 +1240,13 @@ body.game-active #app:not(:has(.flow-overlay.is-active)) {
   .corner-btn {
     width: 40px;
     height: 40px;
+  }
+
+  /* PAUSE / PLAY are the longest corner captions. Keep the 10px label floor
+     readable without enlarging every corner disc or the whole control bar. */
+  #btn-pause {
+    width: 46px;
+    height: 46px;
   }
 
   #btn-weapon {
@@ -4392,7 +4402,7 @@ body.creator-active #app {
     width: 168px;
     gap: 3px;
     padding: 7px 9px;
-    font-size: 9px;
+    font-size: 10px;
   }
 
   #status::before {
@@ -4411,12 +4421,12 @@ body.creator-active #app {
   }
 
   #objective-title {
-    font-size: 7px;
+    font-size: 10px;
   }
 
   #objective-body {
     margin-top: 2px;
-    font-size: 8px;
+    font-size: 11px;
   }
 
   #minimap {
@@ -4447,7 +4457,9 @@ body.creator-active #app {
   #hint {
     bottom: calc(8px + env(safe-area-inset-bottom));
     max-width: 62vw;
-    font-size: 8px;
+    font-size: 10px;
+    white-space: normal;
+    line-height: 1.25;
   }
 
   #controls-help {
@@ -4460,33 +4472,49 @@ body.creator-active #app {
     gap: 4px 10px;
   }
 
+  .help-sub {
+    font-size: 11px;
+  }
+
   .help-key {
     padding: 2px 6px;
-    font-size: 7px;
+    font-size: 10px;
   }
 
   .help-desc {
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .help-desktop {
     margin-top: 8px;
     padding-top: 6px;
-    font-size: 8px;
+    font-size: 10px;
   }
 
   .help-settings {
     margin-top: 8px;
     padding: 7px 10px;
   }
+
+  /* Touch captions are the only label many Android players ever see. Keep the
+     10px floor on every disc; the narrow controls use short words instead of
+     shrinking the whole interface. */
+  #controls .tctrl-label,
+  #controls .stick-label {
+    font-size: 10px;
+    letter-spacing: 0.01em;
+  }
 }
 
 /* Narrow landscape phones: give the vitals card and mission chip their own
    columns so the mission never covers the location readout. */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) {
+  /* Bound the card by the minimap gutter instead of only setting a width: a
+     percentage width could still grow into the map on narrow phones. */
   #objective {
-    left: calc(50% + 58px);
-    width: min(34vw, 280px);
+    left: calc(50% + 30px);
+    right: calc(118px + env(safe-area-inset-right));
+    width: auto;
   }
 }
 

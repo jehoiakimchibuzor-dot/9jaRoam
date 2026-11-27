@@ -91,7 +91,8 @@ export class CameraController {
     const height = passenger
       ? 1.15
       : driving ? vehicle?.access?.cameraHeight ?? 1.75 : ctx.playerCrouched ? 1.05 : 1.5;
-    this.target.set(base.x, baseY + height, base.z);
+    const targetY = baseY + height;
+    this.target.set(base.x, targetY, base.z);
 
     const inside = ctx.inside;
     const isBike = ctx.isBike;
@@ -160,7 +161,23 @@ export class CameraController {
       if (length > 0.01) {
         this.direction.set(ox / length, 0, oz / length);
         const candidates = ctx.queryCameraColliders(base.x, base.z, desired.x, desired.z, 1);
-        const hit = rayWallDistance(candidates, base, this.direction, length);
+        // Only colliders touching the actual sloped sightline may pull the
+        // camera in. The broad band is a cheap prefilter; rayWallDistance then
+        // interpolates Y at the collider's XZ entry/exit. Untagged colliders
+        // stay vertically infinite and keep blocking as before.
+        const margin = 0.5;
+        const minY = Math.min(targetY, desired.y) - margin;
+        const maxY = Math.max(targetY, desired.y) + margin;
+        const hit = rayWallDistance(
+          candidates,
+          base,
+          this.direction,
+          length,
+          minY,
+          maxY,
+          targetY,
+          desired.y
+        );
         if (hit < length) {
           const k = Math.max(0.32, (hit - 0.3) / length);
           const lift = desired.y - (baseY + height + 0.65);

@@ -133,3 +133,94 @@ test('tall interiors let the camera rise above the normal ceiling', () => {
 
   approx(ctl.position.y, 7.15);
 });
+
+test('camera collision ignores colliders below the sightline height band', () => {
+  const lowWall = { minX: 4, maxX: 6, minZ: -1, maxZ: 1, minY: 0, maxY: 3 };
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+
+  const horizontalDistance = (playerY) => {
+    const ctl = new CameraController();
+    ctl.yaw = Math.PI / 2;
+    ctl.snapNext = true;
+    ctl.update(camera, context({
+      playerPosition: new THREE.Vector3(0, playerY, 0),
+      queryCameraColliders: () => [lowWall]
+    }));
+    return Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  };
+
+  const grounded = horizontalDistance(0);
+  const airborne = horizontalDistance(40);
+  assert.ok(grounded < 4, `ground camera should stop at the low wall, reached ${grounded}`);
+  assert.ok(airborne > grounded + 1, `high camera should clear the low wall, reached ${airborne}`);
+});
+
+test('untagged colliders still block the camera at any height', () => {
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+  const ctl = new CameraController();
+  ctl.yaw = Math.PI / 2;
+  ctl.snapNext = true;
+  ctl.update(camera, context({
+    playerPosition: new THREE.Vector3(0, 40, 0),
+    queryCameraColliders: () => [{ minX: 4, maxX: 6, minZ: -1, maxZ: 1 }]
+  }));
+
+  const distance = Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  assert.ok(distance < 4, `site boundary should still block, reached ${distance}`);
+});
+
+test('steep sightline ignores a tagged collider below the sloped ray', () => {
+  const midWall = { minX: 2.5, maxX: 3.5, minZ: -1, maxZ: 1, minY: 0, maxY: 8 };
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+
+  const horizontalDistance = (steep) => {
+    const ctl = new CameraController();
+    ctl.yaw = Math.PI / 2;
+    if (steep) ctl.applyLook(0, -600, 0);
+    ctl.snapNext = true;
+    ctl.update(camera, context({ queryCameraColliders: () => [midWall] }));
+    return Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  };
+
+  const shallow = horizontalDistance(false);
+  const steep = horizontalDistance(true);
+  assert.ok(shallow < 3.6, `shallow camera should stop at the wall, reached ${shallow}`);
+  assert.ok(steep > shallow + 1, `steep sightline should clear the low wall, reached ${steep}`);
+});
+
+test('elevated road camera clears a tagged wall below the bridge deck', () => {
+  const lowWall = { minX: 4, maxX: 6, minZ: -1, maxZ: 1, minY: 0, maxY: 3 };
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+
+  const horizontalDistance = (y) => {
+    const ctl = new CameraController();
+    ctl.yaw = Math.PI / 2;
+    ctl.snapNext = true;
+    ctl.update(camera, context({
+      mode: 'drive',
+      vehicle: vehicle('car', y),
+      queryCameraColliders: () => [lowWall]
+    }));
+    return Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  };
+
+  const ground = horizontalDistance(0);
+  const bridge = horizontalDistance(6);
+  assert.ok(ground < 4, `ground camera should stop at the wall, reached ${ground}`);
+  assert.ok(bridge > ground + 1, `bridge camera should clear the wall, reached ${bridge}`);
+});
+
+test('aircraft camera clears tagged ground structures', () => {
+  const lowWall = { minX: 4, maxX: 6, minZ: -1, maxZ: 1, minY: 0, maxY: 3 };
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+  const ctl = new CameraController();
+  ctl.yaw = Math.PI / 2;
+  ctl.snapNext = true;
+  ctl.update(camera, context({
+    mode: 'drive',
+    vehicle: vehicle('plane', 12),
+    queryCameraColliders: () => [lowWall]
+  }));
+  const distance = Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  assert.ok(distance > 4, `aircraft camera should not pull in below the flight deck, reached ${distance}`);
+});

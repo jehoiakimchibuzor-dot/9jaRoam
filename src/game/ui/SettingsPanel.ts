@@ -8,7 +8,7 @@ import {
 
 interface SettingsPanelOptions {
   onUserChanged: (user: UserProfile) => void;
-  isPaused: () => boolean;
+  /** Owns only the settings pause reason; other overlays stay untouched. */
   setPaused: (paused: boolean) => void;
 }
 
@@ -39,7 +39,6 @@ export class SettingsPanel {
   private themeDarkBtn: HTMLButtonElement | null = null;
   private themeLightBtn: HTMLButtonElement | null = null;
 
-  private wasPaused = false;
   private registerMode = false;
 
   constructor(private options: SettingsPanelOptions) {}
@@ -106,7 +105,6 @@ export class SettingsPanel {
 
   open(): void {
     if (!this.panel) return;
-    this.wasPaused = this.options.isPaused();
     this.options.setPaused(true);
     this.setRegisterMode(false);
     this.setError('');
@@ -125,7 +123,7 @@ export class SettingsPanel {
     this.panel.classList.remove('is-active');
     this.panel.classList.add('is-hidden');
     document.body.classList.remove('settings-active');
-    this.options.setPaused(this.wasPaused);
+    this.options.setPaused(false);
   }
 
   private paintTheme(preference: ThemePreference): void {

@@ -108,14 +108,22 @@ export function hasLineOfSightY(
   return !segmentBlocked(colliders, from.x, from.z, to.x, to.z, minY, maxY);
 }
 
+/**
+ * Optional `originY`/`endY` narrow the Y test to the sloped sightline over the
+ * collider's actual XZ entry/exit interval. Callers that omit them keep the
+ * earlier conservative height-band behaviour.
+ */
 export function rayWallDistance(
   colliders: readonly Collider[],
   origin: THREE.Vector3,
   dir: THREE.Vector3,
   maxRange: number,
   minY = -Infinity,
-  maxY = Infinity
+  maxY = Infinity,
+  originY?: number,
+  endY?: number
 ): number {
+  if (maxRange <= 0) return maxRange;
   let nearest = maxRange;
   for (const c of colliders) {
     if (!colliderOverlapsY(c, minY, maxY)) continue;
@@ -140,7 +148,17 @@ export function rayWallDistance(
       tMax = Math.min(tMax, Math.max(tz1, tz2));
     }
 
-    if (tMax < 0 || tMin > tMax) continue;
+    if (tMax < 0 || tMin > tMax || tMin > maxRange) continue;
+    if (originY !== undefined && endY !== undefined) {
+      // The ray is linear, so testing the Y values at both ends of the XZ
+      // overlap covers every height the sightline reaches inside the collider
+      // without sampling or allocating per frame.
+      const enter = clamp(Math.max(tMin, 0), 0, maxRange);
+      const exit = clamp(Math.min(tMax, maxRange), 0, maxRange);
+      const yEnter = originY + ((endY - originY) * enter) / maxRange;
+      const yExit = originY + ((endY - originY) * exit) / maxRange;
+      if (!colliderOverlapsY(c, Math.min(yEnter, yExit), Math.max(yEnter, yExit))) continue;
+    }
     const t = Math.max(0, tMin);
     if (t < nearest) nearest = t;
   }

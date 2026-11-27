@@ -21,6 +21,8 @@ const game = new Game(canvas, {
 // The sign-in / onboarding flow stays usable in portrait. The rotate prompt
 // only appears once the player is about to enter the actual landscape game.
 let gameStarted = false;
+let autoFullscreenSettled = false;
+let fullscreenRequestPending = false;
 const rotateEl = document.getElementById('rotate');
 const rotateContinue = document.getElementById('rotate-continue');
 const characterCreator = getCharacterCreator();
@@ -36,8 +38,10 @@ function isPortrait(): boolean {
 function updateRotatePrompt(): void {
   const portrait = isPortrait();
   if (window.__roam) window.__roam.portrait = portrait;
-  if (!rotateEl) return;
   const show = gameStarted && portrait && !characterCreator.isOpen;
+  // Idempotent: repeated resize/orientation events cannot stack pause state.
+  game.setPortraitPaused(show);
+  if (!rotateEl) return;
   rotateEl.classList.toggle('is-hidden', !show);
   rotateEl.setAttribute('aria-hidden', show ? 'false' : 'true');
   document.body.classList.toggle('rotate-prompted', show);
@@ -46,7 +50,9 @@ function updateRotatePrompt(): void {
 window.addEventListener('resize', updateRotatePrompt);
 window.addEventListener('orientationchange', updateRotatePrompt);
 document.addEventListener('creator-statechange', updateRotatePrompt);
-rotateContinue?.addEventListener('click', () => requestGameFullscreen());
+// The button is the explicit recovery path: it must retry even after an
+// earlier successful fullscreen request has settled.
+rotateContinue?.addEventListener('click', () => requestGameFullscreen(true));
 updateRotatePrompt();
 
 if (params.has('diag')) {
@@ -93,8 +99,7 @@ if (params.has('diag') || import.meta.env.DEV) {
 
 const settingsPanel = new SettingsPanel({
   onUserChanged: (user) => game.setUser(user),
-  isPaused: () => game.isPaused,
-  setPaused: (paused) => game.setMenuPaused(paused)
+  setPaused: (paused) => game.setSettingsPaused(paused)
 });
 settingsPanel.attach();
 game.setSettingsHandler(() => settingsPanel.open());
@@ -160,39 +165,78 @@ function updateFullscreenButton(): void {
   fullscreenButton.setAttribute('title', active ? 'Exit fullscreen' : 'Fullscreen');
 }
 
+function handleFullscreenChange(): void {
+  updateFullscreenButton();
+  if (!isFullscreen()) {
+    // A later user gesture must be allowed to try again. Without this reset,
+    // the rotate prompt can stay visible with an inert recovery button.
+    autoFullscreenSettled = false;
+    fullscreenRequestPending = false;
+  }
+  // Re-evaluate the portrait gate, but never resume from this event alone:
+  // updateRotatePrompt() keys off the real orientation, not the request result.
+  updateRotatePrompt();
+}
+
 fullscreenButton?.addEventListener('click', () => {
   if (isFullscreen()) {
     void exitFullscreen();
-  } else {
-    void enterFullscreen().then(() => tryLockLandscape());
-  }
-});
-
-document.addEventListener('fullscreenchange', updateFullscreenButton);
-document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
-updateFullscreenButton();
-
-let autoFullscreenSettled = false;
-
-function requestGameFullscreen(): void {
-  if (autoFullscreenSettled) return;
-
-  const touchDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
-  if (!touchDevice) {
-    autoFullscreenSettled = true;
     return;
   }
-
   void enterFullscreen().then(() => {
-    if (isFullscreen()) autoFullscreenSettled = true;
-    void tryLockLandscape();
+    if (!isFullscreen()) return;
+    autoFullscreenSettled = true;
+    void tryLockLandscape().finally(updateRotatePrompt);
   });
+});
+
+document.addEventListener('fullscreenchange', handleFullscreenChange);
+document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+updateFullscreenButton();
+
+function requestGameFullscreen(force = false): void {
+  if (fullscreenRequestPending) return;
+  if (!force && autoFullscreenSettled) return;
+
+  // Automatic requests stay touch-first; the explicit rotate button can still
+  // force a retry on any device.
+  if (!force) {
+    const touchDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+    if (!touchDevice) {
+      autoFullscreenSettled = true;
+      return;
+    }
+  }
+
+  fullscreenRequestPending = true;
+  void enterFullscreen()
+    .then(() => {
+      if (isFullscreen()) {
+        autoFullscreenSettled = true;
+        void tryLockLandscape().finally(updateRotatePrompt);
+      } else {
+        autoFullscreenSettled = false;
+        updateRotatePrompt();
+      }
+    })
+    .catch(() => {
+      // A rejected request is not settled state; keep the recovery path live.
+      autoFullscreenSettled = false;
+      updateRotatePrompt();
+    })
+    .finally(() => {
+      fullscreenRequestPending = false;
+    });
 }
 
 // Only ask for fullscreen / landscape once the game has actually started.
 // Taps on the portrait sign-in screens must not rotate the phone away.
 // Retry on later taps if the browser refused the first request.
-window.addEventListener('pointerdown', () => {
+window.addEventListener('pointerdown', (event) => {
+  const target = event.target as Element | null;
+  // These buttons have dedicated handlers. Skipping them here keeps one tap
+  // from issuing two competing fullscreen requests.
+  if (target?.closest('#rotate-continue, #fullscreen-toggle')) return;
   if (gameStarted && !settingsPanel.isOpen() && !characterCreator.isOpen) requestGameFullscreen();
 }, { capture: true });
 

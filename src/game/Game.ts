@@ -69,6 +69,7 @@ import type {
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
 import { CameraController } from './systems/CameraController';
+import { PauseReasonSet, type PauseReason } from './systems/PauseReasons';
 import { PhotoMode } from './systems/PhotoMode';
 import { createPhotoCard, downloadPhotoCard } from './systems/PhotoCapture';
 import { CollisionSystem } from './systems/CollisionSystem';
@@ -423,7 +424,7 @@ export class Game {
   private fps = 60;
   private lastTime = 0;
   private running = false;
-  private paused = false;
+  private readonly pauseState = new PauseReasonSet();
   private hintTimer = 8;
 
   private seqTimer = 0;
@@ -762,7 +763,7 @@ export class Game {
     this.airportFloodLights = this.pointLights.filter((light) => light.userData.isAirportFlood);
 
     this.input = new Input(document.getElementById('controls') as HTMLElement, canvas);
-    this.input.onPause = (paused) => this.setPaused(paused);
+    this.input.onPause = (paused) => this.setPauseReason('manual', paused);
     this.bindPhotoMode();
     this.bindContracts();
 
@@ -1026,28 +1027,51 @@ export class Game {
   }
 
   get isPaused(): boolean {
-    return this.paused;
+    return this.pauseState.paused;
   }
 
-  /** Used by overlay menus so the world freezes while they are open. */
-  setMenuPaused(paused: boolean): void {
-    this.setPaused(paused);
+  /** Useful for tests and diagnostics; the set is the single pause source. */
+  get paused(): boolean {
+    return this.pauseState.paused;
+  }
+
+  /** Direct writes are treated as the legacy manual pause reason. */
+  set paused(value: boolean) {
+    // One canonical path: this cannot clear another overlay's reason and keeps
+    // the pause button/help card in sync.
+    this.setPauseReason('manual', value);
+  }
+
+  get activePauseReasons(): readonly PauseReason[] {
+    return this.pauseState.snapshot();
+  }
+
+  /** Add or remove one overlay's reason without disturbing the others. */
+  setPauseReason(reason: PauseReason, active: boolean): void {
+    const wasPaused = this.isPaused;
+    if (!this.pauseState.set(reason, active)) return;
+    // The pause button owns its own UI state; never light it for other reasons.
+    this.input.setPaused(this.pauseState.has('manual'));
+    if (wasPaused === this.isPaused) return;
+    this.input.reset();
+    // The pause card already explains the controls, so no extra hint is needed.
+    this.setHint('');
+    this.audio.ui();
+  }
+
+  /** Settings owns only the settings reason, even over a manual pause. */
+  setSettingsPaused(paused: boolean): void {
+    this.setPauseReason('settings', paused);
+  }
+
+  /** The rotate prompt freezes gameplay until the device is landscape again. */
+  setPortraitPaused(paused: boolean): void {
+    this.setPauseReason('portrait-rotate', paused);
   }
 
   /** Lets the pause card open account settings. */
   setSettingsHandler(handler: () => void): void {
     this.input.setSettingsHandler(handler);
-  }
-
-  /** Freeze simulation while keeping the last frame on screen. */
-  private setPaused(paused: boolean): void {
-    if (this.paused === paused) return;
-    this.paused = paused;
-    this.input.reset();
-    this.input.setPaused(paused);
-    // The pause card already explains the controls, so no extra hint is needed.
-    this.setHint('');
-    this.audio.ui();
   }
 
   private makeCombatCallbacks(): CombatCallbacks {
@@ -1088,7 +1112,7 @@ export class Game {
     const rawDt = Math.max(0, (now - this.lastTime) / 1000);
     const dt = Math.min(0.05, rawDt);
     this.lastTime = now;
-    if (this.paused) {
+    if (this.isPaused) {
       requestAnimationFrame((t) => this.loop(t));
       return;
     }
@@ -1129,7 +1153,7 @@ export class Game {
     for (const light of this.pointLights) {
       // Respect hidden ancestors (e.g. the city while indoors) so a light the
       // player cannot see never steals a slot from one they can.
-      let node: THREE.Object3D | null = light;
+      let node: THREE.Object3D | null = light.parent;
       let renderable = true;
       while (node) {
         if (!node.visible) { renderable = false; break; }
@@ -1405,7 +1429,6 @@ export class Game {
     let f = this.input.consumeF();
     let r = this.input.consumeR();
     let v = this.input.consumePassenger();
-    let x = this.input.consumeEject();
     let p = this.input.consumeChute();
     if (this.photoMode) {
       a = false;
@@ -1416,7 +1439,6 @@ export class Game {
       f = false;
       r = false;
       v = false;
-      x = false;
       p = false;
     }
 
@@ -1440,18 +1462,6 @@ export class Game {
       this.currentInteraction = null;
       this.currentInteriorPoint = null;
       this.updateDrive(dt, a, b, e, f, r);
-
-      // Handle aircraft flight-mode actions (eject / chute) from the updated
-      // button state consumed above.
-      const aircraft = this.activeVehicle;
-      if (
-        (this.mode === 'drive' || this.mode === 'entering' || this.mode === 'exiting') &&
-        aircraft &&
-        (aircraft.kind === 'plane' || aircraft.kind === 'helicopter') &&
-        x
-      ) {
-        this.beginBailOut();
-      }
     }
 
     if (!this.inside && !this.siteSeq) this.updateGarageEntrance();
@@ -2673,7 +2683,7 @@ export class Game {
     this.audio.door();
     this.audio.siren(false);
     if (this.chutes > 0) {
-      this.showToast('BAILED OUT \u00b7 TAP B TO OPEN THE CHUTE');
+      this.showToast('BAILED OUT \u00b7 TAP CHUTE TO OPEN THE PARACHUTE');
       this.setHint('Freefall \u2014 tap CHUTE for the parachute.');
     } else {
       this.showToast('BAILED OUT WITHOUT A PARACHUTE!');
@@ -3725,9 +3735,12 @@ export class Game {
   }
 
   private openPlayerWardrobe(): void {
-    this.closeDialogue();
     const creator = getCharacterCreator();
-    this.setMenuPaused(true);
+    // A re-entrant call would not get fresh apply/cancel callbacks, so it must
+    // not acquire a pause reason that nobody will clear.
+    if (creator.isOpen) return;
+    this.closeDialogue();
+    this.setPauseReason('wardrobe', true);
     creator.open(
       this.player.appearance,
       (look) => {
@@ -3737,9 +3750,9 @@ export class Game {
         AuthService.getInstance().updateAppearance(look);
         this.showToast('CHARACTER LOOK SAVED');
         this.setHint('YEMI SAVED YOUR NEW LOOK · it travels with your account');
-        this.setMenuPaused(false);
+        this.setPauseReason('wardrobe', false);
       },
-      () => this.setMenuPaused(false)
+      () => this.setPauseReason('wardrobe', false)
     );
   }
 
@@ -6311,7 +6324,7 @@ export class Game {
       this.openContractsBoard();
     });
     window.addEventListener('keydown', (event) => {
-      if (event.repeat || event.code !== 'KeyC' || this.photoMode || this.dialogueOpen) return;
+      if (event.repeat || event.code !== 'KeyH' || this.photoMode || this.dialogueOpen || this.isPaused) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -6325,7 +6338,7 @@ export class Game {
   }
 
   private openContractsBoard(): void {
-    if (this.photoMode || this.dialogueOpen || this.dead) return;
+    if (this.photoMode || this.dialogueOpen || this.dead || this.isPaused) return;
     const active = this.progression.active;
     const respect = this.progression.respect;
     const completed = new Set(this.progression.snapshot().missions.completedIds);
@@ -6429,7 +6442,11 @@ export class Game {
       ) {
         return;
       }
-      if (event.code === 'KeyV') {
+      if (event.code === 'KeyP') {
+        if (!this.photoMode && (this.isPaused || this.dialogueOpen || this.dead)) {
+          event.preventDefault();
+          return;
+        }
         this.setPhotoMode(!this.photoMode);
         event.preventDefault();
       } else if (event.code === 'Escape' && this.photoMode) {
@@ -6441,7 +6458,7 @@ export class Game {
 
   private setPhotoMode(active: boolean): void {
     if (this.photoMode === active) return;
-    if (active && (this.paused || this.dialogueOpen || this.dead)) return;
+    if (active && (this.isPaused || this.dialogueOpen || this.dead)) return;
     if (active && this.maps.isWorldMapOpen) this.maps.setWorldMapOpen(false);
     this.photoMode = active;
     document.body.classList.toggle('photo-active', active);
@@ -6454,7 +6471,9 @@ export class Game {
       this.input.setControlsEnabled(false);
     } else {
       this.input.setLookOnly(false);
-      this.input.setControlsEnabled(true);
+      // Do not unlock controls still owned by dialogue, death, pause or a
+      // sequence; the shared button-label rules decide what is safe to enable.
+      this.updateButtonLabels();
     }
     if (active) {
       const position =
@@ -6573,6 +6592,7 @@ export class Game {
 
   private showDialogue(title: string, body: string, options: DialogueOption[]): void {
     this.dialogueOpen = true;
+    this.setPauseReason('dialogue', true);
     this.input.reset();
     this.disableAllButtons();
     if (this.ui.dialog) this.ui.dialog.classList.add('open');
@@ -6599,6 +6619,7 @@ export class Game {
   private closeDialogue(): void {
     if (!this.dialogueOpen) return;
     this.dialogueOpen = false;
+    this.setPauseReason('dialogue', false);
     this.ui.dialog?.classList.remove('open');
     this.input.reset();
   }
@@ -6610,7 +6631,10 @@ export class Game {
   private updateButtonLabels(): void {
     const input = this.input;
 
-    if (this.dead || this.dialogueOpen || this.siteSeq || this.mode === 'entering' || this.mode === 'exiting') {
+    if (
+      this.dead || this.dialogueOpen || this.photoMode || this.isPaused ||
+      this.siteSeq || this.mode === 'entering' || this.mode === 'exiting'
+    ) {
       input.setControlsEnabled(false);
       return;
     }
