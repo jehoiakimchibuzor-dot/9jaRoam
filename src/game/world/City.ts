@@ -5072,6 +5072,74 @@ export function createCity(): City {
     }
     addSign(group, 'LEMO MANSION', '#1b2b33', '#ffe0a3', houseWest - 0.24, 12.2, mz, -Math.PI / 2, 11);
 
+    // Facade detailing: stone fins, framed glazing and a warm-lit entrance.
+    const facadeX = houseWest - 0.1;
+    for (const zOff of [-12, -8, -4, 4, 8, 12]) {
+      box(0xd8c9a8, 0.9, 0.16, 11.8, 0.46, facadeX, 7.4, mz + zOff);
+      box(0x4d4b44, 0.85, 0.22, 0.2, 12.2, facadeX - 0.1, 7.4, mz + zOff);
+    }
+    for (const zOff of [-9, 9]) {
+      box(0x273b47, 0.35, 0.12, 3.2, 3.4, facadeX - 0.08, 4.1, mz + zOff);
+      box(0xf2e8cf, 0.85, 0.2, 3.5, 0.16, facadeX - 0.16, 5.85, mz + zOff);
+      box(0xf2e8cf, 0.85, 0.2, 3.5, 0.16, facadeX - 0.16, 2.35, mz + zOff);
+      for (const side of [-1, 1]) {
+        box(0xf2e8cf, 0.85, 0.2, 3.4, 0.16, facadeX - 0.16, 4.1, mz + zOff + side * 1.68);
+      }
+      addFeatureGlow(0.07, 2.9, 0.12, facadeX - 0.17, 4.1, mz + zOff, 0xffd9a3);
+    }
+    for (const zOff of [-10, -5, 5, 10]) {
+      box(0xf2e8cf, 0.85, 0.2, 0.18, 3.2, facadeX - 0.16, 9.95, mz + zOff);
+      box(0xf2e8cf, 0.85, 0.2, 0.18, 3.2, facadeX - 0.16, 12.85, mz + zOff);
+      box(0x4d4b44, 0.82, 0.2, 3.1, 0.14, facadeX - 0.17, 11.4, mz + zOff);
+      addFeatureGlow(0.07, 2.5, 0.12, facadeX - 0.19, 11.4, mz + zOff, 0xffdfab);
+    }
+    for (const side of [-1, 1]) {
+      box(0x26323a, 0.7, 0.1, 3.6, 2.35, facadeX - 0.14, 2.7, mz + side * 1.25);
+      box(0xd9c06a, 0.65, 0.14, 0.55, 0.09, facadeX - 0.22, 2.55, mz + side * 0.38);
+      addFeatureGlow(0.42, 0.1, 0.42, facadeX - 0.26, 4.55, mz + side * 3.3, 0xffe2a3);
+    }
+    box(0xf2e8cf, 0.85, 0.24, 0.2, 5.2, facadeX - 0.18, 4.75, mz);
+    addFeatureGlow(0.9, 0.12, 0.3, facadeX - 0.3, 4.9, mz, 0xfff0c0);
+
+    // Night wash: broader additive panels make the facade and entrance legible
+    // after dark while staying inside the single feature-night-lights batch.
+    for (const zOff of [-12, -6, 0, 6, 12]) {
+      addFeatureGlow(0.1, 6.4, 0.5, facadeX - 0.24, 5.1, mz + zOff, 0xffd7a0);
+    }
+    addFeatureGlow(0.12, 0.12, houseD - 3, facadeX - 0.25, 8.55, mz, 0xffd9a3);
+    addFeatureGlow(0.12, 0.12, houseD - 4, facadeX - 0.26, 14.6, mz, 0xffe2a3);
+    addFeatureGlow(0.1, 3.2, 2.2, facadeX - 0.3, 3.1, mz, 0xfff0c0);
+    for (const zOff of [-9, 9]) {
+      addFeatureGlow(0.1, 3.0, 2.6, facadeX - 0.22, 4.1, mz + zOff, 0xffd9a3);
+    }
+    for (const zOff of [-10, -5, 5, 10]) {
+      addFeatureGlow(0.1, 2.7, 2.4, facadeX - 0.22, 11.4, mz + zOff, 0xffdfab);
+    }
+
+    // First-floor balcony over the portico, with glass balustrade and lighting.
+    box(0xe4d8ba, 0.9, 5.2, 0.24, porticoSpan, facadeX - 2.6, 8.95, mz);
+    box(0x4d4b44, 0.84, 0.16, 1.0, porticoSpan, facadeX - 5.15, 9.75, mz);
+    for (let zOff = -porticoSpan / 2 + 0.6; zOff <= porticoSpan / 2 - 0.5; zOff += 1.5) {
+      box(0x4d4b44, 0.84, 0.12, 1.0, 0.12, facadeX - 5.15, 9.35, mz + zOff);
+      box(0x537083, 0.4, 0.07, 0.85, 1.3, facadeX - 5.1, 9.35, mz + zOff);
+      addFeatureGlow(0.09, 0.07, 0.7, facadeX - 5.2, 9.0, mz + zOff, 0xffd9a3);
+    }
+    addFeatureGlow(0.12, 0.12, porticoSpan - 1, facadeX - 5.22, 9.05, mz, 0xffd9a3);
+    for (const zOff of [-8, 8]) {
+      box(0xb08a58, 0.9, 1.5, 0.6, 1.5, facadeX - 3.1, 9.3, mz + zOff);
+      box(0x3f7a4f, 0.9, 1.3, 1.3, 1.3, facadeX - 3.1, 10.25, mz + zOff);
+    }
+
+    // Roof line: parapet caps, slim pergola and solar panels for a modern finish.
+    box(0xd8c9a8, 0.9, houseW + 2, 0.28, houseD + 2, mx, houseH + 1.15, mz);
+    for (const sx of [-1, 1]) {
+      box(0x263746, 0.4, 5.6, 0.14, 4.2, mx + sx * 7, houseH + 1.45, mz, { rx: 0.16 });
+      box(0x4d4b44, 0.84, 0.18, 4.4, 0.18, mx + sx * 7, houseH + 1.25, mz - 2.2);
+    }
+    for (const zOff of [-9, -3, 3, 9]) {
+      addFeatureGlow(0.5, 0.08, 0.5, houseWest - 3.3, 0.18, mz + zOff, 0xffd9a3);
+    }
+
     // Courtyard, driveway and a small fountain beyond the portico.
     box(0x4f7a4c, 0.95, 30, 0.08, 28, mx - 4, 0.05, mz);
     box(0x8b806a, 0.95, 16, 0.12, 8, plotX0 + 8, 0.07, mz);
@@ -5129,11 +5197,82 @@ export function createCity(): City {
       addFeatureGlow(0.5, 0.75, 0.5, plotX0, 5.35, gateZ, 0xffe2a3);
     }
     box(0x514c43, 0.84, 1, 0.8, gateHalf * 2 + 1, plotX0, 5.35, mz);
+    addFeatureGlow(0.12, 0.08, gateHalf * 2 - 0.5, plotX0 + 0.4, 2.32, mz, 0xffd9a3);
     addSign(group, 'LEMO ESTATE', '#1b2b33', '#ffe0a3', plotX0 - 0.52, 5.35, mz, -Math.PI / 2, 8);
     // Open gate leaves sit inside the plot and have no colliders, so the
     // courtyard stays walkable until an interior entrance is added.
     box(0x514c43, 0.8, 5, 0.14, 0.14, plotX0 + 2.5, 1.5, mz - gateHalf - 0.45, { ry: 0.16 });
     box(0x514c43, 0.8, 5, 0.14, 0.14, plotX0 + 2.5, 1.5, mz + gateHalf + 0.45, { ry: -0.16 });
+
+    // Paved arrival court, drainage and low bollard lighting on both edges.
+    box(0xcbbb98, 0.92, houseWest - plotX0 - 1, 0.1, 8.6, (plotX0 + houseWest) / 2, 0.09, mz);
+    box(0x8d8069, 0.92, 0.5, 0.04, 8.6, plotX0 + 7, 0.15, mz);
+    for (const side of [-1, 1]) {
+      addFeatureGlow(houseWest - plotX0 - 3, 0.06, 0.14,
+        (plotX0 + houseWest) / 2, 0.2, mz + side * 4.6, 0xffd9a3);
+    }
+    for (let x = plotX0 + 2; x < houseWest - 1; x += 3) {
+      for (const side of [-1, 1]) {
+        box(0x6e6557, 0.86, 0.28, 0.55, 0.28, x, 0.34, mz + side * 4.6);
+        addFeatureGlow(0.22, 0.08, 0.22, x, 0.64, mz + side * 4.6, 0xffd9a3);
+      }
+      box(0x5c5f5c, 0.8, 1.4, 0.04, 0.2, x, 0.11, mz - 4.95);
+    }
+
+    // Security gatehouse, tucked inside the north wall away from the gate gap.
+    const guardX = plotX0 + 6;
+    const guardZ = plotZ0 + 6;
+    box(0xe8dfc9, 0.9, 5.5, 3.6, 5, guardX, 1.8, guardZ);
+    box(0x4d4b44, 0.86, 6.2, 0.3, 5.7, guardX, 3.75, guardZ);
+    box(0x273b47, 0.4, 2.4, 1.5, 0.1, guardX + 2.8, 2.15, guardZ);
+    box(0xf2e8cf, 0.85, 0.16, 1.8, 0.18, guardX + 2.85, 2.15, guardZ - 0.9);
+    box(0xf2e8cf, 0.85, 0.16, 1.8, 0.18, guardX + 2.85, 2.15, guardZ + 0.9);
+    colliders.push({ minX: guardX - 2.75, maxX: guardX + 2.75, minZ: guardZ - 2.5, maxZ: guardZ + 2.5 });
+    addSign(group, 'SECURITY', '#1b2b33', '#ffe0a3', guardX + 2.9, 3.25, guardZ, Math.PI / 2, 4);
+    addFeatureGlow(0.45, 0.1, 0.45, guardX + 2.9, 3.3, guardZ - 2.1, 0xffd9a3);
+
+    // Covered parking for two cars, linked to the arrival court by a paved path.
+    const carX = mx + 5;
+    const carZ = plotZ0 + 7;
+    box(0xcbbb98, 0.92, 15, 0.08, 8, carX, 0.08, carZ);
+    box(0xd8c9a8, 0.9, 15, 0.28, 8.4, carX, 4.25, carZ);
+    box(0x4d4b44, 0.86, 15.4, 0.18, 8.8, carX, 4.48, carZ);
+    for (const postX of [carX - 6.5, carX + 6.5]) {
+      for (const postZ of [carZ - 3.2, carZ + 3.2]) {
+        box(0xefe5cb, 0.88, 0.55, 4.1, 0.55, postX, 2.05, postZ);
+        colliders.push({ minX: postX - 0.3, maxX: postX + 0.3, minZ: postZ - 0.3, maxZ: postZ + 0.3 });
+        addFeatureGlow(0.3, 0.08, 0.3, postX, 4.05, postZ, 0xffe2a3);
+      }
+    }
+    box(0xcbbb98, 0.92, 4, 0.08, Math.abs(mz - carZ), plotX0 + 8, 0.08, (mz + carZ) / 2);
+    addFeatureGlow(14, 0.08, 0.16, carX, 4.05, carZ, 0xfff0c0);
+    addFeatureGlow(2.8, 0.08, 0.22, carX, 4.0, carZ, 0xfff0c0);
+
+    // Outdoor seating on the south lawn, with planters and hedge lines.
+    const loungeX = mx - 4;
+    const loungeZ = plotZ1 - 6;
+    box(0xd8c9a8, 0.92, 9, 0.08, 6, loungeX, 0.08, loungeZ);
+    box(0x6d4f37, 0.86, 2.4, 0.16, 1.4, loungeX, 0.82, loungeZ);
+    box(0x4d4b44, 0.84, 0.16, 0.8, 0.16, loungeX, 0.43, loungeZ);
+    for (const side of [-1, 1]) {
+      box(0x8f4f3f, 0.86, 1.4, 0.55, 1.2, loungeX + side * 2.2, 0.42, loungeZ);
+      box(0x8f4f3f, 0.86, 1.2, 0.55, 1.4, loungeX, 0.42, loungeZ + side * 1.9);
+      addFeatureGlow(0.24, 0.08, 0.24, loungeX + side * 2.2, 0.78, loungeZ, 0xffd9a3);
+    }
+    for (let z = plotZ0 + 4; z <= plotZ1 - 4; z += 4) {
+      box(0x3f7a4f, 0.9, 0.6, 1.2, 0.8, plotX1 - 1.2, 0.5, z);
+    }
+    for (let x = plotX0 + 6; x <= plotX1 - 6; x += 4) {
+      box(0x3f7a4f, 0.9, 0.8, 1.2, 0.6, x, 0.45, plotZ1 - 1.2);
+    }
+    for (const pxz of [[plotX0 + 3, mz - 9], [plotX0 + 3, mz + 9], [houseWest - 2, mz - 12], [houseWest - 2, mz + 12]] as Array<[number, number]>) {
+      box(0xb08a58, 0.9, 1.2, 0.7, 1.2, pxz[0], 0.4, pxz[1]);
+      box(0x3f7a4f, 0.9, 1.1, 1.5, 1.1, pxz[0], 1.4, pxz[1]);
+      addFeatureGlow(0.18, 0.08, 0.18, pxz[0], 0.8, pxz[1], 0xffd9a3);
+    }
+    for (const z of [plotZ0 + 10, mz - 14, mz + 14, plotZ1 - 10]) {
+      addFeatureGlow(0.3, 0.09, 0.3, plotX1 - 0.6, 2.35, z, 0xffd9a3);
+    }
 
     for (const [px, pz] of [
       [plotX0 + 5, plotZ0 + 5], [plotX1 - 5, plotZ0 + 5],

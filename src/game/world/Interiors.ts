@@ -441,7 +441,7 @@ const HOUSE_CONFIGS: Record<string, SiteConfig> = {
     height: 8.2, roomW: 34, roomD: 20,
     wallColor: 0xefe4c8, floorColor: 0xa98a60, accent: 0xd4af63,
     service: 'none', npcName: 'Caretaker Tunde',
-    npcLine: 'Welcome to Rijiyar Lemo. The parlour is downstairs; the family rooms are up the stairs.',
+    npcLine: 'Welcome to Rijiyar Lemo. Make yourself at home — the parlour and kitchen are downstairs, the family rooms are up the stairs.',
     signBg: '#1b2b33', signFg: '#ffe0a3'
   }
 };
@@ -1203,7 +1203,7 @@ export class Interiors {
       specs.push(
         {
           name: 'Steward Chidi',
-          line: 'Welcome to Rijiyar Lemo. Mind the stairs, the upper hall is still being furnished.',
+          line: 'Welcome to Rijiyar Lemo. Mind the stairs — the family rooms upstairs are ready.',
           shirt: 0x24465c,
           pants: 0x2f3540,
           speed: 0.5,
@@ -1451,12 +1451,17 @@ export class Interiors {
     // Solid ceiling so the outdoor sky never shows above the interior walls.
     addBox(group, roomW, 0.25, roomD, cfg.wallColor, baseX, wallH + 0.125, 0);
 
-    // Batch the static room geometry; doors, actors and instanced light strips
+    // Batch the static room geometry; doors, actors and instanced light fixtures
     // stay separate so their per-instance transforms survive.
+    const instancedFixtureNames = new Set([
+      'mansion-light-strips',
+      'mansion-downlights',
+      'mansion-pendants'
+    ]);
     mergeDirectMeshes(
       group,
       'material',
-      new Set(group.children.filter((child) => child.name === 'mansion-light-strips'))
+      new Set(group.children.filter((child) => instancedFixtureNames.has(child.name)))
     );
 
     const floorHeightAt = isMansion
@@ -1492,9 +1497,9 @@ export class Interiors {
   }
 
   /**
-   * Rijiyar Lemo's own ground and upper floor. Partitions stay west of the
-   * upper slab because interior colliders are 2D; upstairs dividers are visual
-   * only so they cannot block the rooms below them.
+   * Rijiyar Lemo's own ground and upper floor. The room shell is one tall box so
+   * the staircase stays save-stable; partitions define real ground-floor rooms,
+   * while upstairs dividers are visual only because interior colliders are 2D.
    */
   private buildMansionInterior(
     group: THREE.Group,
@@ -1515,18 +1520,30 @@ export class Interiors {
     const z0 = -roomD / 2;
     const z1 = roomD / 2;
     const trim = 0x8e7852;
+    const marble = 0xe7e1d5;
+    const wood = 0x6d4f37;
+    const darkWood = 0x4a382a;
+    const cream = 0xf0e5cf;
+    const gold = 0xd4af63;
+    const glass = 0x2d4654;
+    const linen = 0x9c7b64;
+    const tile = 0xbfd2d2;
 
-    walkables.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, heightAt: () => floorY });
-
-    const solidWall = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
-      addBox(group, w, h, d, cfg.wallColor, x, y, z);
-      colliders.push({
-        minX: x - w / 2,
-        maxX: x + w / 2,
-        minZ: z - d / 2,
-        maxZ: z + d / 2
-      });
+    const deco = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
+      addBox(group, w, h, d, color, x, y, z);
     };
+    const solidWall = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
+      deco(w, h, d, cfg.wallColor, x, y, z);
+      colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+    };
+    const furniture = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
+      deco(w, h, d, color, x, y, z);
+      colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+    };
+    const upperDeco = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
+      deco(w, h, d, color, x, y, z);
+    };
+
     const partitionX = (x: number, za: number, zb: number, gapZ?: number): void => {
       const h = 3.35;
       const y = h / 2;
@@ -1535,12 +1552,8 @@ export class Interiors {
         return;
       }
       const halfGap = 1.5;
-      if (gapZ - halfGap > za) {
-        solidWall(0.3, h, gapZ - halfGap - za, x, y, (za + gapZ - halfGap) / 2);
-      }
-      if (zb > gapZ + halfGap) {
-        solidWall(0.3, h, zb - gapZ - halfGap, x, y, (zb + gapZ + halfGap) / 2);
-      }
+      if (gapZ - halfGap > za) solidWall(0.3, h, gapZ - halfGap - za, x, y, (za + gapZ - halfGap) / 2);
+      if (zb > gapZ + halfGap) solidWall(0.3, h, zb - gapZ - halfGap, x, y, (zb + gapZ + halfGap) / 2);
     };
     const partitionZ = (z: number, xa: number, xb: number, gapX?: number): void => {
       const h = 3.35;
@@ -1550,46 +1563,55 @@ export class Interiors {
         return;
       }
       const halfGap = 1.5;
-      if (gapX - halfGap > xa) {
-        solidWall(gapX - halfGap - xa, h, 0.3, (xa + gapX - halfGap) / 2, y, z);
-      }
-      if (xb > gapX + halfGap) {
-        solidWall(xb - gapX - halfGap, h, 0.3, (xb + gapX + halfGap) / 2, y, z);
-      }
+      if (gapX - halfGap > xa) solidWall(gapX - halfGap - xa, h, 0.3, (xa + gapX - halfGap) / 2, y, z);
+      if (xb > gapX + halfGap) solidWall(xb - gapX - halfGap, h, 0.3, (xb + gapX + halfGap) / 2, y, z);
     };
 
-    // Ground floor: foyer, parlour, dining area and a small study.
-    addBox(group, 8, 0.05, 12, 0x7d5c3a, x0 + 4, 0.045, 0);
-    addBox(group, 13, 0.05, 9, 0x6f5138, baseX - 10, 0.045, 5);
+    walkables.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, heightAt: () => floorY });
+
+    // Floor finishes: marble foyer and great room, timber study, tiled kitchen.
+    deco(10, 0.05, 14, marble, x0 + 5, 0.045, 0);
+    deco(13, 0.05, 9, 0x7d5c3a, baseX - 10, 0.045, 5);
+    deco(30, 0.05, 28, marble, baseX + 13, 0.045, 0);
+    deco(12, 0.055, 14, tile, baseX + 23, 0.05, -8);
+    deco(13, 0.05, 9, 0x8a6b52, baseX - 7, 0.045, 13);
+
+    // Ground-floor rooms. Doorways stay aligned with the original openings so
+    // entry, stairs, upper-floor save points and the loot spot remain reachable.
     partitionX(baseX - 14, -10, 14, 2);
     partitionZ(-8, x0 + 8, baseX - 14, baseX - 20);
     partitionZ(8, baseX - 14, baseX + 0.4, baseX - 6);
+    partitionZ(8, x0 + 1, baseX - 14, x0 + 6);
+    partitionX(baseX + 0.4, 8, z1 - 1, 12);
 
-    addBox(group, 5.4, 0.85, 1.6, 0x4f5c68, baseX - 18, 0.48, 4);
-    addBox(group, 5.4, 0.12, 1.8, 0xb8c4cb, baseX - 18, 0.95, 4);
-    addBox(group, 1.4, 0.42, 2.6, trim, baseX - 10, 0.24, 4);
-    addBox(group, 1.4, 0.42, 2.6, trim, baseX - 10, 0.24, 8);
-    addBox(group, 4.8, 0.9, 1.5, 0x6d4f37, baseX - 10, 0.5, 6);
+    // Foyer: console, rug, wall panels and a framed welcome piece.
+    deco(8, 0.035, 8, 0x8f4f3f, x0 + 5, 0.065, 0);
+    furniture(3.8, 0.9, 1.1, darkWood, x0 + 2.6, 0.5, 5.2);
+    deco(4, 0.1, 1.25, gold, x0 + 2.6, 0.99, 5.2);
+    deco(0.5, 0.62, 0.4, glass, x0 + 2.6, 1.35, 5.2);
+    deco(0.16, 1.9, 2.6, trim, x0 + 0.25, 1.75, -4);
+    deco(0.16, 1.9, 2.6, trim, x0 + 0.25, 1.75, 4);
+    deco(2.6, 1.4, 0.12, gold, x0 + 0.28, 2.2, 0);
+    deco(2.2, 1.05, 0.14, 0x3c6b5c, x0 + 0.3, 2.2, 0);
 
-    addBox(group, 6.2, 0.16, 3.2, 0xb08a58, baseX + 17, 0.92, -4);
-    for (const dx of [-2.4, 2.4]) {
-      for (const dz of [-1.1, 1.1]) {
-        addBox(group, 0.9, 0.9, 0.9, 0x4c463e, baseX + 17 + dx, 0.47, -4 + dz);
-      }
+    // Guest WC just off the entrance, kept clear of the stair doorway.
+    deco(2.4, 0.04, 2.4, tile, x0 + 2.2, 0.065, -5.5);
+    addCylinder(group, 0.38, 0.48, cream, x0 + 2.2, 0.28, -6.2);
+    deco(0.7, 0.45, 0.55, cream, x0 + 2.2, 0.32, -5.2);
+    deco(0.72, 0.06, 0.6, glass, x0 + 2.2, 1.15, -4.9);
+    deco(0.05, 0.9, 0.7, glass, x0 + 3.6, 1.65, -6.2);
+
+    // Study / home office in the south-west corner.
+    furniture(4.4, 0.16, 2, darkWood, baseX - 24, 0.82, 13.2);
+    for (const dx of [-1.9, 1.9]) {
+      deco(0.16, 0.8, 1.8, wood, baseX - 24 + dx, 0.42, 13.2);
     }
-    for (const z of [-12, -8, -4]) {
-      addBox(group, 6, 0.95, 0.8, 0x5b6670, baseX + 25, 0.5, z);
-      addBox(group, 6.2, 0.1, 0.95, 0xd8dee2, baseX + 25, 1.02, z);
+    furniture(1.1, 0.85, 1.1, 0x3f4650, baseX - 24, 0.46, 11.5);
+    furniture(1.2, 3.1, 0.55, darkWood, x0 + 0.9, 1.6, 12.4);
+    for (const y of [0.8, 1.5, 2.2, 2.9]) {
+      deco(1, 0.08, 0.58, linen, x0 + 0.95, y, 12.4);
     }
-
-    addBox(group, 1.1, 0.75, 0.8, 0x3b342c, baseX + 24, 0.4, z1 - 3);
-    points.push({
-      id: `${site.id}-loot`,
-      label: 'TAKE CASH',
-      position: new THREE.Vector3(baseX + 24, floorY, z1 - 3.8),
-      kind: 'loot',
-      reward: 240
-    });
+    deco(1.6, 1.1, 0.1, glass, x0 + 0.35, 2.4, 8.5);
 
     // Grand staircase: eighteen real-height steps leading to the upper landing.
     const stairStartX = x0 + 8;
@@ -1604,17 +1626,16 @@ export class Interiors {
     for (let i = 0; i < stepCount; i += 1) {
       const height = (i + 1) * rise;
       const colour = i % 2 === 0 ? 0xcbb693 : 0xd8c6a5;
-      addBox(
-        group,
-        tread,
-        height,
-        stairDepth,
-        colour,
-        stairStartX + (i + 0.5) * tread,
-        floorY + height / 2,
-        stairZ
-      );
+      addBox(group, tread, height, stairDepth, colour,
+        stairStartX + (i + 0.5) * tread, floorY + height / 2, stairZ);
+      deco(tread - 0.08, 0.02, stairDepth - 1.1, 0x8f4f3f,
+        stairStartX + (i + 0.5) * tread, floorY + height + 0.01, stairZ);
+      if (i % 3 === 0) {
+        deco(0.09, 1.0, 0.09, trim,
+          stairStartX + (i + 0.5) * tread, floorY + height + 0.52, stairZ0 + 0.18);
+      }
     }
+    deco(stairRun, 0.09, 0.09, trim, stairStartX + stairRun / 2, upperY * 0.5 + 1.0, stairZ0 + 0.18);
     walkables.push({
       minX: stairStartX,
       maxX: stairEndX,
@@ -1628,27 +1649,194 @@ export class Interiors {
       [baseX + 1, x1 - 0.6, z0 + 0.8, z1 - 0.8]
     ];
     for (const [minX, maxX, minZ, maxZ] of upperSlabs) {
-      addBox(
-        group,
-        maxX - minX,
-        0.3,
-        maxZ - minZ,
-        0xbba47e,
-        (minX + maxX) / 2,
-        upperY - 0.15,
-        (minZ + maxZ) / 2
-      );
+      deco(maxX - minX, 0.3, maxZ - minZ, 0xbba47e,
+        (minX + maxX) / 2, upperY - 0.15, (minZ + maxZ) / 2);
       walkables.push({ minX, maxX, minZ, maxZ, heightAt: () => upperY });
     }
+    upperDeco(28, 0.02, 31, marble, baseX + 15, upperY + 0.005, 0);
+    upperDeco(10, 0.025, 11, 0x8a6b52, baseX + 20, upperY + 0.017, -8);
+    upperDeco(10, 0.025, 11, tile, baseX + 24, upperY + 0.017, 8);
+    upperDeco(9, 0.025, 3.2, 0x8f4f3f, baseX + 8, upperY + 0.017, 8);
+
+    // Living room: two sofas around a low table, media wall, rug and plants.
+    deco(12, 0.035, 12, 0xb08a58, baseX + 4, 0.065, 0);
+    for (const z of [5, -5]) {
+      furniture(7, 0.55, 1.7, linen, baseX + 4, 0.38, z);
+      deco(7, 0.95, 0.36, 0x7d6250, baseX + 4, 0.95, z + (z > 0 ? 0.72 : -0.72));
+      deco(0.36, 0.75, 1.7, linen, baseX + 0.35, 0.62, z);
+      deco(0.36, 0.75, 1.7, linen, baseX + 7.65, 0.62, z);
+      for (const dx of [-2.2, 0, 2.2]) {
+        deco(1.7, 0.24, 0.65, cream, baseX + 4 + dx, 0.78, z);
+      }
+    }
+    furniture(3.4, 0.42, 1.8, darkWood, baseX + 4, 0.29, 0);
+    deco(3.6, 0.08, 2, glass, baseX + 4, 0.53, 0);
+    deco(3.2, 0.18, 0.5, 0xa8644d, baseX + 12.6, 0.55, 0);
+    deco(3.1, 1.9, 0.12, darkWood, baseX + 12.7, 1.85, 0);
+    deco(2.7, 1.55, 0.09, glass, baseX + 12.6, 1.9, 0);
+    deco(0.12, 2.6, 9, gold, baseX + 12.75, 1.8, 0);
+    for (const z of [-9, 9]) {
+      addCylinder(group, 0.42, 1.1, 0xb08a58, baseX + 10, 0.6, z);
+      addCylinder(group, 0.95, 1.5, 0x3f7a4f, baseX + 10, 1.85, z);
+    }
+    for (const z of [-12, 12]) {
+      deco(0.16, 3.2, 6, 0x7d6250, x1 - 0.6, 1.8, z);
+    }
+
+    // Dining room: a table with six chairs, pendant light and a sideboard.
+    furniture(5.4, 0.18, 2.2, darkWood, baseX + 18, 1.02, 8);
+    deco(5.6, 0.07, 2.35, marble, baseX + 18, 1.14, 8);
+    for (const dx of [-2.2, 0, 2.2]) {
+      for (const dz of [-1.5, 1.5]) {
+        deco(0.85, 1.0, 0.85, 0x5c4638, baseX + 18 + dx, 0.52, 8 + dz);
+        deco(0.9, 0.12, 0.9, linen, baseX + 18 + dx, 1.05, 8 + dz);
+      }
+    }
+    deco(0.5, 0.7, 0.5, glass, baseX + 18, 1.5, 8);
+    deco(0.9, 1.2, 0.1, gold, x1 - 0.5, 2.6, 8);
+    furniture(4.6, 1.0, 1.3, wood, baseX + 27, 0.55, 8);
+    deco(4.7, 0.08, 1.4, marble, baseX + 27, 1.09, 8);
+    deco(1.4, 1.0, 0.12, glass, x1 - 0.5, 2.5, 13);
+
+    // Kitchen: cabinets, island, sink, range, hood, fridge and utility corner.
+    for (const x of [17, 20, 23, 26]) {
+      furniture(2.6, 0.95, 1.5, 0x4f5c68, baseX + x, 0.5, -15.4);
+      deco(2.7, 0.1, 1.6, marble, baseX + x, 1.02, -15.4);
+      deco(2.6, 1.05, 0.12, cream, baseX + x, 2.55, -14.6);
+      deco(2.7, 0.09, 0.14, gold, baseX + x, 2.05, -14.55);
+    }
+    deco(13, 1.6, 0.08, tile, baseX + 22, 1.85, -14.62);
+    furniture(4.8, 0.95, 2.1, 0x4f5c68, baseX + 22, 0.52, -9);
+    deco(5, 0.12, 2.25, marble, baseX + 22, 1.06, -9);
+    deco(1.3, 0.09, 0.8, glass, baseX + 21, 1.15, -9);
+    deco(0.08, 0.55, 0.08, gold, baseX + 21, 1.42, -8.7);
+    deco(4.8, 0.75, 0.12, glass, baseX + 22, 1.62, -7.9);
+    furniture(1.8, 2.7, 1.5, 0xb8c4cb, baseX + 28.2, 1.37, -12);
+    deco(0.12, 0.5, 0.12, gold, baseX + 27.3, 1.6, -12);
+    deco(2.4, 0.9, 0.1, 0x5b6670, baseX + 20, 2.85, -14.5);
+    deco(2.7, 0.14, 0.16, gold, baseX + 20, 3.34, -14.5);
+    deco(1.4, 2.4, 0.5, wood, baseX + 28, 1.25, -2.5);
+    for (const y of [0.8, 1.5, 2.2]) deco(1.2, 0.08, 0.55, cream, baseX + 28, y, -2.5);
+    deco(1.4, 1.2, 1.3, cream, baseX + 25.5, 0.65, -3);
+    deco(1.1, 0.7, 0.08, glass, baseX + 25.5, 1.2, -2.3);
+
+    // Guest bedroom and ensuite on the south-east ground floor.
+    furniture(5.4, 0.65, 4.4, linen, baseX - 7, 0.36, 13.4);
+    deco(5.6, 0.22, 4.6, cream, baseX - 7, 0.76, 13.4);
+    deco(5.6, 1.3, 0.3, darkWood, baseX - 7, 1.1, 11.2);
+    for (const dx of [-3.5, 3.5]) {
+      furniture(1.1, 0.65, 1.1, wood, baseX - 7 + dx, 0.35, 11.3);
+      deco(0.45, 0.45, 0.45, gold, baseX - 7 + dx, 0.88, 11.3);
+    }
+    deco(6, 0.035, 5, 0x8f4f3f, baseX - 7, 0.065, 13.4);
+    furniture(1.2, 3.0, 2.8, darkWood, baseX - 13, 1.55, 13.5);
+    deco(1.25, 0.08, 2.9, gold, baseX - 12.3, 1.55, 13.5);
+    deco(0.14, 3.2, 5, 0x7d6250, baseX - 2, 1.8, 13);
+    addCylinder(group, 0.36, 0.5, cream, baseX - 12.4, 0.28, 9.4);
+    deco(0.9, 0.42, 0.6, cream, baseX - 12.4, 0.28, 10.2);
+    deco(0.95, 0.6, 0.12, glass, baseX - 11.8, 1.65, 10.2);
+    deco(2.3, 0.04, 2.3, tile, baseX - 11.5, 0.065, 9.7);
+
+    addBox(group, 1.1, 0.75, 0.8, 0x3b342c, baseX + 24, 0.4, z1 - 3);
+    points.push({
+      id: `${site.id}-loot`,
+      label: 'TAKE CASH',
+      position: new THREE.Vector3(baseX + 24, floorY, z1 - 3.8),
+      kind: 'loot',
+      reward: 240
+    });
+    points.push({
+      id: `${site.id}-parlour`,
+      label: 'ADMIRE THE PARLOUR',
+      position: new THREE.Vector3(baseX + 4, floorY, 0),
+      kind: 'npc',
+      npcName: 'Lemo Parlour',
+      npcLine: 'Hand-finished wood, cool marble and enough room for the whole family. Take your time.'
+    });
+    points.push({
+      id: `${site.id}-kitchen`,
+      label: 'INSPECT THE KITCHEN',
+      position: new THREE.Vector3(baseX + 22, floorY, -8.5),
+      kind: 'npc',
+      npcName: 'Lemo Kitchen',
+      npcLine: 'A proper cooking space: marble counters, a breakfast island and storage for days.'
+    });
 
     // Waist-high rails and a family gallery. Visual only: 2D colliders here
     // would also block the dining room directly underneath.
     const railY = upperY + 0.55;
-    addBox(group, 0.16, 1.1, stairDepth, trim, baseX + 0.5, railY, stairZ);
-    addBox(group, x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z0 + 0.9);
-    addBox(group, x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z1 - 0.9);
-    addBox(group, 5.2, 0.85, 1.4, 0x7a5d3c, baseX + 20, upperY + 0.46, 2);
-    addBox(group, 1.2, 1.3, 0.16, 0x35404a, baseX + 23, upperY + 0.68, -6);
+    deco(0.16, 1.1, stairDepth, trim, baseX + 0.5, railY, stairZ);
+    deco(x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z0 + 0.9);
+    deco(x1 - baseX - 2.2, 1.1, 0.16, trim, (baseX + 1 + x1 - 0.6) / 2, railY, z1 - 0.9);
+
+    // Upper-floor partitions are deliberately visual-only; ground-floor
+    // colliders must not inherit a wall that belongs to the storey above.
+    const upperWallY = upperY + 1.55;
+    upperDeco(0.2, 3.1, 13, cream, baseX + 14, upperWallY, -9.5);
+    upperDeco(0.2, 3.1, 5, cream, baseX + 14, upperWallY, 0.5);
+    upperDeco(13, 3.1, 0.2, cream, baseX + 21.5, upperWallY, 2);
+    upperDeco(0.2, 3.1, 11, cream, baseX + 22, upperWallY, 9);
+
+    // Master bedroom: feature wall, premium bed, wardrobe and dressing table.
+    upperDeco(0.14, 3.2, 11, 0x9c7b64, baseX + 27.8, upperWallY, -9);
+    upperDeco(6, 0.7, 4.6, 0x5c4638, baseX + 19, upperY + 0.38, -8.5);
+    upperDeco(6.2, 0.28, 4.8, cream, baseX + 19, upperY + 0.85, -8.5);
+    upperDeco(6.2, 1.5, 0.35, darkWood, baseX + 19, upperY + 1.3, -10.9);
+    for (const dx of [-3.7, 3.7]) {
+      upperDeco(1.1, 0.7, 1.1, wood, baseX + 19 + dx, upperY + 0.38, -10.6);
+      upperDeco(0.36, 0.36, 0.36, gold, baseX + 19 + dx, upperY + 0.9, -10.6);
+    }
+    upperDeco(6, 0.035, 6, 0x8f4f3f, baseX + 19, upperY + 0.025, -6.5);
+    upperDeco(0.8, 3.0, 4.6, darkWood, baseX + 28.5, upperY + 1.55, -12);
+    upperDeco(3.2, 0.16, 1.4, darkWood, baseX + 25, upperY + 0.85, -4.2);
+    upperDeco(3.2, 0.08, 1.5, marble, baseX + 25, upperY + 0.96, -4.2);
+    upperDeco(1.6, 1.1, 0.1, glass, baseX + 25, upperY + 1.9, -3.4);
+    for (const z of [-15.5, -1.5]) upperDeco(0.15, 3.4, 5, linen, baseX + 19, upperY + 1.75, z);
+
+    // Master bathroom: tub, walk-in shower, double vanity and mirrors.
+    upperDeco(5.2, 0.6, 2.4, cream, baseX + 25, upperY + 0.34, 6);
+    upperDeco(4.6, 0.12, 1.8, glass, baseX + 25, upperY + 0.67, 6);
+    upperDeco(4.2, 0.04, 4.2, tile, baseX + 26.5, upperY + 0.025, 12);
+    upperDeco(0.12, 2.7, 4, glass, baseX + 28.4, upperY + 1.4, 12);
+    upperDeco(0.1, 0.08, 0.3, gold, baseX + 26.5, upperY + 2.1, 10.2);
+    upperDeco(5, 0.9, 1.2, wood, baseX + 19, upperY + 0.48, 10);
+    upperDeco(5.2, 0.1, 1.35, marble, baseX + 19, upperY + 0.98, 10);
+    for (const dx of [-1.4, 1.4]) {
+      upperDeco(0.9, 0.12, 0.7, glass, baseX + 19 + dx, upperY + 1.07, 10);
+      upperDeco(1.2, 1.5, 0.1, glass, baseX + 19 + dx, upperY + 2.05, 9.2);
+    }
+
+    // Family lounge: low seating, media wall, coffee table and warm rug.
+    upperDeco(6.5, 0.55, 1.7, linen, baseX + 8, upperY + 0.38, 8);
+    upperDeco(6.6, 0.9, 0.34, 0x7d6250, baseX + 8, upperY + 0.95, 8.75);
+    upperDeco(3.2, 0.42, 1.7, darkWood, baseX + 8, upperY + 0.29, 4.2);
+    upperDeco(0.12, 2.3, 5, darkWood, baseX + 15, upperY + 1.55, 8);
+    upperDeco(4.5, 1.4, 0.1, glass, baseX + 14.9, upperY + 1.6, 8);
+    upperDeco(6, 1.1, 0.1, gold, x1 - 0.5, upperY + 2.4, 8);
+
+    // Balcony strip along the south edge with railing, seating and planters.
+    upperDeco(27, 0.12, 0.14, trim, baseX + 15, upperY + 1.0, z1 - 0.85);
+    for (let x = baseX + 2; x <= x1 - 1; x += 2.4) {
+      upperDeco(0.1, 1.1, 0.1, trim, x, upperY + 0.6, z1 - 0.85);
+    }
+    upperDeco(3.4, 0.7, 1.2, 0xb08a58, baseX + 25, upperY + 0.38, z1 - 2.2);
+    upperDeco(1.4, 0.7, 1.4, linen, baseX + 22, upperY + 0.38, z1 - 2.2);
+    for (const x of [baseX + 4, baseX + 12, baseX + 20]) {
+      upperDeco(0.8, 0.7, 0.8, 0xb08a58, x, upperY + 0.38, z1 - 1.6);
+      upperDeco(0.9, 1.2, 0.9, 0x3f7a4f, x, upperY + 1.3, z1 - 1.6);
+    }
+
+    // Coffered ceiling bands give both levels a designed ceiling rather than
+    // a single flat slab.
+    for (const y of [3.35, wallH - 0.45]) {
+      for (const x of [-18, -4, 10, 24]) deco(0.22, 0.18, roomD - 2, cream, baseX + x, y, 0);
+      for (const z of [-10, 0, 10]) deco(roomW - 3, 0.18, 0.22, cream, baseX, y, z);
+    }
+
+    // Gallery and tour points are floor-aware, so the HUD never offers a
+    // downstairs interaction while the player is on the upper level.
+    deco(5.2, 0.85, 1.4, 0x7a5d3c, baseX + 20, upperY + 0.46, 2);
+    deco(1.2, 1.3, 0.16, 0x35404a, baseX + 23, upperY + 0.68, -6);
     points.push({
       id: `${site.id}-gallery`,
       label: 'VIEW THE GRA',
@@ -1657,18 +1845,27 @@ export class Interiors {
       npcName: 'Lemo Gallery',
       npcLine: 'From up here you can see the whole estate. The stairs were worth the climb.'
     });
+    points.push({
+      id: `${site.id}-master`,
+      label: 'VIEW THE MASTER SUITE',
+      position: new THREE.Vector3(baseX + 19, upperY, -7),
+      kind: 'npc',
+      npcName: 'Master Suite',
+      npcLine: 'A proper main bedroom: dressed bed, walk-in wardrobe, dressing table and its own bath.'
+    });
 
-    // Warm emissive strips light both levels without spending extra point lights.
-    const strips = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 0.08, 0.26),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
-      8
-    );
+    // Warm emissive fixtures light both levels without spending point lights.
+    const fixtureMaterial = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      toneMapped: false
+    });
+    const warm = new THREE.Color(0xffe0a3);
+    const dummy = new THREE.Object3D();
+
+    const strips = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.08, 0.26), fixtureMaterial(), 8);
     strips.name = 'mansion-light-strips';
     strips.castShadow = false;
     strips.receiveShadow = false;
-    const dummy = new THREE.Object3D();
-    const warm = new THREE.Color(0xffe0a3);
     let stripIndex = 0;
     for (const x of [-18, -6, 6, 18]) {
       for (const z of [-7, 7]) {
@@ -1684,6 +1881,58 @@ export class Interiors {
     strips.instanceMatrix.needsUpdate = true;
     if (strips.instanceColor) strips.instanceColor.needsUpdate = true;
     group.add(strips);
+
+    const downlightPositions: Array<[number, number, number]> = [];
+    for (const x of [-24, -16, -8, 0, 8, 16, 24]) {
+      for (const z of [-11, 0, 11]) downlightPositions.push([baseX + x, 3.32, z]);
+    }
+    for (const x of [4, 12, 20, 28]) {
+      for (const z of [-11, 0, 11]) downlightPositions.push([baseX + x, wallH - 0.5, z]);
+    }
+    const downlights = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.3, 0.06, 0.3), fixtureMaterial(), downlightPositions.length
+    );
+    downlights.name = 'mansion-downlights';
+    downlights.castShadow = false;
+    downlights.receiveShadow = false;
+    for (let i = 0; i < downlightPositions.length; i += 1) {
+      const [x, y, z] = downlightPositions[i];
+      dummy.position.set(x, y, z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      downlights.setMatrixAt(i, dummy.matrix);
+      downlights.setColorAt(i, warm);
+    }
+    downlights.instanceMatrix.needsUpdate = true;
+    if (downlights.instanceColor) downlights.instanceColor.needsUpdate = true;
+    group.add(downlights);
+
+    const pendantPositions: Array<[number, number, number]> = [
+      [x0 + 4, 3.05, 0],
+      [baseX + 18, 3.05, 8],
+      [baseX + 22, 3.05, -9],
+      [baseX + 19, wallH - 0.8, -7],
+      [baseX + 8, wallH - 0.8, 8]
+    ];
+    const pendants = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.45, 8), fixtureMaterial(), pendantPositions.length
+    );
+    pendants.name = 'mansion-pendants';
+    pendants.castShadow = false;
+    pendants.receiveShadow = false;
+    const pendantColor = new THREE.Color(0xffd9a0);
+    for (let i = 0; i < pendantPositions.length; i += 1) {
+      const [x, y, z] = pendantPositions[i];
+      dummy.position.set(x, y, z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      pendants.setMatrixAt(i, dummy.matrix);
+      pendants.setColorAt(i, pendantColor);
+      deco(0.04, Math.max(0.4, wallH - y - 0.6), 0.04, gold, x, y + Math.max(0.4, wallH - y - 0.6) / 2 + 0.25, z);
+    }
+    pendants.instanceMatrix.needsUpdate = true;
+    if (pendants.instanceColor) pendants.instanceColor.needsUpdate = true;
+    group.add(pendants);
   }
 
   private buildInteriorDoor(group: THREE.Group, site: CitySite, exitX: number, width: number): void {

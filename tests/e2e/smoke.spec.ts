@@ -28,7 +28,7 @@ async function bootAndFreezeGame(page: Page, label: string): Promise<void> {
   await waitForPageState(
     page,
     () => (window as any).__roam?.game?.running === true,
-    90_000,
+    180_000,
     `${label} game loop`
   );
   await page.evaluate(() => {
@@ -2017,6 +2017,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
         roomD: interior.roomD,
         ceilingY: interior.ceilingY,
         lightStrips: interior.group.getObjectByName('mansion-light-strips')?.count ?? 0,
+        downlights: interior.group.getObjectByName('mansion-downlights')?.count ?? 0,
+        pendants: interior.group.getObjectByName('mansion-pendants')?.count ?? 0,
+        furnitureColliders: interior.colliders.length,
         floorAtFoyer: interior.floorHeightAt(baseX - interior.roomW / 2 + 4, 0, 0.02),
         floorUnderSlab: interior.floorHeightAt(baseX + 6, 0, 0.02),
         floorAtStairMid: interior.floorHeightAt(stairStartX + 9, stairZ, 1.8),
@@ -2084,6 +2087,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(mansionEntry.features.roomD).toBeGreaterThanOrEqual(30);
   expect(mansionEntry.features.ceilingY).toBeGreaterThan(6);
   expect(mansionEntry.features.lightStrips).toBe(8);
+  expect(mansionEntry.features.downlights).toBeGreaterThan(20);
+  expect(mansionEntry.features.pendants).toBe(5);
+  expect(mansionEntry.features.furnitureColliders).toBeGreaterThan(20);
   expect(mansionEntry.features.floorAtFoyer).toBeCloseTo(0.02, 2);
   expect(mansionEntry.features.floorUnderSlab).toBeCloseTo(0.02, 2);
   expect(mansionEntry.features.floorAtStairMid).toBeGreaterThan(1.5);
@@ -2091,6 +2097,9 @@ test('boot → walk → run → air pose → fire → drive → save → restore
   expect(mansionEntry.features.floorAtStairTop).toBeCloseTo(3.62, 2);
   expect(mansionEntry.features.pointIds).toContain('lemo-mansion-gallery');
   expect(mansionEntry.features.pointIds).toContain('lemo-mansion-loot');
+  expect(mansionEntry.features.pointIds).toContain('lemo-mansion-parlour');
+  expect(mansionEntry.features.pointIds).toContain('lemo-mansion-kitchen');
+  expect(mansionEntry.features.pointIds).toContain('lemo-mansion-master');
   expect(mansionEntry.climb.y).toBeGreaterThan(3.4);
   expect(mansionEntry.climb.floor).toBeCloseTo(3.62, 2);
   expect(mansionEntry.upstairsPoint).not.toBe('lemo-mansion-loot');

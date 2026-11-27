@@ -8,8 +8,9 @@ export default defineConfig({
   testDir: './tests/e2e',
   // The single smoke path covers two mission flows, three cities and the
   // original regression suite. The diag hook freezes rAF so SwiftShader does
-  // not starve Playwright; 8 minutes is ample headroom.
-  timeout: 480_000,
+  // not starve Playwright, but software rendering still needs several minutes
+  // for each full world boot and the three reloads in this path.
+  timeout: 900_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,
   workers: 1,
