@@ -186,6 +186,8 @@ export class IntroFlow {
     const formGuest = document.getElementById('form-guest');
     const formLogin = document.getElementById('form-login');
     const formRegister = document.getElementById('form-register');
+    const title = document.getElementById('auth-title');
+    const subtitle = document.getElementById('auth-subtitle');
 
     const activateTab = (activeTab: HTMLElement | null, activeForm: HTMLElement | null) => {
       [tabGuest, tabLogin, tabRegister].forEach((t) => t?.classList.remove('is-active'));
@@ -193,8 +195,20 @@ export class IntroFlow {
 
       activeTab?.classList.add('is-active');
       activeForm?.classList.add('is-active');
+
+      if (activeTab === tabLogin) {
+        if (title) title.textContent = 'Log into your account';
+        if (subtitle) subtitle.textContent = 'Welcome back. Sign in to continue your journey.';
+      } else if (activeTab === tabRegister) {
+        if (title) title.textContent = 'Create your account';
+        if (subtitle) subtitle.textContent = 'Save your progress and build your name across Kano.';
+      } else {
+        if (title) title.textContent = 'Start your Kano story';
+        if (subtitle) subtitle.textContent = 'Play right away, or create an account to save your progress.';
+      }
     };
 
+    activateTab(tabGuest, formGuest);
     tabGuest?.addEventListener('click', () => activateTab(tabGuest, formGuest));
     tabLogin?.addEventListener('click', () => activateTab(tabLogin, formLogin));
     tabRegister?.addEventListener('click', () => activateTab(tabRegister, formRegister));

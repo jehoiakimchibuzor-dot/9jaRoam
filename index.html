@@ -8,19 +8,11 @@
     />
     <meta name="theme-color" content="#0a0d12" />
     <script>
-      // Apply before styles so neither a saved theme nor the system theme flashes.
+      // The glass UI uses one fixed appearance; ignore legacy saved preferences.
       (function () {
-        var saved = null;
-        try { saved = localStorage.getItem('9ja_roam_theme_v1'); } catch (e) {}
-        var preference = saved === 'default' || saved === 'light' || saved === 'dark' ? saved : 'default';
-        var systemLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-        var theme = preference === 'default' ? (systemLight ? 'light' : 'dark') : preference;
-        document.documentElement.dataset.theme = theme;
-        document.documentElement.dataset.themePreference = preference;
-        if (theme === 'light') {
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', '#f7f4ea');
-        }
+        document.documentElement.dataset.theme = 'dark';
+        document.documentElement.dataset.themePreference = 'dark';
+        try { localStorage.removeItem('9ja_roam_theme_v1'); } catch (e) {}
       })();
     </script>
     <meta name="mobile-web-app-capable" content="yes" />
@@ -326,17 +318,8 @@
         <div class="auth-card">
           <div class="auth-header">
             <div class="auth-kicker">9JA ROAM · KANO ACCESS</div>
-            <h2>ENTER THE CITY</h2>
-            <p class="auth-subtitle">Choose how you want to play. Your persona comes next.</p>
-          </div>
-
-          <div class="auth-theme">
-            <span>THEME</span>
-            <div class="theme-switch" role="group" aria-label="Colour theme">
-              <button data-theme-set="default" type="button" aria-pressed="true">DEFAULT</button>
-              <button data-theme-set="dark" type="button" aria-pressed="false">DARK</button>
-              <button data-theme-set="light" type="button" aria-pressed="false">LIGHT</button>
-            </div>
+            <h2 id="auth-title">Start your Kano story</h2>
+            <p id="auth-subtitle" class="auth-subtitle">Play right away, or create an account to save your progress.</p>
           </div>
 
           <div class="auth-tabs">
@@ -544,15 +527,6 @@
 
           <div id="settings-status" class="settings-status"></div>
           <div id="settings-online" class="settings-online"></div>
-
-          <div class="settings-appearance">
-            <span class="settings-appearance-label">APPEARANCE</span>
-            <div class="theme-switch" role="group" aria-label="Colour theme">
-              <button id="theme-default" type="button" aria-pressed="true">DEFAULT</button>
-              <button id="theme-dark" type="button" aria-pressed="false">DARK</button>
-              <button id="theme-light" type="button" aria-pressed="false">LIGHT</button>
-            </div>
-          </div>
 
           <div class="settings-credentials">
             <div class="input-group">

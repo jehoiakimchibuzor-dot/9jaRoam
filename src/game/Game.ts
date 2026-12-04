@@ -45,16 +45,13 @@ import {
   createCity,
   inferRoadLayer,
   lakeHighBridgeWalkHeightAt,
-  LAKE_FLYOVER_END_Z,
-  LAKE_FLYOVER_HALF_WIDTH,
-  LAKE_FLYOVER_START_Z,
-  LAKE_FLYOVER_X,
   RailStation,
   RoadLayer,
   ServiceSpot,
   TransitStop,
   fuelPumpApproach
 } from './world/City';
+import { crossingAt, crossingSurfaceAt } from './world/RoadNetwork.ts';
 import { InteriorInstance, InteriorPointDef, Interiors } from './world/Interiors';
 import { ThugSpawn, Thugs } from './npcs/Thugs';
 import { Police, PoliceContext } from './npcs/Police';
@@ -108,7 +105,7 @@ import {
 } from './systems/SaveOrchestrator';
 import { getCharacterCreator } from './ui/CharacterCreator';
 import { IS_ANDROID } from './platform';
-import { getTheme, subscribeTheme } from './systems/ThemeService';
+import { getTheme } from './systems/ThemeService';
 import {
   MapRenderer,
   type MapPickup,
@@ -789,7 +786,7 @@ export class Game {
       reset: byId('map-reset'),
       destination: byId('map-destination')
     });
-    subscribeTheme(() => this.maps.invalidate());
+    this.maps.invalidate();
     this.ui = {
       healthFill: byId('health-fill'),
       healthText: byId('health-text'),
@@ -5901,14 +5898,14 @@ export class Game {
   private commitLakeBridgeEntry(car: VehicleRig): void {
     if (this.playerRoadLayer === 'lake-high-bridge') return;
     const { x, z } = car.group.position;
-    if (
-      Math.abs(x - LAKE_FLYOVER_X) > LAKE_FLYOVER_HALF_WIDTH - 0.4 ||
-      z < LAKE_FLYOVER_START_Z || z > LAKE_FLYOVER_END_Z
-    ) return;
-    if (this.carSpeed > 0 && Math.cos(this.carYaw) > 0.25) {
-      this.playerRoadLayer = 'lake-high-bridge';
-      car.group.userData.roadLayer = this.playerRoadLayer;
-    }
+    const network = this.city.roadNetwork;
+    if (!crossingAt(network, x, z, 'lake')) return;
+    // The canonical crossing owns both ramp approaches. Direction is irrelevant:
+    // entering from the north or the south commits the same elevated layer.
+    const surface = crossingSurfaceAt(network, x, z, car.group.position.y);
+    if (!surface || surface.layer !== 'lake-high-bridge') return;
+    this.playerRoadLayer = 'lake-high-bridge';
+    car.group.userData.roadLayer = this.playerRoadLayer;
   }
 
   /** Keeps the real Lake Chad deck distinct while legacy layers stay flat. */

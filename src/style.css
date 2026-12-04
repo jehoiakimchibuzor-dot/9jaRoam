@@ -5030,3 +5030,251 @@ body.creator-active #app {
 
 /* No light wash over the top of the 3D view in LIGHT mode. Only the HUD
    panels, menus and maps change colour; the sky and lighting never do. */
+
+/* Frosted-glass treatment for screens outside active gameplay. */
+:root {
+  --glass-panel-bg:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.19), rgba(255, 255, 255, 0.045) 42%),
+    rgba(72, 81, 87, 0.42);
+  --glass-panel-border: rgba(255, 255, 255, 0.32);
+  --glass-control-bg: rgba(255, 255, 255, 0.075);
+  --glass-control-border: rgba(255, 255, 255, 0.22);
+}
+
+.flow-overlay:not(.splash-overlay),
+.creator-overlay,
+.settings-overlay {
+  background: rgba(7, 10, 13, 0.28);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
+  backdrop-filter: blur(12px) saturate(120%);
+}
+
+.splash-card,
+.onboard-card,
+.auth-card,
+.creator-card,
+.settings-card,
+.world-map-panel,
+.dialog-card,
+.death-card,
+.rotate-card {
+  border: 1px solid var(--glass-panel-border);
+  background: var(--glass-panel-bg);
+  box-shadow:
+    0 28px 76px rgba(0, 0, 0, 0.36),
+    0 0 0 1px rgba(255, 255, 255, 0.06) inset,
+    0 1px 0 rgba(255, 255, 255, 0.3) inset;
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
+}
+
+.splash-card {
+  width: min(88vw, 440px);
+  min-height: min(500px, 76dvh);
+  padding: 32px 28px;
+  border-radius: 30px;
+}
+
+.onboard-card {
+  border-radius: 30px;
+}
+
+#auth-screen .auth-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: min(88vw, 440px);
+  min-height: min(640px, calc(100dvh - 40px));
+  padding: clamp(26px, 6vh, 48px) clamp(22px, 6vw, 36px);
+  border-radius: 30px;
+}
+
+#auth-screen .auth-header {
+  margin-bottom: 22px;
+  text-align: left;
+}
+
+#auth-screen .auth-header h2 {
+  max-width: 12ch;
+  margin-top: 9px;
+  color: #fff;
+  font-size: clamp(27px, 7vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  text-transform: none;
+}
+
+#auth-screen .auth-subtitle {
+  margin: 9px 0 0;
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#auth-screen .auth-theme > span,
+#auth-screen .input-group label {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+#auth-screen .auth-tabs,
+#auth-screen .auth-form.is-active {
+  border-color: var(--glass-control-border);
+  background: var(--glass-control-bg);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+#auth-screen .auth-tab {
+  color: rgba(255, 255, 255, 0.74);
+}
+
+#auth-screen .auth-tab.is-active {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset;
+}
+
+#auth-screen .input-group input {
+  min-height: 48px;
+  padding: 10px 2px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.56);
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#auth-screen .input-group input::placeholder {
+  color: rgba(255, 255, 255, 0.58);
+}
+
+#auth-screen .input-group input:focus {
+  border-bottom-color: #fff;
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: 0 1px 0 #fff;
+}
+
+.flow-btn,
+.onboard-next-btn {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  background: rgba(15, 17, 22, 0.88);
+  color: #fff;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.24),
+    0 1px 0 rgba(255, 255, 255, 0.13) inset;
+  letter-spacing: 0.03em;
+}
+
+.flow-btn:hover {
+  background: rgba(26, 29, 35, 0.96);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.3),
+    0 1px 0 rgba(255, 255, 255, 0.18) inset;
+}
+
+.flow-btn-google {
+  border-color: rgba(255, 255, 255, 0.72);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #17191d;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
+}
+
+.flow-btn-google:hover {
+  background: #fff;
+}
+
+.auth-card .auth-error,
+.settings-status,
+.settings-online,
+.creator-group,
+.auth-form.is-active {
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.settings-card {
+  border-radius: 24px;
+}
+
+@media (orientation: portrait) {
+  #auth-screen .auth-card {
+    width: 100%;
+    min-height: min(640px, calc(100dvh - 28px));
+  }
+}
+
+:root[data-theme='light'] {
+  --glass-panel-bg:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.42) 48%),
+    rgba(222, 226, 229, 0.72);
+  --glass-panel-border: rgba(255, 255, 255, 0.82);
+  --glass-control-bg: rgba(255, 255, 255, 0.48);
+  --glass-control-border: rgba(255, 255, 255, 0.8);
+}
+
+:root[data-theme='light'] .flow-overlay:not(.splash-overlay),
+:root[data-theme='light'] .creator-overlay,
+:root[data-theme='light'] .settings-overlay {
+  background: rgba(232, 235, 236, 0.36);
+}
+
+:root[data-theme='light'] .splash-card,
+:root[data-theme='light'] .onboard-card,
+:root[data-theme='light'] .auth-card,
+:root[data-theme='light'] .creator-card,
+:root[data-theme='light'] .settings-card,
+:root[data-theme='light'] .world-map-panel,
+:root[data-theme='light'] .dialog-card,
+:root[data-theme='light'] .death-card,
+:root[data-theme='light'] .rotate-card {
+  border-color: var(--glass-panel-border);
+  background: var(--glass-panel-bg);
+  box-shadow:
+    0 28px 76px rgba(45, 50, 54, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.22) inset,
+    0 1px 0 rgba(255, 255, 255, 0.75) inset;
+  -webkit-backdrop-filter: blur(28px) saturate(150%) !important;
+  backdrop-filter: blur(28px) saturate(150%) !important;
+}
+
+:root[data-theme='light'] #auth-screen .auth-header h2,
+:root[data-theme='light'] #auth-screen .auth-subtitle,
+:root[data-theme='light'] #auth-screen .auth-theme > span,
+:root[data-theme='light'] #auth-screen .input-group label,
+:root[data-theme='light'] #auth-screen .input-group input,
+:root[data-theme='light'] #auth-screen .auth-tab {
+  color: #202429;
+}
+
+:root[data-theme='light'] #auth-screen .input-group input {
+  border-bottom-color: rgba(32, 36, 41, 0.45);
+}
+
+:root[data-theme='light'] #auth-screen .input-group input::placeholder {
+  color: rgba(32, 36, 41, 0.56);
+}
+
+:root[data-theme='light'] #auth-screen .auth-tab.is-active {
+  border-color: rgba(32, 36, 41, 0.2);
+  background: rgba(255, 255, 255, 0.66);
+  color: #111519;
+}
+
+:root[data-theme='light'] .flow-btn,
+:root[data-theme='light'] .onboard-next-btn {
+  border-color: rgba(28, 31, 35, 0.18);
+  background: rgba(24, 27, 31, 0.9);
+  color: #fff;
+}
+
+:root[data-theme='light'] .flow-btn-google {
+  border-color: rgba(24, 27, 31, 0.14);
+  background: rgba(255, 255, 255, 0.96);
+  color: #17191d;
+}

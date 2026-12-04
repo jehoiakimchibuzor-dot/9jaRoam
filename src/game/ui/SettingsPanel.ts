@@ -1,10 +1,5 @@
 import { AuthService, type UserProfile } from '../systems/AuthService';
 import { MultiplayerService } from '../systems/MultiplayerService';
-import {
-  setThemePreference,
-  subscribeTheme,
-  type ThemePreference
-} from '../systems/ThemeService';
 
 interface SettingsPanelOptions {
   onUserChanged: (user: UserProfile) => void;
@@ -35,9 +30,6 @@ export class SettingsPanel {
   private resetPasswordBtn: HTMLButtonElement | null = null;
   private verifyEmailBtn: HTMLButtonElement | null = null;
   private deleteAccountBtn: HTMLButtonElement | null = null;
-  private themeDefaultBtn: HTMLButtonElement | null = null;
-  private themeDarkBtn: HTMLButtonElement | null = null;
-  private themeLightBtn: HTMLButtonElement | null = null;
 
   private registerMode = false;
 
@@ -62,9 +54,6 @@ export class SettingsPanel {
     this.resetPasswordBtn = document.getElementById('settings-reset-password') as HTMLButtonElement | null;
     this.verifyEmailBtn = document.getElementById('settings-verify-email') as HTMLButtonElement | null;
     this.deleteAccountBtn = document.getElementById('settings-delete-account') as HTMLButtonElement | null;
-    this.themeDefaultBtn = document.getElementById('theme-default') as HTMLButtonElement | null;
-    this.themeDarkBtn = document.getElementById('theme-dark') as HTMLButtonElement | null;
-    this.themeLightBtn = document.getElementById('theme-light') as HTMLButtonElement | null;
 
     document.getElementById('settings-close')?.addEventListener('click', () => this.close());
 
@@ -90,16 +79,12 @@ export class SettingsPanel {
     this.resetPasswordBtn?.addEventListener('click', () => void this.resetPassword());
     this.verifyEmailBtn?.addEventListener('click', () => void this.verifyEmail());
     this.deleteAccountBtn?.addEventListener('click', () => void this.deleteAccount());
-    this.themeDefaultBtn?.addEventListener('click', () => setThemePreference('default'));
-    this.themeDarkBtn?.addEventListener('click', () => setThemePreference('dark'));
-    this.themeLightBtn?.addEventListener('click', () => setThemePreference('light'));
 
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.panel?.classList.contains('is-active')) this.close();
     });
-
     this.multiplayer.subscribe(() => this.refresh());
-    subscribeTheme((state) => this.paintTheme(state.preference));
+    this.multiplayer.subscribe(() => this.refresh());
     this.refresh();
   }
 
@@ -124,19 +109,6 @@ export class SettingsPanel {
     this.panel.classList.add('is-hidden');
     document.body.classList.remove('settings-active');
     this.options.setPaused(false);
-  }
-
-  private paintTheme(preference: ThemePreference): void {
-    const buttons: Array<[ThemePreference, HTMLButtonElement | null]> = [
-      ['default', this.themeDefaultBtn],
-      ['dark', this.themeDarkBtn],
-      ['light', this.themeLightBtn]
-    ];
-    for (const [value, button] of buttons) {
-      const selected = value === preference;
-      button?.classList.toggle('is-selected', selected);
-      button?.setAttribute('aria-pressed', String(selected));
-    }
   }
 
   private refresh(): void {

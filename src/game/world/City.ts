@@ -1,4 +1,18 @@
 import * as THREE from 'three';
+import {
+  buildRoadNetwork,
+  crossingAt,
+  crossingSurfaceAt,
+  isRoadOnNetwork,
+  roadSurfaceOnNetwork,
+  validateRoadNetwork,
+  type RoadLayer as NetworkRoadLayer,
+  type RoadNetwork
+} from './RoadNetwork.ts';
+
+/** Set once by createCity(); the world is generated deterministically. */
+let activeRoadNetwork: RoadNetwork | null = null;
+
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { IS_ANDROID } from '../platform';
 
@@ -195,6 +209,10 @@ export interface City {
   propertySigns: Record<string, THREE.Object3D>;
   /** Road centrelines used by the map and height queries. */
   scenicRoads: ScenicRoadLine[];
+  /** Authoritative road graph, junctions and crossing definitions. */
+  roadNetwork: RoadNetwork;
+  /** topology validation result; empty means the network is internally sound. */
+  validateRoadNetwork(): ReadonlyArray<{ readonly code: string; readonly detail: string }>;
   districts: District[];
   atms: ServiceSpot[];
   posStands: ServiceSpot[];
@@ -659,8 +677,6 @@ const SCENIC_ROADS: ScenicRoad[] = [
   SOUTH_CONNECTOR_ROAD,
   INTERCITY_CONNECTOR_ROAD
 ];
-/** Highway approach, raised deck and downhill exit form one lake corridor. */
-const LAKE_CORRIDOR_ROADS = SCENIC_ROADS.slice(1, 4);
 
 /** Surface height of a scenic road at a point, or null when off the ribbon. */
 export function scenicRoadHeightAt(
@@ -846,12 +862,8 @@ function bridgeDeckYAt(x: number, z: number, _axis?: 'x' | 'z', referenceY?: num
 // --- Explicit road layers -------------------------------------------------
 // The four old names are kept only so version 1 saves stay readable and always
 // resolve to street level. `lake-high-bridge` is the one real elevated route.
-export type RoadLayer =
-  | 'ground'
-  | 'causeway'
-  | 'high-bridge'
-  | 'lake-flyover'
-  | 'lake-high-bridge';
+/** Kept for existing imports; the definition lives in the canonical model. */
+export type RoadLayer = NetworkRoadLayer;
 
 export interface RoadSurfaceSample {
   height: number;
@@ -885,22 +897,9 @@ export function resolveRoadSurface(
   baseHeight: number,
   referenceY?: number
 ): RoadSurfaceSample {
-  if (onLakeCrossing(x, z)) {
-    const deck = lakeHighBridgeHeightAt(x, z);
-    // Once a car commits at the ramp foot, keep the elevated layer even while
-    // the deck is still only a few centimetres above the surrounding ground.
-    if (previousLayer === 'lake-high-bridge') {
-      return { height: deck + 0.08, layer: 'lake-high-bridge', onDeck: deck > 0.5 };
-    }
-    if (
-      deck > 0.5 &&
-      referenceY !== undefined && Math.abs(deck - referenceY) <= 6
-    ) {
-      return { height: deck + 0.08, layer: 'lake-high-bridge', onDeck: true };
-    }
-  }
   void _axis;
-  return { height: baseHeight, layer: 'ground', onDeck: false };
+  if (!activeRoadNetwork) return { height: baseHeight, layer: 'ground', onDeck: false };
+  return roadSurfaceOnNetwork(activeRoadNetwork, x, z, previousLayer, baseHeight, referenceY);
 }
 
 /** Width of the avenue/ring road nearest to an x coordinate. */
@@ -2349,62 +2348,13 @@ function buildSegments(
   return segments;
 }
 
-function isDesertRoadAt(x: number, z: number): boolean {
-  if (
-    x >= DESERT_HIGHWAY_START_X &&
-    x <= DESERT_HIGHWAY_END_X &&
-    Math.abs(z - DESERT_HIGHWAY_Z) <= DESERT_HIGHWAY_HALF_WIDTH
-  ) return true;
-  if (
-    x >= DESERT_FRONTAGE_START_X &&
-    x <= DESERT_FRONTAGE_END_X &&
-    Math.abs(z - DESERT_FRONTAGE_Z) <= DESERT_FRONTAGE_HALF_WIDTH
-  ) return true;
-  for (const connectorX of DESERT_CONNECTOR_XS) {
-    if (
-      Math.abs(x - connectorX) <= DESERT_CONNECTOR_HALF_WIDTH &&
-      z >= DESERT_FRONTAGE_Z - DESERT_FRONTAGE_HALF_WIDTH &&
-      z <= DESERT_HIGHWAY_Z + DESERT_HIGHWAY_HALF_WIDTH
-    ) return true;
-  }
-  return false;
-}
-
 /**
  * True only where tarmac is actually rendered. The old helper let the Kano
  * boulevard and avenues run forever, so the lake and the duplicate cities had
  * phantom roads; cross streets also ran a few metres past their trimmed ends.
  */
 function isRoadAt(x: number, z: number, includeCauseway = true): boolean {
-  if (isDesertRoadAt(x, z)) return true;
-  if (onSouthConnector(x, z) || onIntercityConnector(x, z)) return true;
-  if (scenicRoadHeightAt(x, z, LAKE_CORRIDOR_ROADS) !== null) return true;
-
-  const halfLength = ROAD_LENGTH / 2;
-  if (z >= -halfLength && z <= halfLength) {
-    if (Math.abs(x) <= ROAD_HALF) return true;
-    for (const sx of SIDE_ROADS) {
-      if (Math.abs(x - sx) <= roadHalfFor(sx)) return true;
-    }
-    for (const cz of CROSS_ZS) {
-      if (
-        Math.abs(z - cz) <= CROSS_HALF &&
-        x >= WEST_DISTRICT_MIN_X && x <= crossStreetEndX(cz)
-      ) return true;
-    }
-  }
-
-  if (inSouthCity(x, z)) {
-    for (const centre of DUPLICATE_CITY_CENTER_ZS) {
-      if (z < centre - halfLength || z > centre + halfLength) continue;
-      if (Math.abs(x) <= ROAD_HALF) return true;
-      for (const sx of SIDE_ROADS) {
-        if (Math.abs(x - sx) <= roadHalfFor(sx)) return true;
-      }
-    }
-    if (ALL_DUPLICATE_CROSS_ZS.some((cz) => Math.abs(z - cz) <= CROSS_HALF)) return true;
-  }
-
+  if (activeRoadNetwork && isRoadOnNetwork(activeRoadNetwork, x, z)) return true;
   return includeCauseway && onCauseway(x, z);
 }
 
@@ -3282,6 +3232,57 @@ export function createCity(): City {
   featureGlowMatrices.length = 0;
   featureGlowColors.length = 0;
   const group = new THREE.Group();
+
+  const roadNetwork = buildRoadNetwork({
+    roadHalf: ROAD_HALF,
+    crossHalf: CROSS_HALF,
+    sideHalf: SIDE_HALF,
+    outerHalf: OUTER_HALF,
+    farHalf: FAR_HALF,
+    halfWidthForAvenue: roadHalfFor,
+    roadLength: ROAD_LENGTH,
+    worldHalfX: WORLD_HALF_X,
+    sideRoads: SIDE_ROADS,
+    crossZs: CROSS_ZS,
+    duplicateCenters: DUPLICATE_CITY_CENTER_ZS,
+    westDistrictMinX: WEST_DISTRICT_MIN_X,
+    westDistrictMaxX: WEST_DISTRICT_MAX_X,
+    westShoreX: WEST_SHORE_X,
+    causewayX: CAUSEWAY_X,
+    causewayHalfW: CAUSEWAY_HALF_W,
+    riverMinX: RIVER_MIN_X,
+    riverMaxX: RIVER_MAX_X,
+    crossStreetEndX,
+    lake: {
+      x: LAKE_FLYOVER_X,
+      halfWidth: LAKE_FLYOVER_HALF_WIDTH,
+      startZ: LAKE_FLYOVER_START_Z,
+      endZ: LAKE_FLYOVER_END_Z,
+      deckY: LAKE_HIGH_BRIDGE_DECK_Y,
+      rampInEndZ: LAKE_RAMP_IN_END_Z,
+      rampOutStartZ: LAKE_RAMP_OUT_START_Z
+    },
+    scenicRoads: SCENIC_ROADS.map((road, index) => ({
+      id: `scenic:${index}`,
+      points: road.points,
+      halfWidth: road.halfWidth,
+      elevated: road.heightAt === lakeBridgeHeightAt,
+      heightAt: road.heightAt
+    })),
+    desert: {
+      highwayZ: DESERT_HIGHWAY_Z,
+      highwayHalf: DESERT_HIGHWAY_HALF_WIDTH,
+      highwayStartX: DESERT_HIGHWAY_START_X,
+      highwayEndX: DESERT_HIGHWAY_END_X,
+      frontageZ: DESERT_FRONTAGE_Z,
+      frontageHalf: DESERT_FRONTAGE_HALF_WIDTH,
+      frontageStartX: DESERT_FRONTAGE_START_X,
+      frontageEndX: DESERT_FRONTAGE_END_X,
+      connectorXs: DESERT_CONNECTOR_XS,
+      connectorHalf: DESERT_CONNECTOR_HALF_WIDTH
+    }
+  });
+  activeRoadNetwork = roadNetwork;
   const colliders: Collider[] = [];
   const buildings: Collider[] = [];
   const rnd = seededRandom(20261022);
@@ -4011,6 +4012,36 @@ export function createCity(): City {
     boxMesh.position.set(0, 0.017, cz);
     boxMesh.renderOrder = 1;
     group.add(boxMesh);
+  }
+
+  // Side-road/cross-street junctions now come from the canonical node list.
+  // One merged mesh keeps the extra surfaces to a single draw call on Android.
+  const junctionEdgeById = new Map(roadNetwork.edges.map((edge) => [edge.id, edge]));
+  const sideJunctionGeometries: THREE.BufferGeometry[] = [];
+  for (const junction of roadNetwork.junctions) {
+    if (junction.x === 0) continue; // boulevard junction patch above
+    const connected = junction.edgeIds
+      .map((id) => junctionEdgeById.get(id))
+      .filter((edge): edge is NonNullable<typeof edge> => Boolean(edge));
+    const crossEdge = connected.find((edge) => edge.kind === 'cross-street');
+    if (!crossEdge) continue;
+    const avenueEdge = connected.find((edge) => edge.kind === 'avenue' || edge.kind === 'boulevard');
+    const patch = new THREE.PlaneGeometry(
+      Math.max(1, crossEdge.halfWidth * 2 - 0.6),
+      Math.max(1, (avenueEdge?.halfWidth ?? CROSS_HALF) * 2 - 0.6)
+    );
+    patch.rotateX(-Math.PI / 2);
+    patch.translate(junction.x, 0.018, junction.z);
+    sideJunctionGeometries.push(patch);
+  }
+  if (sideJunctionGeometries.length) {
+    const merged = mergeGeometries(sideJunctionGeometries, false);
+    for (const patch of sideJunctionGeometries) patch.dispose();
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, getJunctionMaterial());
+      mesh.renderOrder = 1;
+      group.add(mesh);
+    }
   }
 
   // --- Curbs and sidewalks.
@@ -6915,6 +6946,8 @@ export function createCity(): City {
       halfWidth: road.halfWidth,
       elevated: road.heightAt === lakeBridgeHeightAt
     })),
+    roadNetwork,
+    validateRoadNetwork: () => validateRoadNetwork(roadNetwork),
     districts,
     atms,
     posStands,
@@ -6945,13 +6978,30 @@ export function createCity(): City {
       referenceY?: number,
       layer?: RoadLayer
     ) => {
+      // The elevated crossing is dry for its whole corridor, including the
+      // ramp feet that sit outside the lake's elliptical water outline. Check
+      // this before generic water bodies so a vehicle cannot be reclassified
+      // as ground/water halfway up a ramp.
+      if (activeRoadNetwork && crossingAt(activeRoadNetwork, x, z, 'lake')) {
+        const surface = crossingSurfaceAt(activeRoadNetwork, x, z, referenceY);
+        const onDeck = layer === 'lake-high-bridge' ||
+          (surface !== null && surface.layer === 'lake-high-bridge') ||
+          lakeHighBridgeWalkHeightAt(x, z, referenceY) !== null;
+        if (onDeck) return null;
+      }
       // The inland sea stays water under the high bridge; only traffic on the
       // deck or ramps is treated as dry land. The newer south state is dry.
       if (inLakeChad(x, z)) {
         const walkerDeck = lakeHighBridgeWalkHeightAt(x, z, referenceY);
-        // Riders keep the explicit layer all the way down the exit ramp;
-        // walkers follow the ramp height their feet are already standing on.
-        const onDeck = layer === 'lake-high-bridge' || walkerDeck !== null;
+        const networkDeck = activeRoadNetwork
+          ? crossingSurfaceAt(activeRoadNetwork, x, z, referenceY)
+          : null;
+        // Both ramp ends are first-class approaches in the canonical model;
+        // direction or a stale saved layer can no longer drop a vehicle into
+        // the lake while it is on the deck.
+        const onDeck = layer === 'lake-high-bridge' ||
+          (networkDeck !== null && networkDeck.layer === 'lake-high-bridge') ||
+          walkerDeck !== null;
         return onDeck ? null : LAKE_SURFACE_Y;
       }
       if (

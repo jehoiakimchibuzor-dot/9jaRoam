@@ -1,16 +1,10 @@
 import * as THREE from 'three';
 import {
-  ALL_DUPLICATE_CROSS_ZS,
-  CAUSEWAY_HALF_W,
-  CAUSEWAY_X,
-  CROSS_HALF,
   CROSS_ZS,
-  crossStreetEndX,
   DUNES_MAX_X,
   DUNES_MAX_Z,
   DUNES_MIN_X,
   DUNES_MIN_Z,
-  DUPLICATE_CITY_CENTER_ZS,
   EAST_ROAD_X,
   LAKE_MAX_X,
   LAKE_MAX_Z,
@@ -24,7 +18,6 @@ import {
   PLATEAU_MAX_Z,
   PLATEAU_MIN_X,
   PLATEAU_MIN_Z,
-  ROAD_HALF,
   ROAD_LENGTH,
   SAVANNA_MAX_X,
   SAVANNA_MAX_Z,
@@ -39,7 +32,6 @@ import {
   WEST_DISTRICT_MIN_X,
   WEST_SHORE_X,
   WORLD_HALF_X,
-  roadHalfFor,
   type City,
   type CitySite,
   type RailStation,
@@ -48,6 +40,29 @@ import {
 import type { InteriorInstance } from '../world/Interiors.ts';
 import { APP_BILLBOARD, GANO_BILLBOARD } from '../world/BillboardLocations.ts';
 import { clamp } from './Physics.ts';
+import type { RoadEdge } from '../world/RoadNetwork.ts';
+
+/** Draws canonical network edges; both maps use identical road extents. */
+function strokeNetworkEdges(
+  ctx: CanvasRenderingContext2D,
+  edges: readonly RoadEdge[],
+  scale: number,
+  project: (x: number, z: number) => [number, number],
+  colorFor: (edge: RoadEdge) => string
+): void {
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'round';
+  for (const edge of edges) {
+    const [x0, y0] = project(edge.ax, edge.az);
+    const [x1, y1] = project(edge.bx, edge.bz);
+    ctx.strokeStyle = colorFor(edge);
+    ctx.lineWidth = Math.max(1, edge.halfWidth * 2 * scale);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+}
 import type { ThemeName } from './ThemeService.ts';
 import {
   MAP_PADDING,
@@ -633,28 +648,15 @@ export class MapRenderer {
     }
 
     ctx.lineCap = 'round';
-    // Draw each grid only inside its own city bounds. The old full-world
-    // rectangles made the lake look crossed by boulevards that do not exist.
-    const northSouthRoads = [-ROAD_HALF, ROAD_HALF, ...city.sideRoads, CAUSEWAY_X];
-    for (const centreZ of [0, ...DUPLICATE_CITY_CENTER_ZS]) {
-      const minZ = centreZ - ROAD_LENGTH / 2;
-      const maxZ = centreZ + ROAD_LENGTH / 2;
-      for (const roadX of northSouthRoads) {
-        const half = roadX === CAUSEWAY_X ? CAUSEWAY_HALF_W : roadX === 0 || Math.abs(roadX) === ROAD_HALF
-          ? ROAD_HALF
-          : roadHalfFor(roadX);
-        rect(roadX - half, roadX + half, minZ, maxZ, palette.road);
-      }
-    }
-    for (const crossZ of CROSS_ZS) {
-      rect(
-        WEST_DISTRICT_MIN_X, crossStreetEndX(crossZ),
-        crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road
-      );
-    }
-    for (const crossZ of ALL_DUPLICATE_CROSS_ZS) {
-      rect(-WORLD_HALF_X, WORLD_HALF_X, crossZ - CROSS_HALF, crossZ + CROSS_HALF, palette.road);
-    }
+    // Road extents come from the canonical network, so the full map cannot
+    // invent boulevards across the lake, airport or ocean.
+    strokeNetworkEdges(
+      ctx,
+      city.roadNetwork.edges,
+      scale,
+      point,
+      (edge) => edge.layer === 'lake-high-bridge' ? palette.miniBridge : palette.road
+    );
     const [railStartX, railStartY] = point(EAST_ROAD_X, -ROAD_LENGTH / 2);
     const [railEndX, railEndY] = point(EAST_ROAD_X, ROAD_LENGTH / 2);
     ctx.save();
@@ -933,26 +935,15 @@ export class MapRenderer {
       poly(b.minX, b.maxX, b.minZ, b.maxZ, palette.miniBuilding);
     }
 
-    // Roads: boulevard, avenues, ring roads and cross streets.
-    poly(-ROAD_HALF, ROAD_HALF, city.worldMinZ, city.worldMaxZ, palette.miniRoadMajor);
-    for (const sx of city.sideRoads) {
-      const half = roadHalfFor(sx);
-      poly(sx - half, sx + half, city.worldMinZ, city.worldMaxZ, palette.miniRoad);
-    }
-    poly(
-      CAUSEWAY_X - CAUSEWAY_HALF_W,
-      CAUSEWAY_X + CAUSEWAY_HALF_W,
-      city.worldMinZ,
-      city.worldMaxZ,
-      palette.miniRoad
+    // Roads are drawn from the same canonical edges as physics and the full
+    // map; no phantom strips across the airport, lake or ocean are possible.
+    strokeNetworkEdges(
+      ctx,
+      city.roadNetwork.edges,
+      scale,
+      map,
+      (edge) => edge.layer === 'lake-high-bridge' ? palette.miniBridge : palette.miniRoad
     );
-    for (const cz of CROSS_ZS) {
-      poly(city.worldMinX, city.worldMaxX, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
-    }
-    for (const cz of SOUTH_CROSS_ZS) {
-      poly(-WORLD_HALF_X, WORLD_HALF_X, cz - CROSS_HALF, cz + CROSS_HALF, palette.miniRoad);
-    }
-    poly(EAST_ROAD_X - 0.65, EAST_ROAD_X + 0.65, city.worldMinZ, city.worldMaxZ, palette.miniBridge);
 
     // Scenic highways: the mountain pass and the Lake Chad crossing.
     ctx.lineJoin = 'round';
