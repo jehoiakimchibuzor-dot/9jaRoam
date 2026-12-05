@@ -394,6 +394,7 @@ export class Traffic {
   private readonly recycleDistance = IS_ANDROID ? 200 : 260;
 
   constructor(scene: THREE.Scene, private city: City, limit = SPAWNS.length) {
+    if (limit <= 0) return;
     // Keep the full mix on every platform: an even stride covers boulevard,
     // avenues, ring roads and cross streets instead of only the first few.
     const chosen =

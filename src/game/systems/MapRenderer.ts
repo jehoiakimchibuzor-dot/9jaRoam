@@ -37,6 +37,7 @@ import {
   type RailStation,
   type TransitStop
 } from '../world/City.ts';
+import { KANO_LANDMARKS } from '../world/KanoLandmarks.ts';
 import type { InteriorInstance } from '../world/Interiors.ts';
 import { APP_BILLBOARD, GANO_BILLBOARD } from '../world/BillboardLocations.ts';
 import { clamp } from './Physics.ts';
@@ -625,23 +626,25 @@ export class MapRenderer {
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = palette.base;
     ctx.fillRect(0, 0, width, height);
-    rect(city.worldMinX, WEST_DISTRICT_MIN_X, city.worldMinZ, city.worldMaxZ, palette.water);
-    rect(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, city.worldMinZ, city.worldMaxZ, palette.district);
-    rect(WEST_DISTRICT_MAX_X, WEST_SHORE_X, city.worldMinZ, city.worldMaxZ, palette.water);
-    rect(WEST_SHORE_X, city.river.minX, city.worldMinZ, city.worldMaxZ, palette.land);
-    rect(city.river.minX, city.river.maxX, city.worldMinZ, city.worldMaxZ, palette.river);
-    rect(city.river.maxX, city.worldMaxX, city.worldMinZ, city.worldMaxZ, palette.land);
-    // The expansion states read as distinct terrain at map zoom instead of one
-    // endless flat desert square.
-    rect(PLATEAU_MIN_X, PLATEAU_MAX_X, PLATEAU_MIN_Z, PLATEAU_MAX_Z, palette.plateau);
-    rect(SAVANNA_MIN_X, SAVANNA_MAX_X, SAVANNA_MIN_Z, SAVANNA_MAX_Z, palette.savanna);
-    rect(DUNES_MIN_X, DUNES_MAX_X, DUNES_MIN_Z, DUNES_MAX_Z, palette.dunes);
-    rect(LAKE_MIN_X, LAKE_MAX_X, LAKE_MIN_Z, LAKE_MAX_Z, palette.lake);
-    rect(
-      SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
-      SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
-      palette.district
-    );
+    if (city.worldType === 'sabon-gari') {
+      rect(city.worldMinX, city.worldMaxX, city.worldMinZ, city.worldMaxZ, palette.land);
+    } else {
+      rect(city.worldMinX, WEST_DISTRICT_MIN_X, city.worldMinZ, city.worldMaxZ, palette.water);
+      rect(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, city.worldMinZ, city.worldMaxZ, palette.district);
+      rect(WEST_DISTRICT_MAX_X, WEST_SHORE_X, city.worldMinZ, city.worldMaxZ, palette.water);
+      rect(WEST_SHORE_X, city.river.minX, city.worldMinZ, city.worldMaxZ, palette.land);
+      rect(city.river.minX, city.river.maxX, city.worldMinZ, city.worldMaxZ, palette.river);
+      rect(city.river.maxX, city.worldMaxX, city.worldMinZ, city.worldMaxZ, palette.land);
+      rect(PLATEAU_MIN_X, PLATEAU_MAX_X, PLATEAU_MIN_Z, PLATEAU_MAX_Z, palette.plateau);
+      rect(SAVANNA_MIN_X, SAVANNA_MAX_X, SAVANNA_MIN_Z, SAVANNA_MAX_Z, palette.savanna);
+      rect(DUNES_MIN_X, DUNES_MAX_X, DUNES_MIN_Z, DUNES_MAX_Z, palette.dunes);
+      rect(LAKE_MIN_X, LAKE_MAX_X, LAKE_MIN_Z, LAKE_MAX_Z, palette.lake);
+      rect(
+        SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
+        SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
+        palette.district
+      );
+    }
 
     for (const building of city.buildings) {
       rect(building.minX, building.maxX, building.minZ, building.maxZ, palette.building);
@@ -657,17 +660,19 @@ export class MapRenderer {
       point,
       (edge) => edge.layer === 'lake-high-bridge' ? palette.miniBridge : palette.road
     );
-    const [railStartX, railStartY] = point(EAST_ROAD_X, -ROAD_LENGTH / 2);
-    const [railEndX, railEndY] = point(EAST_ROAD_X, ROAD_LENGTH / 2);
-    ctx.save();
-    ctx.setLineDash([6, 4]);
-    ctx.strokeStyle = '#79c7a2';
-    ctx.lineWidth = Math.max(2, scale * 1.4);
-    ctx.beginPath();
-    ctx.moveTo(railStartX, railStartY);
-    ctx.lineTo(railEndX, railEndY);
-    ctx.stroke();
-    ctx.restore();
+    if (city.worldType !== 'sabon-gari') {
+      const [railStartX, railStartY] = point(EAST_ROAD_X, -ROAD_LENGTH / 2);
+      const [railEndX, railEndY] = point(EAST_ROAD_X, ROAD_LENGTH / 2);
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#79c7a2';
+      ctx.lineWidth = Math.max(2, scale * 1.4);
+      ctx.beginPath();
+      ctx.moveTo(railStartX, railStartY);
+      ctx.lineTo(railEndX, railEndY);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Mountain pass and Lake Chad crossing are real road centrelines, so they
     // belong on the map instead of disappearing behind the terrain rectangle.
@@ -693,7 +698,7 @@ export class MapRenderer {
 
     const districtLabelPositions: Array<[number, number]> = [];
     for (const district of city.districts) {
-      if (district.radius < 88) continue;
+      if (district.radius < (this.worldMapZoom >= 1.8 ? 25 : 88)) continue;
       const [x, y] = point(district.x, district.z);
       if (districtLabelPositions.some(([px, py]) => Math.hypot(x - px, y - py) < 70)) continue;
       districtLabelPositions.push([x, y]);
@@ -704,6 +709,23 @@ export class MapRenderer {
       ctx.fillRect(x - labelWidth / 2, y - 9, labelWidth, 14);
       ctx.fillStyle = palette.labelFg;
       ctx.fillText(district.name.toUpperCase(), x, y);
+    }
+
+    for (const landmark of city.worldType === 'sabon-gari' ? [] : KANO_LANDMARKS) {
+      const [x, y] = point(landmark.x, landmark.z);
+      drawKanoLandmarkMapIcon(ctx, x, y, 14);
+      if (this.worldMapZoom < 1.8) continue;
+      ctx.save();
+      ctx.font = '700 9px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const labelWidth = ctx.measureText(landmark.label).width + 8;
+      const labelY = y + 18;
+      ctx.fillStyle = 'rgba(17, 26, 29, 0.92)';
+      ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
+      ctx.fillStyle = '#ffe3a3';
+      ctx.fillText(landmark.label, x, labelY);
+      ctx.restore();
     }
 
     const propertySiteIds = new Set(city.properties.map((property) => property.siteId));
@@ -730,14 +752,14 @@ export class MapRenderer {
       const [x, y] = point(station.x, station.z);
       drawRailMapIcon(ctx, station, x, y, 15, this.worldMapZoom >= 1.8);
     }
-    for (const pin of BILLBOARD_PINS) {
-      const [x, y] = point(pin.x, pin.z);
-      drawBillboardMapIcon(ctx, x, y, pin, 16, this.worldMapZoom >= 1.4);
+    if (city.worldType !== 'sabon-gari') {
+      for (const pin of BILLBOARD_PINS) {
+        const [x, y] = point(pin.x, pin.z);
+        drawBillboardMapIcon(ctx, x, y, pin, 16, this.worldMapZoom >= 1.4);
+      }
+      const [mansionX, mansionY] = point(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
+      drawMansionMapIcon(ctx, mansionX, mansionY, 17, true);
     }
-    const [mansionX, mansionY] = point(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
-    // Always labelled: the district label alone was too easy to miss when
-    // hunting for the gated compound on a phone screen.
-    drawMansionMapIcon(ctx, mansionX, mansionY, 17, true);
 
     drawRaceRoute(ctx, world.raceCheckpoints, point, 11, 8, world.markerTime, {
       route: palette.raceRoute,
@@ -825,6 +847,11 @@ export class MapRenderer {
     ctx.textAlign = 'left';
     ctx.fillStyle = palette.furnitureFaint;
     ctx.fillText(`${niceMetres} m`, 20 + scaleLength, height - 11);
+    if (city.worldType === 'sabon-gari') {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = palette.furnitureFaint;
+      ctx.fillText('© OpenStreetMap contributors', width - 12, height - 12);
+    }
   }
 
   drawMinimap(): void {
@@ -905,27 +932,25 @@ export class MapRenderer {
     const far = (x: number, z: number, range: number): boolean =>
       Math.hypot(x - worldX, z - worldZ) > Math.min(340, range * viewScale);
 
-    // Sea and the developed west-bank district beyond the causeway.
-    poly(city.worldMinX, WEST_DISTRICT_MIN_X, city.worldMinZ, city.worldMaxZ, palette.miniWater);
-    poly(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, city.worldMinZ, city.worldMaxZ, palette.miniDistrict);
-    poly(WEST_DISTRICT_MAX_X, WEST_SHORE_X, city.worldMinZ, city.worldMaxZ, palette.miniWater);
-
-    // The river cuts the map in two; bridges read as road over blue.
-    poly(
-      city.river.minX,
-      city.river.maxX,
-      city.river.minZ,
-      city.river.maxZ,
-      palette.miniRiver
-    );
-
-    // The duplicated south-bank state has its own dry footprint, drawn before
-    // building footprints so its streets read on top of it.
-    poly(
-      SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
-      SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
-      palette.miniDistrict
-    );
+    if (city.worldType !== 'sabon-gari') {
+      poly(city.worldMinX, WEST_DISTRICT_MIN_X, city.worldMinZ, city.worldMaxZ, palette.miniWater);
+      poly(WEST_DISTRICT_MIN_X, WEST_DISTRICT_MAX_X, city.worldMinZ, city.worldMaxZ, palette.miniDistrict);
+      poly(WEST_DISTRICT_MAX_X, WEST_SHORE_X, city.worldMinZ, city.worldMaxZ, palette.miniWater);
+      poly(
+        city.river.minX,
+        city.river.maxX,
+        city.river.minZ,
+        city.river.maxZ,
+        palette.miniRiver
+      );
+      poly(
+        SOUTH_STATE_MIN_X, SOUTH_STATE_MAX_X,
+        SOUTH_STATE_MIN_Z, SOUTH_STATE_MAX_Z,
+        palette.miniDistrict
+      );
+    } else {
+      poly(city.worldMinX, city.worldMaxX, city.worldMinZ, city.worldMaxZ, palette.miniBase);
+    }
 
     // Buildings give the map its real shape.
     for (const b of city.buildings) {
@@ -960,13 +985,14 @@ export class MapRenderer {
       ctx.stroke();
     }
 
-    // Centre lines.
-    poly(-0.25, 0.25, city.worldMinZ, city.worldMaxZ, palette.miniCentre);
-    for (const cz of CROSS_ZS) {
-      poly(city.worldMinX, city.worldMaxX, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
-    }
-    for (const cz of SOUTH_CROSS_ZS) {
-      poly(-WORLD_HALF_X, WORLD_HALF_X, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
+    if (city.worldType !== 'sabon-gari') {
+      poly(-0.25, 0.25, city.worldMinZ, city.worldMaxZ, palette.miniCentre);
+      for (const cz of CROSS_ZS) {
+        poly(city.worldMinX, city.worldMaxX, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
+      }
+      for (const cz of SOUTH_CROSS_ZS) {
+        poly(-WORLD_HALF_X, WORLD_HALF_X, cz - 0.2, cz + 0.2, palette.miniCentreMinor);
+      }
     }
 
     const propertySiteIds = new Set(city.properties.map((property) => property.siteId));
@@ -995,26 +1021,27 @@ export class MapRenderer {
       const [stationX, stationY] = map(station.x, station.z);
       drawRailMapIcon(ctx, station, stationX, stationY, 10, false);
     }
-    for (const pin of BILLBOARD_PINS) {
-      if (far(pin.x, pin.z, 230)) continue;
-      let [pinX, pinY] = map(pin.x, pin.z);
-      const d = Math.hypot(pinX - size / 2, pinY - size / 2);
-      if (d > size / 2 - 13) {
-        pinX = size / 2 + ((pinX - size / 2) / d) * (size / 2 - 13);
-        pinY = size / 2 + ((pinY - size / 2) / d) * (size / 2 - 13);
+    if (city.worldType !== 'sabon-gari') {
+      for (const pin of BILLBOARD_PINS) {
+        if (far(pin.x, pin.z, 230)) continue;
+        let [pinX, pinY] = map(pin.x, pin.z);
+        const d = Math.hypot(pinX - size / 2, pinY - size / 2);
+        if (d > size / 2 - 13) {
+          pinX = size / 2 + ((pinX - size / 2) / d) * (size / 2 - 13);
+          pinY = size / 2 + ((pinY - size / 2) / d) * (size / 2 - 13);
+        }
+        drawBillboardMapIcon(ctx, pinX, pinY, pin, 9, false);
       }
-      drawBillboardMapIcon(ctx, pinX, pinY, pin, 9, false);
-    }
-    // The mansion gets the same edge-clamped treatment as a mission marker,
-    // but only within walking/driving range so it does not crowd the minimap.
-    if (!far(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z, 260)) {
-      let [mx, my] = map(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
-      const d = Math.hypot(mx - size / 2, my - size / 2);
-      if (d > size / 2 - 13) {
-        mx = size / 2 + ((mx - size / 2) / d) * (size / 2 - 13);
-        my = size / 2 + ((my - size / 2) / d) * (size / 2 - 13);
+      // The mansion gets the same edge-clamped treatment as a mission marker.
+      if (!far(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z, 260)) {
+        let [mx, my] = map(MANSION_MAP_PIN.x, MANSION_MAP_PIN.z);
+        const d = Math.hypot(mx - size / 2, my - size / 2);
+        if (d > size / 2 - 13) {
+          mx = size / 2 + ((mx - size / 2) / d) * (size / 2 - 13);
+          my = size / 2 + ((my - size / 2) / d) * (size / 2 - 13);
+        }
+        drawMansionMapIcon(ctx, mx, my, 11, d < 58);
       }
-      drawMansionMapIcon(ctx, mx, my, 11, d < 58);
     }
 
     for (const pickup of world.armourPickups) {
@@ -1378,6 +1405,32 @@ function drawEnterableSiteMapIcon(
   ctx.fillRect(x - labelWidth / 2, labelY - 6, labelWidth, 12);
   ctx.fillStyle = '#f4f0e5';
   ctx.fillText(site.label, x, labelY);
+  ctx.restore();
+}
+
+function drawKanoLandmarkMapIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number
+): void {
+  ctx.save();
+  ctx.fillStyle = '#463719';
+  ctx.strokeStyle = '#ffd36e';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y - size * 0.62);
+  ctx.lineTo(x + size * 0.62, y);
+  ctx.lineTo(x, y + size * 0.62);
+  ctx.lineTo(x - size * 0.62, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffe3a3';
+  ctx.font = '700 10px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('K', x, y + 0.5);
   ctx.restore();
 }
 

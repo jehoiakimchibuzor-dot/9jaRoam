@@ -42,7 +42,6 @@ import {
   PropertyListing,
   constrainPlayerToFootbridge,
   constrainVehicleToBridge,
-  createCity,
   inferRoadLayer,
   lakeHighBridgeWalkHeightAt,
   RailStation,
@@ -51,6 +50,7 @@ import {
   TransitStop,
   fuelPumpApproach
 } from './world/City';
+import { createSabonGariCity, getSabonGariSpawn } from './world/SabonGariCity.ts';
 import { crossingAt, crossingSurfaceAt } from './world/RoadNetwork.ts';
 import { InteriorInstance, InteriorPointDef, Interiors } from './world/Interiors';
 import { ThugSpawn, Thugs } from './npcs/Thugs';
@@ -281,7 +281,8 @@ const CAR_ACCEL = 8.5;
 const CAR_BRAKE = 12;
 const CAR_MAX = 22;
 const CAR_MAX_REVERSE = -7;
-const SPAWN = new THREE.Vector3(-5.0, 0, 22.0);
+const SABON_GARI_START = getSabonGariSpawn();
+const SPAWN = new THREE.Vector3(SABON_GARI_START.x, 0, SABON_GARI_START.z);
 const PLAYER_MAX_HP = 100;
 const INTERIOR_GROUND = 0.02;
 const INTERIOR_CEILING = 3.8;
@@ -646,12 +647,12 @@ export class Game {
     );
     this.updateTimeOfDay();
 
-    this.city = createCity();
+    this.city = createSabonGariCity();
     this.scene.add(this.city.group);
     this.collision.buildCameraColliders(this.city.colliders, this.city.sites);
 
     this.player.group.position.copy(SPAWN);
-    this.player.faceYaw(Math.PI);
+    this.player.faceYaw(SABON_GARI_START.yaw);
     this.scene.add(this.player.group);
     this.player.setWeapon('pistol');
 
@@ -685,7 +686,8 @@ export class Game {
     // previous one is flown away, wrecked or destroyed, so returning to the
     // field never finds an empty apron. Extra aircraft are spread around the
     // apron, terminal and helipad rather than all clustered in one corner.
-    const airportSpecs: Array<Omit<AirportAircraftSpawn, 'vehicle' | 'respawn'>> = [
+    const airportSpecs: Array<Omit<AirportAircraftSpawn, 'vehicle' | 'respawn'>> =
+      this.city.worldType === 'sabon-gari' ? [] : [
       { kind: 'jet', color: 0x1e3a60, x: AIRPORT_X - 80, z: AIRPORT_Z - 30, yaw: Math.PI / 2, saveId: 'airport-shamal-jet' },
       { kind: 'jet', color: 0x6a1f2a, x: AIRPORT_X - 80, z: AIRPORT_Z - 85, yaw: Math.PI / 2, saveId: 'airport-shamal-jet-2' },
       { kind: 'jet', color: 0x1b5e4a, x: AIRPORT_X + 70, z: AIRPORT_Z - 200, yaw: 0, saveId: 'airport-shamal-jet-3' },
@@ -703,21 +705,27 @@ export class Game {
 
     // Free parachute packs beside the airport aircraft. You need one BEFORE
     // you take off: a bail-out without a chute is a one-way trip to the tarmac.
-    this.chutePickups.push(
-      this.createChutePickup(AIRPORT_X - 94, AIRPORT_Z - 30),
-      this.createChutePickup(AIRPORT_X - 94, AIRPORT_Z - 85),
-      this.createChutePickup(AIRPORT_X + 82, AIRPORT_Z - 210),
-      this.createChutePickup(AIRPORT_X + 84, AIRPORT_Z + 112),
-      this.createChutePickup(AIRPORT_X + 60, AIRPORT_Z - 82),
-      this.createChutePickup(AIRPORT_X + 105, AIRPORT_Z - 46),
-      this.createChutePickup(AIRPORT_X + 90, AIRPORT_Z + 138)
-    );
+    if (this.city.worldType !== 'sabon-gari') {
+      this.chutePickups.push(
+        this.createChutePickup(AIRPORT_X - 94, AIRPORT_Z - 30),
+        this.createChutePickup(AIRPORT_X - 94, AIRPORT_Z - 85),
+        this.createChutePickup(AIRPORT_X + 82, AIRPORT_Z - 210),
+        this.createChutePickup(AIRPORT_X + 84, AIRPORT_Z + 112),
+        this.createChutePickup(AIRPORT_X + 60, AIRPORT_Z - 82),
+        this.createChutePickup(AIRPORT_X + 105, AIRPORT_Z - 46),
+        this.createChutePickup(AIRPORT_X + 90, AIRPORT_Z + 138)
+      );
+    }
 
     this.interiors = new Interiors(this.scene, this.city);
     // Interiors adds exterior shell colliders to the city, so index only now.
     this.collision.buildCityIndex(this.city.colliders);
     this.trains = new TrainService(this.scene, this.city);
-    this.traffic = new Traffic(this.scene, this.city, IS_ANDROID ? 10 : 40);
+    this.traffic = new Traffic(
+      this.scene,
+      this.city,
+      this.city.worldType === 'sabon-gari' ? 0 : (IS_ANDROID ? 10 : 40)
+    );
     this.traffic.onCrash = (position, speed) => this.onTrafficCrash(position, speed);
     this.traffic.onWreck = (position, yaw) => {
       this.pedestrians.ejectDriver(position, yaw);
@@ -738,7 +746,11 @@ export class Game {
       );
       if (distance < 45) this.showToast('VEHICLE WRECKED \u00b7 DRIVER BAILED OUT');
     };
-    this.pedestrians = new Pedestrians(this.scene, this.city, IS_ANDROID ? 12 : 40);
+    this.pedestrians = new Pedestrians(
+      this.scene,
+      this.city,
+      this.city.worldType === 'sabon-gari' ? 0 : (IS_ANDROID ? 12 : 40)
+    );
     this.basePedestrianCount = this.pedestrians.list.length;
     this.streetPeople = new StreetPeople(this.scene, this.city);
     this.planes = new Planes(this.scene);
@@ -746,7 +758,12 @@ export class Game {
     const callbacks = this.makeCombatCallbacks();
     this.interiors.setKilledCallback((position) => callbacks.onCivilianKilled(position));
     this.pedestrians.setKilledCallback((position) => callbacks.onCivilianKilled(position));
-    this.thugs = new Thugs(this.scene, this.city, THUG_SPAWNS, callbacks);
+    this.thugs = new Thugs(
+      this.scene,
+      this.city,
+      this.city.worldType === 'sabon-gari' ? [] : THUG_SPAWNS,
+      callbacks
+    );
     this.police = new Police(this.scene, this.city, callbacks);
 
     // Snapshot the static shop/door/interior point lights once the whole world
@@ -5732,7 +5749,9 @@ export class Game {
       pushOutColliders(candidates, position, radius, minY, maxY);
     }
     if (!this.inside) {
-      constrainPlayerToFootbridge(position, radius);
+      if (this.city.worldType !== 'sabon-gari') {
+        constrainPlayerToFootbridge(position, radius);
+      }
       this.resolveTrafficFoot();
       position.x = clamp(position.x, this.city.worldMinX + 1.2, this.city.worldMaxX - 1.2);
       position.z = clamp(position.z, this.city.worldMinZ + 4, this.city.worldMaxZ - 4);
@@ -5750,7 +5769,9 @@ export class Game {
     const groundReferenceY = position.y - this.player.jumpOffset;
     // Walkers already on a ramp or the deck follow its real height instead of
     // dropping into the lake under the span.
-    const bridgeDeck = lakeHighBridgeWalkHeightAt(position.x, position.z, groundReferenceY);
+    const bridgeDeck = this.city.worldType === 'sabon-gari'
+      ? null
+      : lakeHighBridgeWalkHeightAt(position.x, position.z, groundReferenceY);
     const water = bridgeDeck === null
       ? this.city.waterAt(position.x, position.z, axis, groundReferenceY)
       : null;
@@ -5910,6 +5931,7 @@ export class Game {
 
   /** Keeps the real Lake Chad deck distinct while legacy layers stay flat. */
   private vehicleRoadLayer(car: VehicleRig): RoadLayer {
+    if (this.city.worldType === 'sabon-gari') return 'ground';
     return inferRoadLayer(
       car.group.position.x,
       car.group.position.z,
@@ -5934,6 +5956,7 @@ export class Game {
   }
 
   private constrainCarToBridge(car: VehicleRig): void {
+    if (this.city.worldType === 'sabon-gari') return;
     const yaw = car.group.rotation.y;
     const halfWidthX =
       (car.width * Math.abs(Math.cos(yaw)) + car.length * Math.abs(Math.sin(yaw))) / 2;

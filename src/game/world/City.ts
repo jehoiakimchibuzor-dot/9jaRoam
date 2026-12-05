@@ -190,6 +190,7 @@ export interface AirportGate {
 }
 
 export interface City {
+  worldType?: 'kano' | 'sabon-gari';
   group: THREE.Group;
   colliders: Collider[];
   buildings: Collider[];
@@ -3369,7 +3370,7 @@ export function createCity(): City {
   sites.push({
     id: 'airport-terminal',
     kind: 'shop',
-    label: '9JA INTERNATIONAL TERMINAL',
+    label: 'MALLAM AMINU KANO INTERNATIONAL AIRPORT',
     x: AIRPORT_X + 135,
     z: AIRPORT_Z - 140,
     side: 0,
@@ -6926,6 +6927,7 @@ export function createCity(): City {
   };
 
   const city: City = {
+    worldType: 'kano',
     group,
     colliders,
     buildings,

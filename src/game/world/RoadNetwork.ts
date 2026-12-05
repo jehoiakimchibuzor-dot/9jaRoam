@@ -1,5 +1,5 @@
 /**
- * Canonical road-network model for the fixed 9ja Roam world.
+ * Canonical road-network model shared by procedural and imported city data.
  *
  * The generator, surface queries, vehicle traversal and both map renderers all
  * consume the same node/edge/crossing data. This module is deliberately pure:
@@ -125,6 +125,13 @@ export interface RoadNetworkConfig {
   };
 }
 
+export interface ImportedRoadLine {
+  readonly id: string;
+  readonly highway: string;
+  readonly halfWidth: number;
+  readonly points: readonly (readonly [number, number])[];
+}
+
 export interface SurfaceSample {
   readonly height: number;
   readonly layer: RoadLayer;
@@ -134,6 +141,17 @@ export interface SurfaceSample {
 const TOLERANCE = 1.5;
 const SURFACE_LIFT = 0.08;
 const APPROACH_TOLERANCE = 12;
+
+const IMPORTED_ROAD_KINDS: Readonly<Record<string, RoadKind>> = Object.freeze({
+  primary: 'boulevard',
+  secondary: 'avenue',
+  secondary_link: 'avenue',
+  tertiary: 'cross-street',
+  unclassified: 'cross-street',
+  residential: 'cross-street',
+  living_street: 'cross-street',
+  service: 'connector'
+});
 
 function distanceToSegment(
   x: number,
@@ -179,7 +197,7 @@ function nodeId(x: number, z: number): string {
   return `n:${Math.round(x * 100)}:${Math.round(z * 100)}`;
 }
 
-/** Builds an immutable snapshot of the world's actual fixed road layout. */
+/** Builds an immutable snapshot of a configured fixed-grid road layout. */
 export function buildRoadNetwork(config: RoadNetworkConfig): RoadNetwork {
   const nodes: RoadNode[] = [];
   const edges: RoadEdge[] = [];
@@ -336,6 +354,70 @@ export function buildRoadNetwork(config: RoadNetworkConfig): RoadNetwork {
     edges: Object.freeze([...edges]),
     junctions: Object.freeze([...junctions]),
     crossings: Object.freeze([...riverCrossings, lakeCrossing])
+  };
+}
+
+/** Builds the same canonical graph contract from imported geographic roads. */
+export function buildRoadNetworkFromLines(lines: readonly ImportedRoadLine[]): RoadNetwork {
+  const nodes = new Map<string, RoadNode>();
+  const edges: RoadEdge[] = [];
+  const incidentEdges = new Map<string, Set<string>>();
+
+  const addNode = (x: number, z: number): string => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      throw new Error('Imported road coordinates must be finite');
+    }
+    const id = nodeId(x, z);
+    if (!nodes.has(id)) nodes.set(id, { id, x, z });
+    return id;
+  };
+
+  for (const line of lines) {
+    const kind = IMPORTED_ROAD_KINDS[line.highway];
+    if (!kind) throw new Error(`Unsupported imported road type: ${line.highway}`);
+    if (!(line.halfWidth > 0) || !Number.isFinite(line.halfWidth)) {
+      throw new Error(`Invalid road width: ${line.id}`);
+    }
+    if (line.points.length < 2) throw new Error(`Road has fewer than two points: ${line.id}`);
+
+    for (let index = 0; index < line.points.length - 1; index += 1) {
+      const [ax, az] = line.points[index];
+      const [bx, bz] = line.points[index + 1];
+      const from = addNode(ax, az);
+      const to = addNode(bx, bz);
+      if (from === to) continue;
+      const id = `${line.id}:${index}`;
+      edges.push({
+        id,
+        kind,
+        layer: 'ground',
+        from,
+        to,
+        ax,
+        az,
+        bx,
+        bz,
+        halfWidth: line.halfWidth
+      });
+      for (const endpoint of [from, to]) {
+        if (!incidentEdges.has(endpoint)) incidentEdges.set(endpoint, new Set());
+        incidentEdges.get(endpoint)!.add(id);
+      }
+    }
+  }
+
+  const junctions: RoadJunction[] = [];
+  for (const [id, edgeIds] of incidentEdges) {
+    if (edgeIds.size < 3) continue;
+    const node = nodes.get(id)!;
+    junctions.push({ id: `j:${id.slice(2)}`, x: node.x, z: node.z, edgeIds: [...edgeIds] });
+  }
+
+  return {
+    nodes: Object.freeze([...nodes.values()]),
+    edges: Object.freeze(edges),
+    junctions: Object.freeze(junctions),
+    crossings: Object.freeze([])
   };
 }
 

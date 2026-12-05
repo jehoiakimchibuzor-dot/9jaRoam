@@ -34,7 +34,9 @@ export class StreetPeople {
   private time = 0;
 
   constructor(scene: THREE.Scene, city: City) {
-    const junctionZs = [city.crossZs[3], city.crossZs[4], city.crossZs[5], city.crossZs[1]];
+    const junctionZs = city.worldType === 'sabon-gari'
+      ? []
+      : [city.crossZs[3], city.crossZs[4], city.crossZs[5], city.crossZs[1]];
     for (let i = 0; i < junctionZs.length; i += 1) {
       const z = junctionZs[i];
       const rig = createCharacter(
