@@ -27,15 +27,31 @@ const DRIVABLE_HIGHWAYS = new Set([
   'service'
 ]);
 
+const RENDERED_BUILDINGS = new Set([
+  'apartments',
+  'bungalow',
+  'cabin',
+  'detached',
+  'farmhouse',
+  'house',
+  'houseboat',
+  'residential',
+  'semidetached_house',
+  'static_caravan',
+  'terrace',
+  'yes'
+]);
+
+// Gameplay widths in metres; OSM road classes do not include surveyed widths.
 const ROAD_HALF_WIDTH = Object.freeze({
-  primary: 4.5,
-  secondary: 3.8,
-  secondary_link: 3.4,
-  tertiary: 3.2,
-  unclassified: 2.8,
-  residential: 2.6,
-  living_street: 2.4,
-  service: 2
+  primary: 10,
+  secondary: 8.5,
+  secondary_link: 7.5,
+  tertiary: 7,
+  unclassified: 6,
+  residential: 5.5,
+  living_street: 4.8,
+  service: 4.5
 });
 
 function decodeXml(value) {
@@ -263,7 +279,7 @@ export function createSabonGariDataset(xml) {
       });
     }
 
-    if (way.tags.building && way.refs.length >= 4 &&
+    if (RENDERED_BUILDINGS.has(way.tags.building) && way.refs.length >= 4 &&
       way.refs[0] === way.refs[way.refs.length - 1]) {
       const polygon = clipPolygon(points.slice(0, -1), bounds);
       if (polygon.length < 3) continue;

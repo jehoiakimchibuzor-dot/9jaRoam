@@ -1,3 +1,6 @@
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { Capacitor } from '@capacitor/core';
+
 /* ── Firebase via CDN (no npm install required) ───────────────
    Firebase config — paste your web app config from Firebase Console →
    Project Settings → General → Your apps → </> Config.
@@ -30,6 +33,7 @@ export let signInWithEmailAndPassword: any = null;
 export let createUserWithEmailAndPassword: any = null;
 export let signOut: any = null;
 export let signInWithPopup: any = null;
+export let signInWithCredential: any = null;
 export let GoogleAuthProvider: any = null;
 export let onAuthStateChanged: any = null;
 export let sendPasswordResetEmail: any = null;
@@ -72,6 +76,7 @@ async function ensureFirebase(): Promise<void> {
     createUserWithEmailAndPassword = authMod.createUserWithEmailAndPassword;
     signOut = authMod.signOut;
     signInWithPopup = authMod.signInWithPopup;
+    signInWithCredential = authMod.signInWithCredential;
     GoogleAuthProvider = authMod.GoogleAuthProvider;
     onAuthStateChanged = authMod.onAuthStateChanged;
     sendPasswordResetEmail = authMod.sendPasswordResetEmail;
@@ -113,8 +118,29 @@ export async function initRealtimeDatabase(): Promise<any> {
   return firebaseDb;
 }
 
+/** True unless the Android build is missing its native Firebase config. */
+export async function isGoogleSignInAvailable(): Promise<boolean> {
+  if (Capacitor.getPlatform() !== 'android') return true;
+  try {
+    await FirebaseAuthentication.getCurrentUser();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function signInWithGoogle(): Promise<any> {
   await ensureFirebase();
+  if (Capacitor.getPlatform() === 'android') {
+    const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
+    const idToken = result.credential?.idToken;
+    if (typeof idToken !== 'string' || idToken.length === 0) {
+      throw new Error('Google sign-in did not return an ID token. Check the Firebase Android configuration.');
+    }
+    const credential = GoogleAuthProvider.credential(idToken);
+    return signInWithCredential(firebaseAuth, credential);
+  }
+
   const provider = new GoogleAuthProvider();
   return signInWithPopup(firebaseAuth, provider);
 }

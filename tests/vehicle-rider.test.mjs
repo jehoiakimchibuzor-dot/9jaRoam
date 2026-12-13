@@ -21,15 +21,37 @@ import { Player } from '../src/game/entities/Player.ts';
 import { DEFAULT_PLAYER_APPEARANCE } from '../src/game/entities/PlayerAppearance.ts';
 
 // Vehicle decals and headlight washes paint onto a canvas in the browser.
-// The rig maths needs no pixels, so give Node a harmless canvas stub.
+// The rig maths needs no pixels, so give Node a harmless canvas stub. The
+// realistic player face is painted on a canvas too, so the stub must cover
+// the full 2D API it uses.
 if (typeof globalThis.document === 'undefined') {
   const gradient = { addColorStop() {} };
+  const noop = () => {};
   const context = {
     createLinearGradient: () => gradient,
     createRadialGradient: () => gradient,
-    fillRect() {},
-    clearRect() {},
-    fillText() {},
+    fillRect: noop,
+    clearRect: noop,
+    fillText: noop,
+    ellipse: noop,
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+    bezierCurveTo: noop,
+    closePath: noop,
+    fill: noop,
+    stroke: noop,
+    arc: noop,
+    clip: noop,
+    rect: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    setTransform: noop,
+    drawImage: noop,
     measureText: () => ({ width: 0 })
   };
   globalThis.document = {
@@ -47,12 +69,7 @@ const nearest = (points, target) =>
 
 function seatedBike() {
   const bike = createBike(0xd43a2a);
-  // Faces skip their canvas texture when there is no document; the bike rig
-  // only needs the canvas stub for its painted decals.
-  const canvasDocument = globalThis.document;
-  delete globalThis.document;
   const player = new Player(DEFAULT_PLAYER_APPEARANCE);
-  globalThis.document = canvasDocument;
   // Game.vehicleLocalToWorld treats the already-scaled access point as a
   // world-space offset; it does not apply the vehicle group's scale twice.
   const seat = bike.access.seat;

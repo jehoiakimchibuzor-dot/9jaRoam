@@ -1,5 +1,8 @@
 import { AuthService, type UserProfile } from '../systems/AuthService';
 import { MultiplayerService } from '../systems/MultiplayerService';
+import { assessPassword, PASSWORD_REQUIREMENTS_MESSAGE } from '../systems/PasswordStrength';
+import { setupPasswordField } from './PasswordField';
+import { isGoogleSignInAvailable } from '../systems/firebase';
 
 interface SettingsPanelOptions {
   onUserChanged: (user: UserProfile) => void;
@@ -17,6 +20,7 @@ export class SettingsPanel {
   private errorEl: HTMLElement | null = null;
   private emailInput: HTMLInputElement | null = null;
   private passwordInput: HTMLInputElement | null = null;
+  private passwordStrength: HTMLElement | null = null;
   private usernameInput: HTMLInputElement | null = null;
   private usernameGroup: HTMLElement | null = null;
   private consentInput: HTMLInputElement | null = null;
@@ -32,6 +36,7 @@ export class SettingsPanel {
   private deleteAccountBtn: HTMLButtonElement | null = null;
 
   private registerMode = false;
+  private googleAvailable = true;
 
   constructor(private options: SettingsPanelOptions) {}
 
@@ -42,6 +47,7 @@ export class SettingsPanel {
     this.errorEl = document.getElementById('settings-error');
     this.emailInput = document.getElementById('settings-email') as HTMLInputElement | null;
     this.passwordInput = document.getElementById('settings-password') as HTMLInputElement | null;
+    this.passwordStrength = document.querySelector('[data-password-strength="settings-password"]');
     this.usernameInput = document.getElementById('settings-username') as HTMLInputElement | null;
     this.usernameGroup = document.getElementById('settings-username-group');
     this.consentInput = document.getElementById('settings-consent') as HTMLInputElement | null;
@@ -54,6 +60,11 @@ export class SettingsPanel {
     this.resetPasswordBtn = document.getElementById('settings-reset-password') as HTMLButtonElement | null;
     this.verifyEmailBtn = document.getElementById('settings-verify-email') as HTMLButtonElement | null;
     this.deleteAccountBtn = document.getElementById('settings-delete-account') as HTMLButtonElement | null;
+    setupPasswordField(
+      this.passwordInput,
+      this.passwordStrength,
+      document.querySelector('[data-password-toggle="settings-password"]')
+    );
 
     document.getElementById('settings-close')?.addEventListener('click', () => this.close());
 
@@ -74,6 +85,10 @@ export class SettingsPanel {
     });
 
     this.googleBtn?.addEventListener('click', () => void this.google());
+    void isGoogleSignInAvailable().then((available) => {
+      this.googleAvailable = available;
+      if (!available) this.refresh();
+    });
     this.retryBtn?.addEventListener('click', () => this.reconnect());
     this.signOutBtn?.addEventListener('click', () => void this.signOut());
     this.resetPasswordBtn?.addEventListener('click', () => void this.resetPassword());
@@ -141,7 +156,7 @@ export class SettingsPanel {
 
     this.signInBtn?.classList.toggle('is-hidden', signedIn);
     this.registerBtn?.classList.toggle('is-hidden', signedIn);
-    this.googleBtn?.classList.toggle('is-hidden', signedIn);
+    this.googleBtn?.classList.toggle('is-hidden', signedIn || !this.googleAvailable);
     this.signOutBtn?.classList.toggle('is-hidden', !signedIn);
     this.resetPasswordBtn?.classList.toggle('is-hidden', !signedIn);
     this.verifyEmailBtn?.classList.toggle('is-hidden', !signedIn);
@@ -159,6 +174,7 @@ export class SettingsPanel {
     if (this.registerBtn) this.registerBtn.textContent = active ? 'CREATE & PLAY' : 'CREATE ACCOUNT';
     if (this.usernameGroup) this.usernameGroup.classList.toggle('is-hidden', !active);
     if (this.consentGroup) this.consentGroup.classList.toggle('is-hidden', !active);
+    this.passwordStrength?.classList.toggle('is-hidden', !active);
     if (this.passwordInput) this.passwordInput.setAttribute('autocomplete', active ? 'new-password' : 'current-password');
     this.setError('');
     this.refresh();
@@ -179,6 +195,10 @@ export class SettingsPanel {
     }
     if (this.registerMode && username.length < 3) {
       this.setError('Username must be at least 3 characters.');
+      return null;
+    }
+    if (this.registerMode && !assessPassword(password).meetsRequirements) {
+      this.setError(PASSWORD_REQUIREMENTS_MESSAGE);
       return null;
     }
     if (this.registerMode && !this.consentInput?.checked) {

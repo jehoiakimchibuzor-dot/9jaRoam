@@ -1,10 +1,7 @@
 import * as THREE from 'three';
 import {
-  HumanoidAnimator,
-  type CharacterRig
-} from '../entities/CharacterModel';
-import {
-  createPlayerCharacter
+  createPlayerCharacter,
+  type PlayerCharacterRig
 } from '../entities/Player';
 import {
   appearanceFromProfile,
@@ -22,8 +19,7 @@ export class CharacterPreview {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(34, 1, 0.1, 20);
-  private rig: CharacterRig | null = null;
-  private animator = new HumanoidAnimator(0);
+  private rig: PlayerCharacterRig | null = null;
   private frame = 0;
   private lastTime = 0;
   private running = false;
@@ -99,7 +95,7 @@ export class CharacterPreview {
     this.rig = createPlayerCharacter(this.pending ?? DEFAULT_PLAYER_APPEARANCE);
     this.rig.group.rotation.y = -0.42;
     this.scene.add(this.rig.group);
-    this.animator.update(this.rig, 0, 0, 6.4);
+    this.rig.model.update(0.016, 0);
   }
 
   private disposeRig(): void {
@@ -109,10 +105,12 @@ export class CharacterPreview {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();
         const material = object.material;
-        // bodyMaterial is shared; face and accessory materials are per-rig.
+        // The body material is per-rig on RealisticCharacter; model.dispose()
+        // below frees it, so only accessory/face materials are handled here.
         if (material instanceof THREE.Material && !material.vertexColors) material.dispose();
       }
     });
+    this.rig.model.dispose();
     this.rig = null;
   }
 
@@ -136,7 +134,7 @@ export class CharacterPreview {
     }
     if (this.rig) {
       this.rig.group.rotation.y += dt * 0.42;
-      this.animator.update(this.rig, dt, 0, 6.4);
+      this.rig.model.update(dt, 0);
     }
     this.renderer.render(this.scene, this.camera);
     this.frame = requestAnimationFrame(this.tick);

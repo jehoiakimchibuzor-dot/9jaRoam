@@ -16,6 +16,7 @@ import {
 import { isPlayerAppearance, type PlayerAppearance } from '../entities/PlayerAppearance';
 import { deleteCloudUserData } from './CloudProgressService';
 import { bankBalanceKey, progressSaveKey } from './SaveKeys';
+import { assessPassword, PASSWORD_REQUIREMENTS_MESSAGE } from './PasswordStrength';
 
 export interface UserStats {
   cash: number;
@@ -164,7 +165,11 @@ export class AuthService {
     if (!saved) return null;
 
     this.currentUser = saved;
-    if (saved.isGuest) return saved;
+    if (saved.isGuest) {
+      localStorage.removeItem(SESSION_KEY);
+      this.currentUser = null;
+      return null;
+    }
 
     const state = await waitForFirebaseUser(3500);
     if (state.ready) {
@@ -198,37 +203,17 @@ export class AuthService {
       this.saveSession();
       return merged;
     } catch {
+      this.currentUser = fallback;
+      this.saveSession();
       return fallback;
     }
   }
 
   getCurrentUser(): UserProfile {
-    if (!this.currentUser) {
-      this.currentUser = this.createDefaultGuest('Guest Roamer', 'street-rebel');
-      this.saveSession();
+    if (!this.currentUser || this.currentUser.isGuest) {
+      throw new Error('An authenticated account is required.');
     }
     return this.currentUser;
-  }
-
-  loginAsGuest(username = 'Kano Roamer', avatar = 'street-rebel', gender: 'male' | 'female' = 'male', occupation = 'Hustler'): UserProfile {
-    const user: UserProfile = {
-      id: 'guest_' + Date.now(),
-      username: username.trim() || 'Kano Roamer',
-      isGuest: true,
-      avatar,
-      gender,
-      occupation,
-      joinedAt: new Date().toISOString(),
-      stats: {
-        cash: 150,
-        bank: 2000,
-        missionsCompleted: 0,
-        playTimeMinutes: 0
-      }
-    };
-    this.currentUser = user;
-    this.saveSession();
-    return user;
   }
 
   /* ── Firebase Authentication ───────────────────────────────── */
@@ -241,6 +226,10 @@ export class AuthService {
     gender: 'male' | 'female' = 'male',
     occupation = 'Hustler'
   ): Promise<{ success: boolean; error?: string; user?: UserProfile }> {
+    if (!assessPassword(password).meetsRequirements) {
+      return { success: false, error: PASSWORD_REQUIREMENTS_MESSAGE };
+    }
+
     try {
       const auth = await initFirebase();
       const userCred = await createUserWithEmailAndPassword(auth, email, password);
@@ -326,6 +315,13 @@ export class AuthService {
       const user = await this.loadPublicProfile(firebaseUser.uid, fallback);
       return { success: true, user };
     } catch (err: any) {
+      if (/not implemented/i.test(String(err?.message ?? ''))) {
+        return {
+          success: false,
+          error:
+            'Google sign-in is not configured in this Android build. Add android/app/google-services.json and rebuild, or use email and password.'
+        };
+      }
       return {
         success: false,
         error: err?.code === 'auth/popup-closed-by-user'
@@ -416,8 +412,8 @@ export class AuthService {
   updateCharacter(
     updates: Partial<Pick<UserProfile, 'username' | 'avatar' | 'gender' | 'occupation'>>
   ): UserProfile {
-    if (!this.currentUser) {
-      this.currentUser = this.createDefaultGuest('Guest Roamer', 'street-rebel');
+    if (!this.currentUser || this.currentUser.isGuest) {
+      throw new Error('An authenticated account is required.');
     }
 
     this.currentUser = { ...this.currentUser, ...updates };
@@ -427,8 +423,8 @@ export class AuthService {
   }
 
   updateAppearance(appearance?: PlayerAppearance): UserProfile {
-    if (!this.currentUser) {
-      this.currentUser = this.createDefaultGuest('Guest Roamer', 'street-rebel');
+    if (!this.currentUser || this.currentUser.isGuest) {
+      throw new Error('An authenticated account is required.');
     }
 
     this.currentUser = {
@@ -451,21 +447,4 @@ export class AuthService {
     void this.savePublicProfile(this.currentUser);
   }
 
-  private createDefaultGuest(name: string, avatar: string): UserProfile {
-    return {
-      id: 'guest_' + Math.floor(Math.random() * 10000),
-      username: name,
-      isGuest: true,
-      avatar,
-      gender: 'male',
-      occupation: 'Hustler',
-      joinedAt: new Date().toISOString(),
-      stats: {
-        cash: 150,
-        bank: 2000,
-        missionsCompleted: 0,
-        playTimeMinutes: 0
-      }
-    };
-  }
 }

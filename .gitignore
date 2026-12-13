@@ -23,6 +23,7 @@ android/capacitor-cordova-android-plugins/
 # Local machine configuration and secrets
 android/local.properties
 local.properties
+android/app/google-services.json
 .env
 .env.*
 *.jks

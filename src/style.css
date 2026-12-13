@@ -5278,3 +5278,108 @@ body.creator-active #app {
   background: rgba(255, 255, 255, 0.96);
   color: #17191d;
 }
+
+.password-input-wrap {
+  position: relative;
+}
+
+.password-input-wrap input {
+  padding-right: 46px !important;
+}
+
+.password-visibility-toggle {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  padding: 8px;
+  transform: translateY(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.password-visibility-toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.password-visibility-toggle .password-eye-closed {
+  display: none;
+}
+
+.password-visibility-toggle[aria-pressed='true'] .password-eye-open {
+  display: none;
+}
+
+.password-visibility-toggle[aria-pressed='true'] .password-eye-closed {
+  display: block;
+}
+
+.password-strength {
+  display: grid;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.password-strength-meter {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.password-strength-meter span {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.password-strength-label {
+  min-height: 14px;
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.password-strength[data-strength='weak'] .password-strength-meter span:first-child {
+  background: #ff5b61;
+  box-shadow: 0 0 10px rgba(255, 91, 97, 0.3);
+}
+
+.password-strength[data-strength='weak'] .password-strength-label {
+  color: #ff777c;
+}
+
+.password-strength[data-strength='good'] .password-strength-meter span:nth-child(-n + 2) {
+  background: #ffd24a;
+  box-shadow: 0 0 10px rgba(255, 210, 74, 0.24);
+}
+
+.password-strength[data-strength='good'] .password-strength-label {
+  color: #ffd24a;
+}
+
+.password-strength[data-strength='strong'] .password-strength-meter span {
+  background: #55e18c;
+  box-shadow: 0 0 10px rgba(85, 225, 140, 0.26);
+}
+
+.password-strength[data-strength='strong'] .password-strength-label {
+  color: #70eaa0;
+}
+
+#settings-password {
+  padding-right: 48px;
+}

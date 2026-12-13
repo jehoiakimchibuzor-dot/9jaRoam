@@ -87,11 +87,13 @@ function isSabonGariMapData(value: unknown): value is SabonGariMapData {
     });
 }
 
-if (!isSabonGariMapData(rawData)) {
+const mapData: unknown = rawData;
+
+if (!isSabonGariMapData(mapData)) {
   throw new Error('Invalid Sabon Gari OpenStreetMap dataset');
 }
 
-export const SABON_GARI_MAP = rawData;
+export const SABON_GARI_MAP: SabonGariMapData = mapData;
 
 export function projectSabonGariCoordinate(lat: number, lon: number): readonly [number, number] {
   const x = (lon - SABON_GARI_MAP.origin.lon) *

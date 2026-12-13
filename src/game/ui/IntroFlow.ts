@@ -6,6 +6,9 @@ import {
 } from '../entities/PlayerAppearance';
 import { CharacterPreview } from './CharacterPreview';
 import { getCharacterCreator } from './CharacterCreator';
+import { setupPasswordField } from './PasswordField';
+import { assessPassword, PASSWORD_REQUIREMENTS_MESSAGE } from '../systems/PasswordStrength';
+import { isGoogleSignInAvailable } from '../systems/firebase';
 
 export class IntroFlow {
   private authService = AuthService.getInstance();
@@ -20,6 +23,7 @@ export class IntroFlow {
   private customAppearance: PlayerAppearance | null = null;
   private restoredUserPromise: Promise<UserProfile | null> | null = null;
   private currentSlideIndex = 0;
+  private authWired = false;
 
   constructor(private onComplete: (user: UserProfile) => void) {}
 
@@ -70,11 +74,11 @@ export class IntroFlow {
     this.splashEl?.classList.add('is-hidden');
     document.body.classList.remove('splash-active');
 
-    if (restored && this.authService.hasCompletedPersona()) {
+    if (restored && !restored.isGuest && this.authService.hasCompletedPersona()) {
       this.complete(restored);
       return;
     }
-    if (restored) {
+    if (restored && !restored.isGuest) {
       this.showCharacterScreen(restored);
       return;
     }
@@ -153,7 +157,7 @@ export class IntroFlow {
 
     if (nextBtn) {
       const label = nextBtn.querySelector('span');
-      const text = this.currentSlideIndex === total - 1 ? 'ENTER KANO' : 'CONTINUE';
+      const text = this.currentSlideIndex === total - 1 ? 'ENTER SABON GARI' : 'CONTINUE';
       if (label) label.textContent = text;
       else nextBtn.textContent = text;
     }
@@ -168,59 +172,83 @@ export class IntroFlow {
 
   private showAuthScreen(): void {
     if (!this.authEl) {
-      this.complete(this.authService.getCurrentUser());
-      return;
+      throw new Error('Cannot require account sign-in: #auth-screen is missing.');
     }
 
     this.authEl.classList.remove('is-hidden');
     this.authEl.classList.add('is-active');
-    this.setupAuthTabs();
-    this.setupAuthForms();
+    if (!this.authWired) {
+      this.authWired = true;
+      this.setupAuthTabs();
+      this.setupAuthForms();
+      void this.syncGoogleButtons();
+    }
+  }
+
+  /** Hide the Google buttons when the Android build has no native Firebase config. */
+  private async syncGoogleButtons(): Promise<void> {
+    if (await isGoogleSignInAvailable()) return;
+    for (const id of ['btn-google-login', 'btn-google-register']) {
+      const btn = document.getElementById(id);
+      if (!btn) continue;
+      btn.classList.add('is-hidden');
+      const divider = btn.previousElementSibling;
+      if (divider instanceof HTMLElement && divider.classList.contains('auth-divider')) {
+        divider.classList.add('is-hidden');
+      }
+    }
   }
 
   private setupAuthTabs(): void {
-    const tabGuest = document.getElementById('tab-guest');
     const tabLogin = document.getElementById('tab-login');
     const tabRegister = document.getElementById('tab-register');
 
-    const formGuest = document.getElementById('form-guest');
     const formLogin = document.getElementById('form-login');
     const formRegister = document.getElementById('form-register');
     const title = document.getElementById('auth-title');
     const subtitle = document.getElementById('auth-subtitle');
+    const errorEl = document.getElementById('auth-error-msg');
 
     const activateTab = (activeTab: HTMLElement | null, activeForm: HTMLElement | null) => {
-      [tabGuest, tabLogin, tabRegister].forEach((t) => t?.classList.remove('is-active'));
-      [formGuest, formLogin, formRegister].forEach((f) => f?.classList.remove('is-active'));
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.style.display = 'none';
+      }
+      [tabLogin, tabRegister].forEach((t) => t?.classList.remove('is-active'));
+      [formLogin, formRegister].forEach((f) => f?.classList.remove('is-active'));
 
       activeTab?.classList.add('is-active');
       activeForm?.classList.add('is-active');
 
       if (activeTab === tabLogin) {
         if (title) title.textContent = 'Log into your account';
-        if (subtitle) subtitle.textContent = 'Welcome back. Sign in to continue your journey.';
+        if (subtitle) subtitle.textContent = 'Sign in to sync your progress and play online.';
       } else if (activeTab === tabRegister) {
         if (title) title.textContent = 'Create your account';
         if (subtitle) subtitle.textContent = 'Save your progress and build your name across Kano.';
       } else {
-        if (title) title.textContent = 'Start your Kano story';
-        if (subtitle) subtitle.textContent = 'Play right away, or create an account to save your progress.';
+        if (title) title.textContent = 'Log into your account';
+        if (subtitle) subtitle.textContent = 'Sign in to sync your progress and play online.';
       }
     };
 
-    activateTab(tabGuest, formGuest);
-    tabGuest?.addEventListener('click', () => activateTab(tabGuest, formGuest));
+    activateTab(tabLogin, formLogin);
     tabLogin?.addEventListener('click', () => activateTab(tabLogin, formLogin));
     tabRegister?.addEventListener('click', () => activateTab(tabRegister, formRegister));
   }
 
   private setupAuthForms(): void {
-    const btnGuest = document.getElementById('btn-start-guest');
     const btnLogin = document.getElementById('btn-submit-login');
     const btnRegister = document.getElementById('btn-submit-register');
     const btnGoogleLogin = document.getElementById('btn-google-login');
     const btnGoogleRegister = document.getElementById('btn-google-register');
     const errorEl = document.getElementById('auth-error-msg');
+    const registerPassword = document.getElementById('reg-pass-input') as HTMLInputElement | null;
+    setupPasswordField(
+      registerPassword,
+      document.querySelector('[data-password-strength="reg-pass-input"]'),
+      document.querySelector('[data-password-toggle="reg-pass-input"]')
+    );
 
     const showError = (msg: string) => {
       if (errorEl) {
@@ -232,14 +260,6 @@ export class IntroFlow {
     const clearError = () => {
       if (errorEl) errorEl.style.display = 'none';
     };
-
-    btnGuest?.addEventListener('click', () => {
-      clearError();
-      const guestNameInput = document.getElementById('guest-name-input') as HTMLInputElement;
-      const name = guestNameInput?.value.trim() || 'Kano Roamer';
-      const user = this.authService.loginAsGuest(name, this.selectedAvatar, this.selectedGender, this.selectedOccupation);
-      this.showCharacterScreen(user);
-    });
 
     btnLogin?.addEventListener('click', async () => {
       clearError();
@@ -274,6 +294,10 @@ export class IntroFlow {
 
       if (!email || !username || !pass) {
         showError('Please fill in email, username, and password.');
+        return;
+      }
+      if (!assessPassword(pass).meetsRequirements) {
+        showError(PASSWORD_REQUIREMENTS_MESSAGE);
         return;
       }
       const consent = document.getElementById('reg-consent') as HTMLInputElement | null;
@@ -453,6 +477,14 @@ export class IntroFlow {
   }
 
   private complete(user: UserProfile): void {
+    if (user.isGuest) {
+      console.error('Refusing to start gameplay without an authenticated account.');
+      this.charEl?.classList.remove('is-active');
+      this.charEl?.classList.add('is-hidden');
+      this.showAuthScreen();
+      return;
+    }
+
     this.characterPreview?.stop();
     this.characterPreview = null;
     this.charEl?.classList.remove('is-active');

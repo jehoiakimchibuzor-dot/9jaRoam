@@ -16,6 +16,20 @@ import {
 
 const sourcePath = new URL('../src/game/world/data/sabon-gari.json', import.meta.url);
 const map = JSON.parse(await readFile(sourcePath, 'utf8'));
+const RENDERED_BUILDING_KINDS = new Set([
+  'apartments',
+  'bungalow',
+  'cabin',
+  'detached',
+  'farmhouse',
+  'house',
+  'houseboat',
+  'residential',
+  'semidetached_house',
+  'static_caravan',
+  'terrace',
+  'yes'
+]);
 
 test('Sabon Gari origin projects to the game-world origin', () => {
   const [x, z] = projectSabonGariCoordinate(12.0239829, 8.5363982);
@@ -50,12 +64,75 @@ test('playable Sabon Gari city uses real roads, footprints, bounds and starter b
   }
 });
 
+test('Sabon Gari roads are broad, with major routes wider than residential streets', () => {
+  const widthFor = (highway) => {
+    const roads = map.roads.filter((road) => road.highway === highway);
+    assert.ok(roads.length > 0, `expected mapped ${highway} roads`);
+    return Math.min(...roads.map((road) => road.halfWidth * 2));
+  };
+  assert.ok(widthFor('service') >= 9);
+  assert.ok(widthFor('residential') >= 11);
+  assert.ok(widthFor('secondary') >= 17);
+  assert.ok(widthFor('tertiary') >= 14);
+  assert.ok(widthFor('secondary') > widthFor('tertiary'));
+  assert.ok(widthFor('tertiary') > widthFor('residential'));
+  assert.ok(widthFor('residential') > widthFor('service'));
+});
+
+test('every mapped junction gets a broad road surface', () => {
+  const city = createSabonGariCity();
+  const network = createSabonGariRoadNetwork();
+  const junctionMesh = city.group.children.find((child) => child.name === 'Sabon Gari road junctions');
+  assert.ok(junctionMesh);
+  const positions = junctionMesh.geometry.getAttribute('position');
+
+  for (const junction of network.junctions) {
+    const radius = Math.max(
+      4.5,
+      ...junction.edgeIds.map((id) =>
+        (network.edges.find((edge) => edge.id === id)?.halfWidth ?? 0) * 1.25
+      )
+    );
+    let boundaryVertices = 0;
+    for (let index = 0; index < positions.count; index += 1) {
+      const distance = Math.hypot(
+        positions.getX(index) - junction.x,
+        positions.getZ(index) - junction.z
+      );
+      if (Math.abs(distance - radius) < 0.02) boundaryVertices += 1;
+    }
+    assert.ok(boundaryVertices >= 12, `junction at ${junction.x},${junction.z} has a full-size surface`);
+  }
+});
+
+test('Sabon Gari includes detailed homes and Nigerian-style multi-storey blocks', () => {
+  const city = createSabonGariCity();
+  const names = new Set(city.group.children.map((child) => child.name));
+  assert.ok(names.has('Sabon Gari building shells'));
+  assert.ok(names.has('Sabon Gari flat roofs'));
+  assert.ok(names.has('Sabon Gari roof parapets'));
+  assert.ok(names.has('Sabon Gari storey bands'));
+  assert.ok(names.has('Sabon Gari balcony slabs'));
+  assert.ok(names.has('Sabon Gari balcony rails'));
+  assert.ok(names.has('Sabon Gari doors'));
+  assert.ok(names.has('Sabon Gari windows'));
+  assert.ok(names.has('Sabon Gari rooftop water tanks'));
+  assert.ok(city.colliders.some((building) => building.maxY >= 12.7));
+  const mapMaxWidth = Math.max(...map.buildings.map((building) => {
+    const xs = building.points.map(([x]) => x);
+    return Math.max(...xs) - Math.min(...xs);
+  }));
+  const cityMaxWidth = Math.max(...city.buildings.map((building) => building.maxX - building.minX));
+  assert.ok(cityMaxWidth >= mapMaxWidth * 1.39);
+});
+
 test('Sabon Gari dataset includes clipped roads, building footprints and attribution', () => {
   assert.equal(map.source, 'OpenStreetMap');
   assert.equal(map.license, 'ODbL-1.0');
   assert.equal(map.attribution, '© OpenStreetMap contributors');
   assert.ok(map.roads.length >= 20);
   assert.ok(map.buildings.length >= 100);
+  assert.ok(map.buildings.every((building) => RENDERED_BUILDING_KINDS.has(building.kind)));
   assert.ok(map.roads.some((road) => road.name === 'Zungeru Road'));
   assert.ok(map.roads.some((road) => road.name === 'Onitsha Road'));
   for (const point of map.roads.flatMap((road) => road.points)
@@ -77,11 +154,22 @@ test('OSM converter retains only game geometry and clips long roads to the tile'
       <tag k="highway" v="residential"/><tag k="name" v="Test &amp; Road"/>
       <tag k="user" v="must not be copied"/>
     </way>
+    <way id="20"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/>
+      <tag k="building" v="yes"/>
+    </way>
+    <way id="21"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/>
+      <tag k="building" v="church"/>
+    </way>
+    <way id="22"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/>
+      <tag k="building" v="house"/>
+    </way>
   </osm>`;
   const result = createSabonGariDataset(xml);
   assert.equal(result.roads.length, 1);
   assert.equal(result.roads[0].name, 'Test & Road');
+  assert.equal(result.roads[0].halfWidth, 5.5);
   assert.equal('user' in result.roads[0], false);
+  assert.deepEqual(result.buildings.map((building) => building.kind), ['yes', 'house']);
   for (const [x, z] of result.roads[0].points) {
     assert.ok(x >= result.bounds.minX - 0.02 && x <= result.bounds.maxX + 0.02);
     assert.ok(z >= result.bounds.minZ - 0.02 && z <= result.bounds.maxZ + 0.02);

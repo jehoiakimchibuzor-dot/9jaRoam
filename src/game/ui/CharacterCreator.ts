@@ -29,46 +29,6 @@ const GROUPS: CreatorGroup[] = [
     ]
   },
   {
-    label: 'FACE SHAPE',
-    field: 'faceShape',
-    choices: [
-      { label: 'Oval', value: 'oval' },
-      { label: 'Round', value: 'round' },
-      { label: 'Square', value: 'square' },
-      { label: 'Long', value: 'long' }
-    ]
-  },
-  {
-    label: 'EYES',
-    field: 'eyeShape',
-    choices: [
-      { label: 'Standard', value: 'standard' },
-      { label: 'Wide', value: 'wide' },
-      { label: 'Narrow', value: 'narrow' },
-      { label: 'Sharp', value: 'sharp' }
-    ]
-  },
-  {
-    label: 'EYEBROWS',
-    field: 'browStyle',
-    choices: [
-      { label: 'Soft', value: 'soft' },
-      { label: 'Straight', value: 'straight' },
-      { label: 'Angled', value: 'angled' },
-      { label: 'Thick', value: 'thick' }
-    ]
-  },
-  {
-    label: 'NOSE',
-    field: 'noseShape',
-    choices: [
-      { label: 'Small', value: 'small' },
-      { label: 'Straight', value: 'straight' },
-      { label: 'Wide', value: 'wide' },
-      { label: 'Hooked', value: 'hooked' }
-    ]
-  },
-  {
     label: 'HAIRSTYLE',
     field: 'hairStyle',
     choices: [
