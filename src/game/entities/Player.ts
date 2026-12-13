@@ -341,7 +341,7 @@ export class Player {
     carbineSight.position.set(0, 0.005, 0.075);
     this.carbineModel.add(carbineSight);
 
-    this.gun.position.set(-0.03, -0.07, 0.08);
+    this.gun.position.set(-0.04, -0.105, 0.045);
     this.gun.rotation.x = -0.15;
     this.gun.visible = this.armed;
     this.gun.add(this.pistolModel, this.revolverModel, this.carbineModel);
@@ -368,7 +368,7 @@ export class Player {
     );
     handle.position.set(0, 0.0, 0.02);
     this.machete.add(handle);
-    this.machete.position.set(-0.03, -0.05, 0.05);
+    this.machete.position.set(-0.04, -0.09, 0.015);
     this.machete.rotation.x = -0.2;
     this.machete.visible = false;
     this.rig.rightHand.add(this.machete);
@@ -381,30 +381,31 @@ export class Player {
     this.machete.visible = this.armed && melee && !this.riding;
     this.gun.scale.set(1, 1, 1);
     // Hand-bone mount: offsets are relative to the wrist, tuned so each grip
-    // sits in the palm (the old forearm offsets hung beside the hand).
-    this.gun.position.set(-0.03, -0.07, 0.08);
+    // sits in the palm where the curled fingers wrap (the old forearm offsets
+    // hung beside the hand).
+    this.gun.position.set(-0.04, -0.105, 0.045);
     this.muzzleAnchor.position.set(0, -0.06, 0.075);
     this.pistolModel.visible = id !== 'revolver' && id !== 'carbine';
     this.revolverModel.visible = id === 'revolver';
     this.carbineModel.visible = id === 'carbine';
     if (id === 'smg') {
       this.gun.scale.set(1.04, 1.05, 1.4);
-      this.gun.position.set(-0.03, -0.08, 0.11);
+      this.gun.position.set(-0.04, -0.11, 0.075);
       this.muzzleAnchor.position.set(0, -0.06, 0.08);
     } else if (id === 'shotgun') {
       this.gun.scale.set(1.16, 1.12, 1.75);
-      this.gun.position.set(-0.03, -0.08, 0.17);
+      this.gun.position.set(-0.04, -0.11, 0.135);
       this.muzzleAnchor.position.set(0, -0.06, 0.09);
     } else if (id === 'rifle') {
       this.gun.scale.set(1.0, 1.12, 2.1);
-      this.gun.position.set(-0.03, -0.08, 0.23);
+      this.gun.position.set(-0.04, -0.11, 0.195);
       this.muzzleAnchor.position.set(0, -0.06, 0.1);
     } else if (id === 'revolver') {
-      this.gun.position.set(-0.03, -0.07, 0.08);
+      this.gun.position.set(-0.04, -0.105, 0.045);
       this.muzzleAnchor.position.set(0, -0.035, 0.22);
     } else if (id === 'carbine') {
       this.gun.scale.set(1.05, 1.05, 1.1);
-      this.gun.position.set(-0.03, -0.08, 0.11);
+      this.gun.position.set(-0.04, -0.11, 0.075);
       this.muzzleAnchor.position.set(0, -0.045, 0.49);
     }
   }

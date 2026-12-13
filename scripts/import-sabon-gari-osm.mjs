@@ -43,15 +43,17 @@ const RENDERED_BUILDINGS = new Set([
 ]);
 
 // Gameplay widths in metres; OSM road classes do not include surveyed widths.
+// Deliberately very wide carriageways (owner request): houses that would sit
+// on these corridors are shrunk or removed by SabonGariCity's road fitting.
 const ROAD_HALF_WIDTH = Object.freeze({
-  primary: 10,
-  secondary: 8.5,
-  secondary_link: 7.5,
-  tertiary: 7,
-  unclassified: 6,
-  residential: 5.5,
-  living_street: 4.8,
-  service: 4.5
+  primary: 16,
+  secondary: 13,
+  secondary_link: 11.5,
+  tertiary: 10.5,
+  unclassified: 9,
+  residential: 8.5,
+  living_street: 7.5,
+  service: 6.5
 });
 
 function decodeXml(value) {

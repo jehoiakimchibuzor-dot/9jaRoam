@@ -10,9 +10,42 @@ import {
   projectSabonGariCoordinate
 } from '../src/game/world/SabonGariMap.ts';
 import {
+  buildingRoadClearance,
   createSabonGariCity,
-  getSabonGariSpawn
+  generateSabonGariHouses,
+  getSabonGariSpawn,
+  ringDistance
 } from '../src/game/world/SabonGariCity.ts';
+import {
+  NigerianBuildingFactory,
+  storeysFor
+} from '../src/game/world/NigerianBuildingFactory.ts';
+
+// The building factory paints its detail textures on canvases in the browser;
+// Node only needs a harmless stub with the 2D calls those painters use.
+if (typeof globalThis.document === 'undefined') {
+  const gradient = { addColorStop() {} };
+  const noop = () => {};
+  const context = {
+    createLinearGradient: () => gradient,
+    createRadialGradient: () => gradient,
+    fillRect: noop,
+    clearRect: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    fill: noop,
+    arc: noop,
+    strokeRect: noop,
+    fillText: noop,
+    measureText: () => ({ width: 0 })
+  };
+  globalThis.document = {
+    createElement: (tag) => (tag === 'canvas'
+      ? { width: 0, height: 0, getContext: () => context }
+      : {})
+  };
+}
 
 const sourcePath = new URL('../src/game/world/data/sabon-gari.json', import.meta.url);
 const map = JSON.parse(await readFile(sourcePath, 'utf8'));
@@ -40,7 +73,9 @@ test('Sabon Gari origin projects to the game-world origin', () => {
 test('imported Sabon Gari streets produce the canonical driveable road graph', () => {
   const network = createSabonGariRoadNetwork();
   const expectedEdgeCount = map.roads.reduce((count, road) => count + road.points.length - 1, 0);
-  assert.equal(network.edges.length, expectedEdgeCount);
+  // Junction repair may split segments where a spur lands mid-road, so the
+  // repaired graph can only gain edges over the raw point count.
+  assert.ok(network.edges.length >= expectedEdgeCount);
   assert.ok(network.nodes.length > network.edges.length / 2);
   assert.ok(network.junctions.length > 0);
   assert.ok(network.edges.some((edge) => edge.kind === 'avenue'));
@@ -55,8 +90,11 @@ test('playable Sabon Gari city uses real roads, footprints, bounds and starter b
   assert.equal(city.isRoad(spawn.x, spawn.z), true);
   assert.equal(city.roadSurfaceAt(spawn.x, spawn.z, 'z', 'ground').height, 0.08);
   assert.equal(city.parkingSpaces.length, 7);
-  assert.equal(city.buildings.length, map.buildings.length);
-  assert.equal(city.colliders.length, map.buildings.length);
+  // Houses that cannot be fitted clear of the carriageway are removed, so the
+  // playable city has fewer buildings than the raw OSM import.
+  assert.ok(city.buildings.length < map.buildings.length);
+  assert.ok(city.buildings.length > 2500);
+  assert.equal(city.colliders.length, city.buildings.length);
   assert.equal(city.districtAt(0, 0), 'SABON GARI');
   for (const space of city.parkingSpaces) {
     assert.ok(space.x >= city.worldMinX && space.x <= city.worldMaxX);
@@ -107,23 +145,86 @@ test('every mapped junction gets a broad road surface', () => {
 
 test('Sabon Gari includes detailed homes and Nigerian-style multi-storey blocks', () => {
   const city = createSabonGariCity();
-  const names = new Set(city.group.children.map((child) => child.name));
-  assert.ok(names.has('Sabon Gari building shells'));
-  assert.ok(names.has('Sabon Gari flat roofs'));
-  assert.ok(names.has('Sabon Gari roof parapets'));
-  assert.ok(names.has('Sabon Gari storey bands'));
-  assert.ok(names.has('Sabon Gari balcony slabs'));
-  assert.ok(names.has('Sabon Gari balcony rails'));
-  assert.ok(names.has('Sabon Gari doors'));
-  assert.ok(names.has('Sabon Gari windows'));
-  assert.ok(names.has('Sabon Gari rooftop water tanks'));
-  assert.ok(city.colliders.some((building) => building.maxY >= 12.7));
-  const mapMaxWidth = Math.max(...map.buildings.map((building) => {
-    const xs = building.points.map(([x]) => x);
-    return Math.max(...xs) - Math.min(...xs);
-  }));
+  const factoryGroup = city.group.children.find((child) => child.name === 'NigerianBuildings');
+  assert.ok(factoryGroup, 'city contains the NigerianBuildingFactory output');
+  const detailNames = new Set(factoryGroup.children.map((child) => child.name));
+  for (const name of ['windows', 'doors', 'detail-boxes', 'detail-cylinders']) {
+    assert.ok(detailNames.has(name), `factory emitted ${name}`);
+  }
+  const windows = factoryGroup.children.find((child) => child.name === 'windows');
+  assert.ok(windows.count > 1000, 'window instances cover the housing stock');
+  assert.ok(city.colliders.some((building) => building.maxY >= 16), 'five-storey blocks reach full height');
   const cityMaxWidth = Math.max(...city.buildings.map((building) => building.maxX - building.minX));
-  assert.ok(cityMaxWidth >= mapMaxWidth * 1.39);
+  assert.ok(cityMaxWidth >= 8 && cityMaxWidth <= 30, 'generated plots keep human-scale widths');
+});
+
+test('no generated house sits on a road', () => {
+  const network = createSabonGariRoadNetwork();
+  const fitted = generateSabonGariHouses(network);
+  assert.ok(fitted.length > 2500);
+  assert.ok(fitted.length < map.buildings.length, 'houses on the carriageway are removed');
+  for (const building of fitted) {
+    assert.ok(
+      buildingRoadClearance(building.ring, network) >= 1.29,
+      `${building.id} clears the road corridor`
+    );
+  }
+});
+
+test('generated houses keep a clear gap and come in back-to-back pairs', () => {
+  const network = createSabonGariRoadNetwork();
+  const fitted = generateSabonGariHouses(network);
+  const frontRow = fitted.filter((building) => building.frontRow);
+  const backRow = fitted.filter((building) => !building.frontRow);
+  assert.ok(frontRow.length > 0, 'front row exists');
+  assert.equal(backRow.length, frontRow.length, 'every front house has a back-row twin');
+  const byId = new Map(fitted.map((building) => [building.id, building]));
+  for (const front of frontRow) {
+    const back = byId.get(front.id.replace(/:front$/, ':back'));
+    assert.ok(back, `${front.id} has a corresponding back house`);
+    const dot = front.facing.x * back.facing.x + front.facing.z * back.facing.z;
+    assert.ok(dot <= -0.99, `${front.id} pair faces opposite directions`);
+  }
+  for (const building of fitted) {
+    const length = Math.hypot(building.facing.x, building.facing.z);
+    assert.ok(Math.abs(length - 1) < 0.01, `${building.id} facing is a unit direction`);
+  }
+  const bounds = fitted.map((building) => ({
+    minX: Math.min(...building.ring.map((point) => point.x)),
+    maxX: Math.max(...building.ring.map((point) => point.x)),
+    minZ: Math.min(...building.ring.map((point) => point.z)),
+    maxZ: Math.max(...building.ring.map((point) => point.z))
+  }));
+  let checked = 0;
+  for (let i = 0; i < fitted.length; i += 1) {
+    for (let j = i + 1; j < fitted.length; j += 1) {
+      const dx = Math.max(bounds[i].minX - bounds[j].maxX, bounds[j].minX - bounds[i].maxX, 0);
+      const dz = Math.max(bounds[i].minZ - bounds[j].maxZ, bounds[j].minZ - bounds[i].maxZ, 0);
+      if (dx * dx + dz * dz >= 1.44) continue; // bounding boxes alone guarantee the gap
+      checked += 1;
+      assert.ok(
+        ringDistance(fitted[i].ring, fitted[j].ring) >= 1.19,
+        `${fitted[i].id} and ${fitted[j].id} keep a clear gap`
+      );
+    }
+  }
+  assert.ok(checked > 0, 'neighbour pairs were actually checked');
+});
+
+test('NigerianBuildingFactory is deterministic by building id', () => {
+  assert.equal(storeysFor('building-42', 120), storeysFor('building-42', 120));
+  for (const area of [10, 60, 120, 200, 400]) {
+    const storeys = storeysFor('building-42', area);
+    assert.ok(storeys >= 1 && storeys <= 5);
+  }
+  const ring = [
+    { x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 8 }, { x: 0, z: 8 }
+  ];
+  const first = new NigerianBuildingFactory().add({ id: 'test-1', ring });
+  const second = new NigerianBuildingFactory().add({ id: 'test-1', ring });
+  assert.ok(first);
+  assert.deepEqual(first, second);
+  assert.ok(first.height >= 9.66, 'minimum two-storey height includes the parapet');
 });
 
 test('Sabon Gari dataset includes clipped roads, building footprints and attribution', () => {
@@ -167,7 +268,7 @@ test('OSM converter retains only game geometry and clips long roads to the tile'
   const result = createSabonGariDataset(xml);
   assert.equal(result.roads.length, 1);
   assert.equal(result.roads[0].name, 'Test & Road');
-  assert.equal(result.roads[0].halfWidth, 5.5);
+  assert.equal(result.roads[0].halfWidth, 8.5);
   assert.equal('user' in result.roads[0], false);
   assert.deepEqual(result.buildings.map((building) => building.kind), ['yes', 'house']);
   for (const [x, z] of result.roads[0].points) {

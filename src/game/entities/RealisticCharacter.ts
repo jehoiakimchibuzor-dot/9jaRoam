@@ -658,13 +658,58 @@ export class RealisticCharacter extends THREE.Group {
         b.tube(makeRings(0, end, o.sleeves === 'short' ? 10 : 22, armShape, armChain, 0.011), dir, shirt, false, false, 18);
       }
 
-      // hand
+      // ── hand: palm + four curled fingers + opposed thumb, all rigid to the
+      // hand bone. Fingers curl toward the front of the palm so a weapon grip
+      // seated at the palm is visibly wrapped instead of floating beside it.
       const wrist = wristPos(sd.sx);
-      b.ellipsoidAlong(wrist.clone().addScaledVector(dir, 0.05), dir, 0.055, 0.036, 0.016, sd.hand, skin);
-      b.ellipsoidAlong(wrist.clone().addScaledVector(dir, 0.115), dir, 0.046, 0.032, 0.012, sd.hand, skin);
-      b.ellipsoidAlong(
-        wrist.clone().addScaledVector(dir, 0.065).add(new THREE.Vector3(-sd.sx * 0.032, 0, 0.014)),
-        dir, 0.032, 0.011, 0.011, sd.hand, skin,
+      const across = new THREE.Vector3(-dir.y, dir.x, 0).normalize();
+      const thumbSide = -sd.sx;
+      const palm = wrist.clone().addScaledVector(dir, 0.055);
+      b.ellipsoidAlong(palm, dir, 0.058, 0.04, 0.017, sd.hand, skin);
+      const handRing = (c: THREE.Vector3, r: number): Ring => ({
+        c, rx: r, rz: r, i: [sd.hand, 0, 0, 0], w: [1, 0, 0, 0]
+      });
+      const curlDir = (angle: number): THREE.Vector3 =>
+        dir.clone().multiplyScalar(Math.cos(angle)).addScaledVector(Z_AXIS, Math.sin(angle));
+      const fingerSpecs = [
+        { off: 0.023, len: 0.072, rad: 0.0098 },
+        { off: 0.008, len: 0.082, rad: 0.0102 },
+        { off: -0.008, len: 0.076, rad: 0.0098 },
+        { off: -0.023, len: 0.058, rad: 0.0084 }
+      ];
+      for (const finger of fingerSpecs) {
+        const base = palm.clone()
+          .addScaledVector(across, thumbSide * finger.off)
+          .addScaledVector(dir, 0.018)
+          .addScaledVector(Z_AXIS, 0.006);
+        const p1 = base.clone().addScaledVector(curlDir(0.5), finger.len * 0.45);
+        const p2 = p1.clone().addScaledVector(curlDir(1.05), finger.len * 0.32);
+        const p3 = p2.clone().addScaledVector(curlDir(1.55), finger.len * 0.24);
+        b.tube(
+          [
+            handRing(base, finger.rad),
+            handRing(p1, finger.rad * 0.94),
+            handRing(p2, finger.rad * 0.82),
+            handRing(p3, finger.rad * 0.62)
+          ],
+          curlDir(0.7), skin, false, true, 8
+        );
+      }
+      const thumbBase = palm.clone()
+        .addScaledVector(across, thumbSide * 0.034)
+        .addScaledVector(dir, 0.002)
+        .addScaledVector(Z_AXIS, 0.01);
+      const thumbDir1 = dir.clone().multiplyScalar(0.35)
+        .addScaledVector(across, thumbSide * 0.75)
+        .addScaledVector(Z_AXIS, 0.55).normalize();
+      const thumbMid = thumbBase.clone().addScaledVector(thumbDir1, 0.045);
+      const thumbDir2 = thumbDir1.clone().multiplyScalar(0.55)
+        .addScaledVector(Z_AXIS, 0.75)
+        .addScaledVector(across, thumbSide * 0.25).normalize();
+      const thumbTip = thumbMid.clone().addScaledVector(thumbDir2, 0.038);
+      b.tube(
+        [handRing(thumbBase, 0.0105), handRing(thumbMid, 0.0095), handRing(thumbTip, 0.008)],
+        thumbDir1, skin, false, true, 8
       );
 
       // leg

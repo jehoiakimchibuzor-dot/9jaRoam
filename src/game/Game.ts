@@ -499,10 +499,20 @@ export class Game {
   private daylight = 1;
   private nightMode = false;
   private clockSecond = -1;
-  // In-game time runs faster than the wall clock so the sun, moon and HUD
-  // clock visibly move during play. 60x = one real second per game minute.
-  private gameClockMs = Date.now();
+  // Permanent daytime while the world is being built out (owner request;
+  // flip to false to restore the full day/night cycle). The clock is pinned
+  // to a late-morning hour so sky, sun and HUD always read DAY, regardless
+  // of device time or a saved night-time clock. When the cycle is on, time
+  // runs at 60x (one real second per game minute).
+  private readonly alwaysDay = true;
+  private gameClockMs = Game.daytimeMs(Date.now());
   private static readonly GAME_TIME_SCALE = 60;
+
+  private static daytimeMs(sourceMs: number): number {
+    const date = new Date(sourceMs);
+    date.setHours(10, 15, 0, 0);
+    return date.getTime();
+  }
 
   private giverMarker: THREE.Group;
   private objectiveMarker: THREE.Group;
@@ -1166,7 +1176,11 @@ export class Game {
       return;
     }
     this.fps += (1 / Math.max(rawDt, 0.001) - this.fps) * 0.06;
-    this.gameClockMs += Math.min(rawDt, 0.25) * 1000 * Game.GAME_TIME_SCALE;
+    if (this.alwaysDay) {
+      this.gameClockMs = Game.daytimeMs(this.gameClockMs);
+    } else {
+      this.gameClockMs += Math.min(rawDt, 0.25) * 1000 * Game.GAME_TIME_SCALE;
+    }
     this.expandShadow();
     // Photo mode slows traffic, pedestrians and combat for cleaner takes, but
     // keeps camera smoothing and the slideshow timers at real time.
@@ -4103,7 +4117,7 @@ export class Game {
     this.nitroBoostInput = 0;
     this.nitroCooldown = 0;
     this.carSpeed = 0;
-    this.gameClockMs = Date.now();
+    this.gameClockMs = this.alwaysDay ? Game.daytimeMs(Date.now()) : Date.now();
     this.maps.clearPin();
 
     // World state is not part of a save file, but it is still owned by the
@@ -4460,6 +4474,7 @@ export class Game {
     this.chutes = isFiniteNumber(data.chutes) ? Math.max(0, Math.floor(data.chutes)) : 0;
     if (isFiniteNumber(data.gameClockMs) && data.gameClockMs > 0) {
       this.gameClockMs = data.gameClockMs;
+      if (this.alwaysDay) this.gameClockMs = Game.daytimeMs(this.gameClockMs);
     }
 
     if (vehicleStatesValue && typeof vehicleStatesValue === 'object' && !Array.isArray(vehicleStatesValue)) {
