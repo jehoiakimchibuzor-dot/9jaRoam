@@ -767,6 +767,7 @@ export class Traffic {
         for (const spinner of v.rig.spinners) {
           spinner.rotation.x += (v.dir * v.speed) / v.rig.wheelRadius * dt;
         }
+        v.rig.onFrame?.(dt, v.dir * v.speed, 0);
       }
     }
 

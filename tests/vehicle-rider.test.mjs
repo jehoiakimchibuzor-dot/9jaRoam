@@ -4,7 +4,9 @@ import * as THREE from 'three';
 import {
   createAzureGTCar,
   createBike,
+  createCoach,
   createDanfo,
+  createJeep,
   createKeke,
   createLuxuryCar,
   createMaverickHelicopter,
@@ -13,8 +15,10 @@ import {
   createShamalJet,
   createSportCar,
   createStuntPlane,
+  createTruck,
   setLandingGear,
   setVehicleCrewVisible,
+  setVehicleNightLighting,
   updateLandingGear
 } from '../src/game/entities/Vehicle.ts';
 import { Player } from '../src/game/entities/Player.ts';
@@ -46,6 +50,7 @@ if (typeof globalThis.document === 'undefined') {
     stroke: noop,
     arc: noop,
     clip: noop,
+    strokeRect: noop,
     rect: noop,
     translate: noop,
     rotate: noop,
@@ -287,4 +292,38 @@ test('fixed-wing wheels fold into the airframe and keep one draw call each', () 
 
   assert.equal(createMaverickHelicopter().landingGear, undefined, 'skids do not retract');
   assert.equal(createSedan().landingGear, undefined, 'cars have no gear hinges');
+});
+
+test('factory vehicles adapt into drivable rigs with working frame hooks', () => {
+  const rigs = [
+    ['DANFO', createDanfo()],
+    ['KEKE', createKeke()],
+    ['OKADA', createBike()],
+    ['SPORT CAR', createSportCar()],
+    ['JEEP', createJeep()],
+    ['TRUCK', createTruck('box')],
+    ['TRUCK', createTruck('tanker')],
+    ['COACH', createCoach()]
+  ];
+  for (const [label, rig] of rigs) {
+    assert.equal(rig.access?.label, label);
+    assert.ok(rig.length > 0 && rig.width > 0 && rig.wheelRadius > 0, `${label} dims`);
+    assert.ok(rig.driver, `${label} has a driver figure`);
+    assert.ok(rig.access.seat instanceof THREE.Vector3, `${label} seat`);
+    assert.equal(typeof rig.onFrame, 'function', `${label} exposes onFrame`);
+    rig.onFrame(0.016, 6, 0.4);
+    rig.onFrame(0.016, 1, 0.4); // sharp decel exercises the brake-light path
+    setVehicleNightLighting(rig, true, true);
+    setVehicleNightLighting(rig, false);
+    setVehicleCrewVisible(rig, false);
+    assert.equal(rig.driver.visible, false);
+    setVehicleCrewVisible(rig, true);
+    const plates = [];
+    rig.group.traverse((object) => {
+      if (object.name.startsWith('license-plate')) plates.push(object);
+    });
+    assert.ok(plates.length >= 1, `${label} carries license plate(s)`);
+  }
+  assert.equal(createBike().kind, 'bike');
+  assert.ok(createTruck('flatbed').length > createJeep().length, 'truck is longer than the jeep');
 });

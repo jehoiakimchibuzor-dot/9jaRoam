@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url';
 
 export const SABON_GARI_BOUNDS = Object.freeze({
   minLon: 8.527,
-  minLat: 12.019,
-  maxLon: 8.539,
-  maxLat: 12.030
+  minLat: 11.958,
+  maxLon: 8.548,
+  maxLat: 12.036
 });
 
 export const SABON_GARI_ORIGIN = Object.freeze({
@@ -42,19 +42,73 @@ const RENDERED_BUILDINGS = new Set([
   'yes'
 ]);
 
-// Gameplay widths in metres; OSM road classes do not include surveyed widths.
-// Deliberately very wide carriageways (owner request): houses that would sit
-// on these corridors are shrunk or removed by SabonGariCity's road fitting.
+// Road hierarchy measured from Google Maps satellite imagery of Sabon Gari
+// (owner-directed 2026-12-14): Airport Road is the one true dual carriageway
+// (~24 m with median); Court/Zungeru/Sarkin Yaki/France are ~18 m streets;
+// the dense trading grid runs 10–16 m; lanes and service cuts go down to
+// ~6.5 m. Houses are fitted clear of these corridors by SabonGariCity.
 const ROAD_HALF_WIDTH = Object.freeze({
-  primary: 16,
-  secondary: 13,
-  secondary_link: 11.5,
-  tertiary: 10.5,
-  unclassified: 9,
-  residential: 8.5,
-  living_street: 7.5,
-  service: 6.5
+  primary: 12,
+  secondary: 10,
+  secondary_link: 8.5,
+  tertiary: 7.5,
+  unclassified: 7,
+  residential: 6.5,
+  living_street: 5,
+  service: 4.25
 });
+const NAMED_ARTERIAL_HALF_WIDTH = 11;
+// Airport Road is mapped as two one-way carriageways ~8-13 m apart; each
+// renders at 7 m half-width so the pair forms one ~27 m dual carriageway
+// with the paved gap between them reading as the median.
+const AIRPORT_HALF_WIDTH = 7;
+const NAMED_ARTERIAL = /france|court|zungeru|sarkin yaki/i;
+
+export function roadHalfWidthFor(highway, name) {
+  if (name && /airport/i.test(name)) return AIRPORT_HALF_WIDTH;
+  if (name && /balat hughes|ballat hughes/i.test(name)) return 9;
+  if (name && NAMED_ARTERIAL.test(name)) return NAMED_ARTERIAL_HALF_WIDTH;
+  return ROAD_HALF_WIDTH[highway];
+}
+
+/**
+ * Canonical road curation, applied ONCE here so the committed dataset is
+ * the single source of truth (the runtime must not re-derive these):
+ * - drop the phantom duplicate Court Road carriageway OSM carries ~15 m
+ *   east of the real street (Google Maps shows one ~14 m street);
+ * - rename the x≈-205 north-south corridor from "Murtala Muhammad Way"
+ *   (OSM) to "Court Road" (Google/local name) at 14 m width.
+ */
+const DUPLICATE_COURT_WAYS = new Set(['way/562370254', 'way/562372728', 'way/562372729']);
+export function canonicalizeRoads(roads) {
+  const out = [];
+  for (const road of roads) {
+    const baseId = road.id.match(/^way\/\d+/)?.[0] ?? road.id;
+    if (DUPLICATE_COURT_WAYS.has(baseId)) continue;
+    let name = road.name ?? null;
+    let halfWidth = roadHalfWidthFor(road.highway, name);
+    // Corridor ways are unnamed or Murtala-tagged in raw OSM; identify the
+    // north-south corridor by geometry (inside the box, running north-south,
+    // plus its short junction connectors inside the inner box).
+    {
+      const xs = road.points.map((p) => p[0]);
+      const zs = road.points.map((p) => p[1]);
+      const xRange = Math.max(...xs) - Math.min(...xs);
+      const zRange = Math.max(...zs) - Math.min(...zs);
+      const inInnerBox = Math.min(...xs) >= -240 && Math.max(...xs) <= -165
+        && Math.min(...zs) >= -600 && Math.max(...zs) <= 1700;
+      const inOuterBox = Math.min(...xs) >= -360 && Math.max(...xs) <= -165
+        && Math.min(...zs) >= -850 && Math.max(...zs) <= 1700;
+      if ((inInnerBox || (inOuterBox && zRange > xRange * 1.5))
+        && (!name || /murtala muhammad|court/i.test(name))) {
+        name = 'Court Road';
+        halfWidth = 9;
+      }
+    }
+    out.push({ ...road, name, halfWidth });
+  }
+  return out;
+}
 
 function decodeXml(value) {
   return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, code) => {
@@ -274,7 +328,7 @@ export function createSabonGariDataset(xml) {
           id: `way/${way.id}${fragments.length > 1 ? `:${index}` : ''}`,
           name: way.tags.name ?? null,
           highway,
-          halfWidth: ROAD_HALF_WIDTH[highway],
+          halfWidth: roadHalfWidthFor(highway, way.tags.name ?? null),
           oneway: way.tags.oneway ?? null,
           points: simplified
         });
@@ -305,9 +359,44 @@ export function createSabonGariDataset(xml) {
     sourceUrl: `${API_URL}?bbox=${SABON_GARI_BOUNDS.minLon},${SABON_GARI_BOUNDS.minLat},${SABON_GARI_BOUNDS.maxLon},${SABON_GARI_BOUNDS.maxLat}`,
     bounds,
     origin: SABON_GARI_ORIGIN,
-    roads,
+    roads: canonicalizeRoads(roads),
     buildings
   };
+}
+
+/**
+ * Fetch the full bounds in sub-bboxes (the OSM API rejects large requests)
+ * and merge nodes/ways by id into one document for the parser.
+ */
+async function fetchMergedXml(bounds) {
+  const nodeElements = new Map();
+  const wayElements = new Map();
+  const lonSteps = 2;
+  const latSteps = 6;
+  for (let ix = 0; ix < lonSteps; ix += 1) {
+    for (let iy = 0; iy < latSteps; iy += 1) {
+      const minLon = bounds.minLon + ((bounds.maxLon - bounds.minLon) * ix) / lonSteps;
+      const maxLon = bounds.minLon + ((bounds.maxLon - bounds.minLon) * (ix + 1)) / lonSteps;
+      const minLat = bounds.minLat + ((bounds.maxLat - bounds.minLat) * iy) / latSteps;
+      const maxLat = bounds.minLat + ((bounds.maxLat - bounds.minLat) * (iy + 1)) / latSteps;
+      const xml = await fetch(
+        `${API_URL}?bbox=${minLon},${minLat},${maxLon},${maxLat}`,
+        { headers: { 'User-Agent': '9jaRoam/0.1 (Sabon Gari map data import)' } }
+      ).then(async (response) => {
+        if (!response.ok) throw new Error(`OpenStreetMap request failed: ${response.status}`);
+        return response.text();
+      });
+      for (const match of xml.matchAll(/<node\b[^>]*(?:\/>|>[\s\S]*?<\/node>)/g)) {
+        const id = / id="([^"]+)"/.exec(match[0])?.[1];
+        if (id) nodeElements.set(id, match[0]);
+      }
+      for (const match of xml.matchAll(/<way\b[^>]*>[\s\S]*?<\/way>/g)) {
+        const id = / id="([^"]+)"/.exec(match[0])?.[1];
+        if (id) wayElements.set(id, match[0]);
+      }
+    }
+  }
+  return `<osm>${[...nodeElements.values()].join('')}${[...wayElements.values()].join('')}</osm>`;
 }
 
 async function main() {
@@ -315,13 +404,7 @@ async function main() {
   const outputIndex = process.argv.indexOf('--output');
   const xml = inputIndex >= 0
     ? await readFile(resolve(process.argv[inputIndex + 1]), 'utf8')
-    : await fetch(
-      `${API_URL}?bbox=${SABON_GARI_BOUNDS.minLon},${SABON_GARI_BOUNDS.minLat},${SABON_GARI_BOUNDS.maxLon},${SABON_GARI_BOUNDS.maxLat}`,
-      { headers: { 'User-Agent': '9jaRoam/0.1 (Sabon Gari map data import)' } }
-    ).then(async (response) => {
-      if (!response.ok) throw new Error(`OpenStreetMap request failed: ${response.status}`);
-      return response.text();
-    });
+    : await fetchMergedXml(SABON_GARI_BOUNDS);
   const outputPath = resolve(outputIndex >= 0 ? process.argv[outputIndex + 1] : OUTPUT_PATH);
   const dataset = createSabonGariDataset(xml);
   await mkdir(dirname(outputPath), { recursive: true });

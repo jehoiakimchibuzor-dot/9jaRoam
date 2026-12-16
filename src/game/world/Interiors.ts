@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { City, CitySite, SiteKind } from './City';
-import { CharacterColors, CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { CharacterColors, CharacterRig, HumanoidAnimator } from '../entities/CharacterModel';
+import { createNpcCharacter } from '../entities/NpcCharacter';
 import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { mergeDirectMeshes } from '../entities/MeshMerge';
 import { CombatHit } from '../systems/CombatTypes';
@@ -474,6 +475,10 @@ export class Interiors {
   ) {
     this.outdoor = [city.group];
     this.scene.add(this.markers);
+    // Sabon Gari locations are temporarily NOT enterable (owner direction
+    // while the map/roads/compound fixes land): build no interiors, doors or
+    // markers there. Game also suppresses site entry for this world type.
+    if (city.worldType === 'sabon-gari') return;
     let index = 0;
     for (const site of city.sites) {
       const interior = this.buildInterior(site, index);
@@ -1265,7 +1270,7 @@ export class Interiors {
         hair: 0x14100d
       };
       const female = Math.random() < 0.4;
-      const rig = createCharacter(colors, (1.7 + Math.random() * 0.1) * (female ? 0.95 : 1), {
+      const rig = createNpcCharacter(colors, (1.7 + Math.random() * 0.1) * (female ? 0.95 : 1), {
         build: 0.95 + Math.random() * 0.1,
         gender: female ? 'female' : 'male',
         hairStyle: spec.hairStyle ?? (female ? pickValue(['bob', 'long', 'ponytail'] as const) : (Math.random() < 0.3 ? 'afro' : 'fade')),
@@ -1969,7 +1974,7 @@ export class Interiors {
       accent: 0xf0f0ea,
       hair: 0x14100d
     };
-    const rig = createCharacter(colors, 1.78, {
+    const rig = createNpcCharacter(colors, 1.78, {
       build: 1,
       hairStyle: 'fade',
       cap: false,

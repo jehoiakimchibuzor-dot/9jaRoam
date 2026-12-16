@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { CharacterRig, HumanoidAnimator } from '../entities/CharacterModel';
+import { createNpcCharacter } from '../entities/NpcCharacter';
 import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { createPoliceCar, VehicleRig } from '../entities/Vehicle';
 import { City, scenicRoadHeightAt } from '../world/City';
@@ -151,6 +152,11 @@ export class Police {
 
   get carGroup(): THREE.Group {
     return this.car.group;
+  }
+
+  /** The cruiser rig while it is alive (for exhaust smoke etc.). */
+  get carRig(): VehicleRig | null {
+    return this.carAlive ? this.car : null;
   }
 
   get officerGroups(): THREE.Group[] {
@@ -413,7 +419,7 @@ export class Police {
       hair: 0x100c09
     };
     const female = Math.random() < 0.3;
-    const rig = createCharacter(colors, female ? 1.7 : 1.8, {
+    const rig = createNpcCharacter(colors, female ? 1.7 : 1.8, {
       build: 1.04,
       gender: female ? 'female' : 'male',
       bodyType: female ? 'athletic' : 'average',

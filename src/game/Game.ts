@@ -9,14 +9,15 @@ import {
 } from './entities/PlayerAppearance';
 import {
   createBike,
+  createCoach,
   createDanfo,
+  createJeep,
   createKeke,
   createMaverickHelicopter,
-  createSedan,
   createShamalJet,
   createSportCar,
   createStuntPlane,
-  createAzureGTCar,
+  createTruck,
   ensureVehicleHealth as ensureRigHealth,
   isMotorcycle,
   setLandingGear,
@@ -29,7 +30,9 @@ import {
 import { Pedestrians } from './entities/Pedestrians';
 import { StreetPeople } from './entities/StreetPeople';
 import { Traffic } from './entities/Traffic';
+import { SabonTraffic } from './entities/SabonTraffic.ts';
 import { Planes } from './entities/Planes';
+import { Clouds } from './entities/Clouds';
 import { Birds } from './entities/Birds';
 import { TrainService } from './entities/Train';
 import {
@@ -51,6 +54,9 @@ import {
   fuelPumpApproach
 } from './world/City';
 import { createSabonGariCity, getSabonGariSpawn } from './world/SabonGariCity.ts';
+import { InteriorSystem } from './entities/InteriorSystem.ts';
+import { HeroInterior, makeHotelResolver } from './entities/HeroInteriorFactory.ts';
+import type { BuildingEntrance } from './world/NigerianBuildingFactory.ts';
 import { crossingAt, crossingSurfaceAt } from './world/RoadNetwork.ts';
 import { InteriorInstance, InteriorPointDef, Interiors } from './world/Interiors';
 import { ThugSpawn, Thugs } from './npcs/Thugs';
@@ -72,6 +78,7 @@ import { createPhotoCard, downloadPhotoCard } from './systems/PhotoCapture';
 import { CollisionSystem } from './systems/CollisionSystem';
 import { clamp, colliderOverlapsY, pushOutColliders, rayWallDistance } from './systems/Physics';
 import { SpatialGrid } from './systems/SpatialGrid';
+import { ExhaustSmoke } from './systems/ExhaustSmoke';
 import {
   ProgressionSystem,
   WEAPON_PRICES,
@@ -304,6 +311,32 @@ const THUG_SPAWNS: ThugSpawn[] = [
   { x: -64, z: 150, groupId: 'agege', count: 2, armed: false, radius: 4 }
 ];
 
+/** Ray vs axis-aligned box (slab method). Direction is unit; returns the
+ *  entry fraction along the ray in [0, 1], or null when it misses. */
+function rayVsBox(
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  minX: number, maxX: number,
+  minY: number, maxY: number,
+  minZ: number, maxZ: number
+): number | null {
+  let tMin = 0;
+  let tMax = 1;
+  const slab = (o: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < 1e-8) return o >= lo && o <= hi;
+    let t1 = (lo - o) / d;
+    let t2 = (hi - o) / d;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    return tMin <= tMax;
+  };
+  if (!slab(ox, dx, minX, maxX)) return null;
+  if (!slab(oy, dy, minY, maxY)) return null;
+  if (!slab(oz, dz, minZ, maxZ)) return null;
+  return tMin;
+}
+
 export class Game {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -318,15 +351,23 @@ export class Game {
   private passengerVehicle: VehicleRig | null = null;
   private passengerSeatIndex = 0;
   private exitingAsPassenger = false;
-  private traffic: Traffic;
+  private traffic: Traffic | SabonTraffic;
   private trains: TrainService;
   private pedestrians: Pedestrians;
   private streetPeople: StreetPeople;
   private planes: Planes;
+  private clouds: Clouds;
   private birds: Birds;
   private thugs: Thugs;
   private police: Police;
   private interiors: Interiors;
+  private exhaustSmoke: ExhaustSmoke;
+  private houseInteriors: InteriorSystem;
+  private houseDoorPrompt = false;
+  private heroResolver: ((target: string) => HeroInterior | null) | null = null;
+  private exhaustPrevPlayerSpeed = 0;
+  private readonly fallbackExhaustAnchors = new WeakMap<VehicleRig, THREE.Object3D[]>();
+  private readonly exhaustBackward = new THREE.Vector3();
   private readonly progression = new ProgressionSystem();
   private weapons = new WeaponInventory();
   private audio = new GameAudio();
@@ -499,18 +540,24 @@ export class Game {
   private daylight = 1;
   private nightMode = false;
   private clockSecond = -1;
-  // Permanent daytime while the world is being built out (owner request;
-  // flip to false to restore the full day/night cycle). The clock is pinned
-  // to a late-morning hour so sky, sun and HUD always read DAY, regardless
-  // of device time or a saved night-time clock. When the cycle is on, time
-  // runs at 60x (one real second per game minute).
-  private readonly alwaysDay = true;
-  private gameClockMs = Game.daytimeMs(Date.now());
+  // Full day/night cycle (owner request: night + working street lights for
+  // screen recording). Time runs at 60x (one real second per game minute).
+  // Sessions start in golden hour (17:35) so dusk and lights-on arrive
+  // within about a minute of playing; saves recorded during the old
+  // permanent-daytime pin (10:15) are lifted to the same evening start.
+  private readonly alwaysDay = false;
+  private gameClockMs = Game.eveningMs(Date.now());
   private static readonly GAME_TIME_SCALE = 60;
 
   private static daytimeMs(sourceMs: number): number {
     const date = new Date(sourceMs);
     date.setHours(10, 15, 0, 0);
+    return date.getTime();
+  }
+
+  private static eveningMs(sourceMs: number): number {
+    const date = new Date(sourceMs);
+    date.setHours(17, 35, 0, 0);
     return date.getTime();
   }
 
@@ -659,22 +706,38 @@ export class Game {
 
     this.city = createSabonGariCity();
     this.scene.add(this.city.group);
-    this.collision.buildCameraColliders(this.city.colliders, this.city.sites);
+    // Camera colliders only need buildings/hotels tall enough to block the
+    // camera; 2.8-3.4 m compound walls stay in the city (foot/car) index only.
+    this.collision.buildCameraColliders(
+      this.city.colliders.filter((collider) => (collider.maxY ?? 0) > 3.6),
+      this.city.sites
+    );
 
     this.player.group.position.copy(SPAWN);
     this.player.faceYaw(SABON_GARI_START.yaw);
     this.scene.add(this.player.group);
     this.player.setWeapon('pistol');
 
+    // Starter fleet: the owner's VehicleFactory designs, sports car first.
+    const sport = createSportCar(0xffb31a);
+    const jeep = createJeep(0x3f5a3a);
     const danfo = createDanfo();
     const keke = createKeke();
-    const sedan = createSedan(0xb9b4a7);
     const bike = createBike(0xd43a2a);
-    const sport = createSportCar(0xffb31a);
-    const sport2 = createSportCar(0x2f6fd0);
-    const azure = createAzureGTCar(0x1e6fd8);
-    this.drivableVehicles.push(sedan, keke, bike, danfo, sport, sport2, azure);
-    for (const [index, vehicle] of this.drivableVehicles.entries()) {
+    const truck = createTruck('box', 0x9e3b32);
+    const coach = createCoach();
+    const starterFleet: { rig: ReturnType<typeof createSportCar>; saveId: string }[] = [
+      { rig: sport, saveId: 'starter-sport' },
+      { rig: jeep, saveId: 'starter-jeep' },
+      { rig: danfo, saveId: 'starter-danfo' },
+      { rig: keke, saveId: 'starter-keke' },
+      { rig: bike, saveId: 'starter-bike' },
+      { rig: truck, saveId: 'starter-truck' },
+      { rig: coach, saveId: 'starter-coach' }
+    ];
+    this.drivableVehicles.push(...starterFleet.map((entry) => entry.rig));
+    for (const [index, entry] of starterFleet.entries()) {
+      const vehicle = entry.rig;
       const parkingSpace = this.city.parkingSpaces[index];
       if (!parkingSpace) throw new Error(`Missing starter parking space for vehicle ${index}`);
       vehicle.group.position.set(
@@ -686,7 +749,7 @@ export class Game {
       ensureRigHealth(vehicle);
       vehicle.maxFuel = 100;
       vehicle.fuel = 100;
-      vehicle.group.userData.saveId = `starter-vehicle-${index}`;
+      vehicle.group.userData.saveId = entry.saveId;
       // Parked cars are occupied: an empty row of cars made the street look dead.
       if (vehicle.driver) vehicle.driver.visible = true;
       this.scene.add(vehicle.group);
@@ -728,14 +791,24 @@ export class Game {
     }
 
     this.interiors = new Interiors(this.scene, this.city);
+    this.exhaustSmoke = new ExhaustSmoke(this.scene);
+    this.houseInteriors = new InteriorSystem(this.scene, this.city.entrances ?? [], {
+      getPlayer: () => this.player.group.position,
+      setPlayer: (p, heading) => {
+        this.player.group.position.copy(p);
+        this.player.faceYaw(heading);
+      },
+      setCityVisible: (visible) => {
+        this.city.group.visible = visible;
+      },
+      levels: (target) => this.heroResolver?.(target) ?? null
+    });
     // Interiors adds exterior shell colliders to the city, so index only now.
     this.collision.buildCityIndex(this.city.colliders);
     this.trains = new TrainService(this.scene, this.city);
-    this.traffic = new Traffic(
-      this.scene,
-      this.city,
-      this.city.worldType === 'sabon-gari' ? 0 : (IS_ANDROID ? 10 : 40)
-    );
+    this.traffic = this.city.worldType === 'sabon-gari'
+      ? new SabonTraffic(this.scene, this.city.roadNetwork, IS_ANDROID ? 26 : 34)
+      : new Traffic(this.scene, this.city, IS_ANDROID ? 10 : 40);
     this.traffic.onCrash = (position, speed) => this.onTrafficCrash(position, speed);
     this.traffic.onWreck = (position, yaw) => {
       this.pedestrians.ejectDriver(position, yaw);
@@ -759,11 +832,12 @@ export class Game {
     this.pedestrians = new Pedestrians(
       this.scene,
       this.city,
-      this.city.worldType === 'sabon-gari' ? 0 : (IS_ANDROID ? 12 : 40)
+      this.city.worldType === 'sabon-gari' ? (IS_ANDROID ? 20 : 36) : (IS_ANDROID ? 12 : 40)
     );
     this.basePedestrianCount = this.pedestrians.list.length;
     this.streetPeople = new StreetPeople(this.scene, this.city);
     this.planes = new Planes(this.scene);
+    this.clouds = new Clouds(this.scene);
     this.birds = new Birds(this.scene, IS_ANDROID ? 5 : 12);
     const callbacks = this.makeCombatCallbacks();
     this.interiors.setKilledCallback((position) => callbacks.onCivilianKilled(position));
@@ -1382,7 +1456,7 @@ export class Game {
     // sky. Night now gets a fraction of the ambient, a much dimmer environment,
     // and a lower exposure: streetlights, shop signs and headlights carry the
     // scene instead of a hidden "sun".
-    this.hemisphereLight.intensity = 0.18 + daylight * 1.12;
+    this.hemisphereLight.intensity = 0.38 + daylight * 0.92;
     this.hemisphereLight.color.set(0xd9ecff).lerp(new THREE.Color(0x4a5f85), 1 - daylight);
     this.hemisphereLight.groundColor.set(0x7a6a52).lerp(new THREE.Color(0x0a0f18), 1 - daylight);
     this.sunLight.intensity = 0.02 + daylight * 2.68;
@@ -1392,7 +1466,7 @@ export class Game {
     this.sunLight.castShadow = !IS_ANDROID && daylight > 0.15;
     this.moonLight.intensity = 0.22 * (1 - daylight);
     this.scene.environmentIntensity = 0.06 + daylight * 0.49;
-    this.renderer.toneMappingExposure = 0.72 + daylight * 0.44;
+    this.renderer.toneMappingExposure = 0.88 + daylight * 0.28;
     // Roof floods stay subtle in daylight and carry the apron at night. Their
     // count never grows: they share the existing nearest-light budget.
     const floodLevel = 0.18 + (1 - daylight) * 0.82;
@@ -1509,10 +1583,28 @@ export class Game {
       this.currentInteraction = null;
       this.currentInteriorPoint = null;
       this.updateSequence(dt);
+    } else if (this.houseInteriors.inside) {
+      this.updateHouseInside(dt, a, b, c, d, e, f, r);
     } else if (this.inside) {
       this.updateInside(dt, a, b, c, d, e, f, r);
     } else if (this.mode === 'foot') {
-      this.updateFoot(dt, a, b, c, d, e, f, r, v);
+      // House doors: the interior system checks proximity + interact edge.
+      this.houseInteriors.daylight = this.daylight;
+      const houseUi = this.houseInteriors.update(dt, { moveX: 0, moveZ: 0, interact: b });
+      this.houseDoorPrompt = !houseUi.inside && !!houseUi.prompt;
+      if (houseUi.inside) {
+        this.inside = true;
+        this.player.clearCrouch();
+        this.currentInteraction = null;
+        this.cameraCtl.yaw = this.player.yaw + Math.PI;
+        this.cameraCtl.distance = 1.7;
+        this.hintTimer = 0;
+        if (this.hudHint) this.hudHint.style.opacity = '0';
+        this.audio.door();
+      } else {
+        if (houseUi.prompt) this.setHint(houseUi.prompt.replace('Press E', 'Tap USE (B)'));
+        this.updateFoot(dt, a, b, c, d, e, f, r, v);
+      }
     } else if (this.mode === 'passenger') {
       this.currentInteraction = null;
       this.currentInteriorPoint = null;
@@ -1548,6 +1640,7 @@ export class Game {
         setVehicleNightLighting(activeVehicle, this.nightMode, true);
       }
       this.pedestrians.update(dt, this.city, playerPosition, vehiclePosition, gameHour);
+      this.updateExhaustSmoke(dt);
       this.birds.update(dt, playerPosition, !this.nightMode && !this.inside);
       this.streetPeople.update(dt, playerPosition);
       // Parked/showcase rigs are detailed models. Only the active vehicle and
@@ -1666,8 +1759,14 @@ export class Game {
 
     this.updateTracers(dt);
     this.updateImpacts(dt);
-    this.planes.update(dt);
-    this.city.update(dt);
+    this.planes.update(dt, this.player.group.position);
+    this.clouds.update(dt, this.player.group.position);
+    this.city.update(
+      dt,
+      this.mode === 'drive' && this.activeVehicle
+        ? this.activeVehicle.group.position
+        : this.player.group.position
+    );
     if (this.city.airportGate) {
       const pPos = this.mode === 'drive' && this.activeVehicle
         ? this.activeVehicle.group.position
@@ -1831,6 +1930,9 @@ export class Game {
     }
     const seat = this.passengerSeatWorld();
     if (seat) this.player.group.position.copy(seat);
+    if (seat && !isMotorcycle(vehicle)) {
+      this.player.group.position.y -= this.player.rig.model.hipHeight - 0.06;
+    }
     this.player.group.rotation.y = vehicle.group.rotation.y;
     if (vehicle.kind === 'plane' || vehicle.kind === 'helicopter') {
       this.player.group.quaternion.copy(vehicle.group.quaternion);
@@ -1839,6 +1941,8 @@ export class Game {
     }
     this.player.group.visible = true;
     this.player.setRiding(false);
+    this.player.rig.model.pose = isMotorcycle(vehicle) ? 'ride' : 'sit';
+    this.player.rig.model.update(dt, 0);
     this.player.velocity.set(0, 0, 0);
     this.playerRoadLayer = this.vehicleRoadLayer(vehicle);
     vehicle.group.userData.roadLayer = this.playerRoadLayer;
@@ -1935,6 +2039,107 @@ export class Game {
     );
   }
 
+  /** Enter a Sabon Gari hero building (Cacid, Coolio, hotels) through the
+   *  hero interior factory: hotels get lift-switchable levels via the
+   *  resolver, Coolio is a lounge, anything else a restaurant/buka. */
+  private enterHeroSite(site: CitySite): void {
+    if (this.mode !== 'foot' || this.inside || this.houseInteriors.inside) return;
+    const facingX = site.entranceX - site.x;
+    const facingZ = site.entranceZ - site.z;
+    const facingLen = Math.hypot(facingX, facingZ) || 1;
+    const door: BuildingEntrance = {
+      id: site.id,
+      x: site.entranceX,
+      z: site.entranceZ,
+      nx: facingX / facingLen,
+      nz: facingZ / facingLen,
+      width: site.width,
+      depth: site.depth,
+      storeys: 4
+    };
+    let hi: HeroInterior;
+    if (site.kind === 'hotel') {
+      this.heroResolver = makeHotelResolver({ name: site.label, seed: site.id, floors: 4 });
+      hi = this.heroResolver('hotel:lobby')!;
+    } else if (site.id === 'coolio-resto-lounge') {
+      this.heroResolver = null;
+      hi = new HeroInterior('lounge', { name: site.label, seed: site.id });
+    } else {
+      this.heroResolver = null;
+      hi = new HeroInterior('restaurant', { name: site.label, seed: site.id });
+    }
+    this.houseInteriors.enterBuilt(hi, door);
+    this.inside = true;
+    this.player.clearCrouch();
+    this.currentInteraction = null;
+    this.cameraCtl.yaw = this.player.yaw + Math.PI;
+    this.cameraCtl.distance = 1.7;
+    this.hintTimer = 0;
+    if (this.hudHint) this.hudHint.style.opacity = '0';
+    this.input.reset();
+    this.resetActionTracking();
+    this.audio.door();
+    this.setHint(`${site.label} \u00b7 welcome in`);
+  }
+
+  /** Inside a generated house: our player rig animates the walk, then
+   *  Claude's InteriorSystem walker owns the actual position (wall/furniture
+   *  sliding, stairs, gravity, auto doors). B near the front door leaves. */
+  private updateHouseInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
+    // Keep the camera close indoors so it doesn't clip through every wall,
+    // and stop it swinging overhead/underfoot inside small rooms.
+    if (this.cameraCtl.distance > 2.2) this.cameraCtl.distance = 2.2;
+    this.cameraCtl.pitch = THREE.MathUtils.clamp(this.cameraCtl.pitch, -0.15, 0.55);
+    const state = this.input.state;
+    const sprint = !this.player.crouched && state.sprintHeld;
+    this.player.update(dt, { x: state.moveX, y: state.moveY, sprint }, this.cameraCtl.yaw);
+    const vel = this.player.velocity;
+    this.houseInteriors.daylight = this.daylight;
+    const ui = this.houseInteriors.update(dt, { moveX: vel.x, moveZ: vel.z, interact: b });
+    this.player.group.position.y += this.player.jumpOffset;
+    this.inside = ui.inside;
+    if (ui.prompt) this.setHint(ui.prompt.replace('Press E', 'Tap USE (B)'));
+
+    if (d) this.player.toggleCrouch();
+    if (c) this.player.jump();
+    if (e) {
+      this.player.toggleArmed();
+      this.audio.ui();
+    }
+    if (f) {
+      if (!this.player.armed) this.player.setArmed(true);
+      const id = this.weapons.switchNext();
+      this.player.setWeapon(id);
+      this.audio.ui();
+      this.setHint(`Equipped ${this.weapons.spec.name}`);
+    }
+    if (r) {
+      if (this.weapons.startReload()) {
+        this.audio.ui();
+        this.setHint('Reloading\u2026');
+      }
+    }
+    const armed = this.player.armed;
+    const aiming = armed && (a || state.aHeld);
+    this.player.setAiming(aiming);
+    if (aiming) this.faceAimDirection();
+    if (a) {
+      if (!armed) {
+        this.player.punch();
+        this.faceAimDirection();
+      } else if (this.weapons.isMelee) {
+        if (this.player.meleeSwing()) this.audio.shot('melee');
+      } else {
+        this.fireWeapon(false);
+      }
+    } else if (armed && state.aHeld && this.weapons.spec.auto) {
+      this.fireWeapon(false);
+    }
+    if (this.player.consumePunchImpact()) this.resolveMeleeImpact();
+
+    // Leaving is prompt-driven inside InteriorSystem (B at the front door).
+  }
+
   private updateInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
     const state = this.input.state;
     const sprint = !this.player.crouched && state.sprintHeld;
@@ -2005,9 +2210,13 @@ export class Game {
     const isBike = isMotorcycle(car);
     if (car.access) {
       this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
+      // Sit the player's own hips on the cushion (generic driver hidden below).
+      if (!isBike) this.player.group.position.y -= this.player.rig.model.hipHeight - 0.06;
       this.player.group.rotation.y = this.carYaw;
-      this.player.group.visible = isBike;
+      this.player.group.visible = true;
       this.player.setRiding(isBike);
+      this.player.rig.model.pose = isBike ? 'ride' : 'sit';
+      this.player.rig.model.update(dt, 0);
       if (isBike) this.player.ridePose(0);
     }
 
@@ -2115,6 +2324,7 @@ export class Game {
       pivot.rotation.y += (steeringAngle - pivot.rotation.y) * steeringEase;
     }
     for (const spinner of car.spinners) spinner.rotation.x += (this.carSpeed / car.wheelRadius) * dt;
+    car.onFrame?.(dt, this.carSpeed, -steer);
 
     if (car.steeringWheel) car.steeringWheel.rotation.z = -steer * 1.2;
     if (isBike && car.access) {
@@ -2122,10 +2332,12 @@ export class Game {
       this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
       this.player.group.rotation.y = this.carYaw;
       this.player.group.visible = true;
+      this.player.rig.model.driveSteer = steer;
       this.player.ridePose(steer);
       if (car.driver) car.driver.visible = false;
     } else if (car.driver) {
-      car.driver.visible = true;
+      // The player's own realistic character is in the driver's seat now.
+      car.driver.visible = false;
     }
 
     this.resolveCarCollisions();
@@ -3230,6 +3442,7 @@ export class Game {
     this.fall = null;
     if (this.parachuteMesh) this.parachuteMesh.visible = false;
     this.player.setRiding(false);
+    this.player.clearCrouch();
     this.player.group.visible = true;
     this.carSpeed = 0;
     this.input.reset();
@@ -3240,6 +3453,8 @@ export class Game {
   }
 
   private beginSiteEnter(site: CitySite): void {
+    // Sabon Gari interiors are disabled for now (see Interiors constructor).
+    if (this.city.worldType === 'sabon-gari') return;
     if (this.mode !== 'foot' || this.inside || this.siteSeq) return;
     if (this.entryCooldown > 0) return;
     if (this.ownedProperties.has(site.id)) {
@@ -3456,21 +3671,25 @@ export class Game {
       };
     }
 
-    let nearestSite: CitySite | null = null;
-    let nearestSiteDistance = 3.4;
-    for (const site of this.city.sites) {
-      const distance = Math.hypot(position.x - site.entranceX, position.z - site.entranceZ);
-      if (distance < nearestSiteDistance) {
-        nearestSiteDistance = distance;
-        nearestSite = site;
+    // Sites: legacy interiors elsewhere; Sabon Gari hero buildings route
+    // to the hero interior factory in useInteraction.
+    {
+      let nearestSite: CitySite | null = null;
+      let nearestSiteDistance = 3.4;
+      for (const site of this.city.sites) {
+        const distance = Math.hypot(position.x - site.entranceX, position.z - site.entranceZ);
+        if (distance < nearestSiteDistance) {
+          nearestSiteDistance = distance;
+          nearestSite = site;
+        }
       }
-    }
-    if (nearestSite) {
-      return {
-        kind: 'site',
-        label: `ENTER ${nearestSite.label}`,
-        site: nearestSite
-      };
+      if (nearestSite) {
+        return {
+          kind: 'site',
+          label: `ENTER ${nearestSite.label}`,
+          site: nearestSite
+        };
+      }
     }
 
     let nearestService: ServiceSpot | null = null;
@@ -3600,7 +3819,8 @@ export class Game {
       return;
     }
     if (interaction.kind === 'site' && interaction.site) {
-      this.beginSiteEnter(interaction.site);
+      if (this.city.worldType === 'sabon-gari') this.enterHeroSite(interaction.site);
+      else this.beginSiteEnter(interaction.site);
       return;
     }
     if (interaction.kind === 'armour' && interaction.armour) {
@@ -4064,6 +4284,7 @@ export class Game {
     // Clear dangling references before anything that belongs to the next
     // profile is loaded, including the cloud path where setUser()'s explicit
     // recoverOnFoot() never ran.
+    if (this.houseInteriors.inside) this.houseInteriors.exit();
     if (this.inside) this.interiors.exit();
     this.recoverOnFoot();
     this.player.resetActions();
@@ -4117,7 +4338,7 @@ export class Game {
     this.nitroBoostInput = 0;
     this.nitroCooldown = 0;
     this.carSpeed = 0;
-    this.gameClockMs = this.alwaysDay ? Game.daytimeMs(Date.now()) : Date.now();
+    this.gameClockMs = this.alwaysDay ? Game.daytimeMs(Date.now()) : Game.eveningMs(Date.now());
     this.maps.clearPin();
 
     // World state is not part of a save file, but it is still owned by the
@@ -4474,7 +4695,18 @@ export class Game {
     this.chutes = isFiniteNumber(data.chutes) ? Math.max(0, Math.floor(data.chutes)) : 0;
     if (isFiniteNumber(data.gameClockMs) && data.gameClockMs > 0) {
       this.gameClockMs = data.gameClockMs;
-      if (this.alwaysDay) this.gameClockMs = Game.daytimeMs(this.gameClockMs);
+      if (this.alwaysDay) {
+        this.gameClockMs = Game.daytimeMs(this.gameClockMs);
+      } else {
+        // Saves from the permanent-daytime era are pinned at 10:15 — lift
+        // them to golden hour so nightfall (and the street lights) arrive
+        // shortly after resuming instead of hours later.
+        const saved = new Date(this.gameClockMs);
+        const savedHour = saved.getHours() + saved.getMinutes() / 60;
+        if (savedHour >= 9.9 && savedHour <= 11.1) {
+          this.gameClockMs = Game.eveningMs(this.gameClockMs);
+        }
+      }
     }
 
     if (vehicleStatesValue && typeof vehicleStatesValue === 'object' && !Array.isArray(vehicleStatesValue)) {
@@ -5878,15 +6110,29 @@ export class Game {
       for (const collider of candidates) {
         if (!colliderOverlapsY(collider, minY, maxY)) continue;
         const obstacle = this.collision.obstacleAt(collider, position.y);
+        let obstacleYaw = 0;
+        let obstacleWidth = collider.maxX - collider.minX;
+        let obstacleDepth = collider.maxZ - collider.minZ;
+        if (collider.obb) {
+          obstacle.x = collider.obb.cx;
+          obstacle.z = collider.obb.cz;
+          // vehicleOverlap's width axis is [cos yaw, -sin yaw], so pick the
+          // yaw whose width axis IS the OBB's ux axis (hx measured along it).
+          // (atan2(ux, uz) instead would swap hx/hz and turn long thin wall
+          // chunks into thick perpendicular invisible bars beside houses.)
+          obstacleYaw = Math.atan2(-collider.obb.uz, collider.obb.ux);
+          obstacleWidth = collider.obb.hx * 2;
+          obstacleDepth = collider.obb.hz * 2;
+        }
         const overlap = vehicleOverlap(
           position,
           this.carYaw,
           car.width,
           car.length,
           obstacle,
-          0,
-          collider.maxX - collider.minX,
-          collider.maxZ - collider.minZ
+          obstacleYaw,
+          obstacleWidth,
+          obstacleDepth
         );
         if (!overlap) continue;
         position.x += overlap.normalX * (overlap.depth + 0.02);
@@ -6068,6 +6314,72 @@ export class Game {
     else nz += Math.sign(lz || 1) * pz;
     position.x = car.x + nx * cos + nz * sin;
     position.z = car.z - nx * sin + nz * cos;
+  }
+
+  /** Exhaust anchors for a rig: factory rigs carry modelled tips; bespoke
+   *  rigs (sedan/police cruiser/Azure GT) get a generic rear-low pair. */
+  private exhaustAnchorsFor(rig: VehicleRig): THREE.Object3D[] {
+    if (rig.exhaustAnchors && rig.exhaustAnchors.length) return rig.exhaustAnchors;
+    let cached = this.fallbackExhaustAnchors.get(rig);
+    if (cached) return cached;
+    const sx = rig.group.scale.x || 1;
+    const sy = rig.group.scale.y || 1;
+    const sz = rig.group.scale.z || 1;
+    cached = [-1, 1].map((s) => {
+      const anchor = new THREE.Object3D();
+      anchor.position.set((s * rig.width * 0.3) / sx, 0.3 / sy, (-rig.length * 0.5 - 0.08) / sz);
+      anchor.userData.smokeSize = 1;
+      anchor.userData.smokeDarkness = 0.3;
+      rig.group.add(anchor);
+      return anchor;
+    });
+    this.fallbackExhaustAnchors.set(rig, cached);
+    return cached;
+  }
+
+  private emitRigExhaust(rig: VehicleRig, rate: number, dt: number, strength: number): void {
+    const anchors = this.exhaustAnchorsFor(rig);
+    const yaw = rig.group.rotation.y;
+    this.exhaustBackward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    for (const anchor of anchors) {
+      this.exhaustSmoke.emitFromAnchor(anchor, this.exhaustBackward, rate / anchors.length, dt, {
+        sizeMul: typeof anchor.userData.smokeSize === 'number' ? anchor.userData.smokeSize : 1,
+        darkness: typeof anchor.userData.smokeDarkness === 'number' ? anchor.userData.smokeDarkness : 0.3,
+        up: anchor.userData.exhaustUp === true,
+        strength
+      });
+    }
+  }
+
+  /** Smoke from every running engine: the player's vehicle (idle puffs at
+   *  rest, harder bursts under acceleration), all traffic, police cruiser. */
+  private updateExhaustSmoke(dt: number): void {
+    if (this.mode === 'drive' && this.activeVehicle && !this.activeVehicle.wrecked) {
+      const speedAbs = Math.abs(this.carSpeed);
+      const accel = dt > 0 ? (speedAbs - this.exhaustPrevPlayerSpeed) / dt : 0;
+      const burst = accel > 2 ? Math.min(1, (accel - 2) / 6) : 0;
+      const rate = Math.min(42, 2.5 + speedAbs * 1.5 + burst * 14);
+      const strength = Math.min(1.4, 0.45 + speedAbs * 0.035 + burst * 0.7);
+      this.emitRigExhaust(this.activeVehicle, rate, dt, strength);
+    }
+    this.exhaustPrevPlayerSpeed = this.mode === 'drive' ? Math.abs(this.carSpeed) : 0;
+
+    for (const entry of this.traffic.list) {
+      const rig = (entry as { rig?: VehicleRig }).rig;
+      const speed = Math.abs((entry as { speed?: number }).speed ?? 0);
+      if (!rig || rig.wrecked || !rig.group.visible || speed < 0.3) continue;
+      const rate = Math.min(30, 3 + speed * 1.4);
+      this.emitRigExhaust(rig, rate, dt, Math.min(1.2, 0.4 + speed * 0.04));
+    }
+
+    const policeRig = this.police.carRig;
+    if (policeRig && !policeRig.wrecked) {
+      const speed = Math.abs(this.police.cruiserSpeed);
+      if (speed > 0.3) {
+        this.emitRigExhaust(policeRig, Math.min(30, 3 + speed * 1.4), dt, Math.min(1.2, 0.4 + speed * 0.04));
+      }
+    }
+    this.exhaustSmoke.update(dt);
   }
 
   private resolveTrafficCar(): void {
@@ -6384,6 +6696,37 @@ export class Game {
       queryCameraColliders: (ax, az, bx, bz, pad) =>
         this.collision.cameraCandidates(ax, az, bx, bz, pad)
     });
+    this.pullCameraInsideHouse();
+  }
+
+  /** House/hero interiors: pull the camera in front of interior walls so it
+   *  never ends up inside a wall or piece of furniture (the city camera
+   *  colliders are all at real-world coords, far from the interior stage). */
+  private pullCameraInsideHouse(): void {
+    const interior = this.houseInteriors?.interior;
+    if (!interior || !this.houseInteriors.inside) return;
+    const origin = this.houseInteriors.manager.origin;
+    const head = this.player.group.position.clone();
+    head.y += 1.45;
+    const toCam = this.camera.position.clone().sub(head);
+    const length = toCam.length();
+    if (length < 0.01) return;
+    toCam.divideScalar(length);
+    let best = 1;
+    for (const col of interior.colliders) {
+      const hit = rayVsBox(
+        head.x, head.y, head.z, toCam.x, toCam.y, toCam.z,
+        col.x0 + origin.x, col.x1 + origin.x,
+        col.y0 + origin.y, col.y1 + origin.y,
+        col.z0 + origin.z, col.z1 + origin.z
+      );
+      if (hit !== null && hit < best) best = hit;
+    }
+    if (best < 1) {
+      const pulled = Math.max(0.85, length * best * 0.92);
+      this.camera.position.copy(head).addScaledVector(toCam, pulled);
+      this.camera.lookAt(head.x, head.y - 0.15, head.z);
+    }
   }
 
   /* ------------------------------------------------------------- contracts */
@@ -6740,7 +7083,7 @@ export class Game {
 
     input.setControlMode('foot');
     // The contextual actions stay hidden until there is something to use.
-    input.setEnterVisible(Boolean(this.currentInteraction) || this.inside);
+    input.setEnterVisible(Boolean(this.currentInteraction) || this.inside || this.houseDoorPrompt);
     const vehicle = this.currentInteraction?.vehicle;
     input.setPassengerVisible(Boolean(vehicle?.access?.seats?.length));
   }

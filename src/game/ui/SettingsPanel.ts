@@ -208,7 +208,9 @@ export class SettingsPanel {
     return { email, password, username };
   }
 
-  private preserveCharacter(previous: UserProfile): UserProfile {
+  private preserveCharacter(previous: UserProfile | null): UserProfile {
+    const active = this.auth.getActiveUser();
+    if (!previous || !active) return active as UserProfile;
     return this.auth.updateCharacter({
       avatar: previous.avatar,
       gender: previous.gender,
@@ -225,7 +227,7 @@ export class SettingsPanel {
   private async signIn(): Promise<void> {
     const values = this.credentials();
     if (!values) return;
-    const previous = this.auth.getCurrentUser();
+    const previous = this.auth.getActiveUser();
     const result = await this.auth.loginWithFirebase(values.email, values.password);
     if (!result.success || !result.user) {
       this.setError(result.error ?? 'Sign-in failed.');
@@ -237,14 +239,14 @@ export class SettingsPanel {
   private async register(): Promise<void> {
     const values = this.credentials();
     if (!values) return;
-    const previous = this.auth.getCurrentUser();
+    const previous = this.auth.getActiveUser();
     const result = await this.auth.registerWithFirebase(
       values.email,
       values.password,
       values.username,
-      previous.avatar,
-      previous.gender,
-      previous.occupation
+      previous?.avatar ?? 'street-rebel',
+      previous?.gender ?? 'male',
+      previous?.occupation ?? 'Hustler'
     );
     if (!result.success || !result.user) {
       this.setError(result.error ?? 'Registration failed.');
@@ -254,7 +256,7 @@ export class SettingsPanel {
   }
 
   private async google(): Promise<void> {
-    const previous = this.auth.getCurrentUser();
+    const previous = this.auth.getActiveUser();
     const result = await this.auth.signInWithGoogle();
     if (!result.success || !result.user) {
       this.setError(result.error ?? 'Google sign-in failed.');
@@ -264,7 +266,8 @@ export class SettingsPanel {
   }
 
   private reconnect(): void {
-    this.finish(this.auth.getCurrentUser());
+    const user = this.auth.getActiveUser();
+    if (user) this.finish(user);
   }
 
   private async signOut(): Promise<void> {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CharacterColors, CharacterRig, HumanoidAnimator, createCharacter } from '../entities/CharacterModel';
+import { CharacterColors, CharacterRig, HumanoidAnimator } from '../entities/CharacterModel';
+import { createNpcCharacter } from '../entities/NpcCharacter';
 import { NPC_SKIN_TONES } from '../entities/CharacterSkin.ts';
 import { City } from '../world/City';
 import { CombatCallbacks, CombatHit } from '../systems/CombatTypes';
@@ -72,7 +73,7 @@ export class Thugs {
           chain: Math.random() < 0.3 ? 0xd8d2c2 : undefined
         };
         const female = Math.random() < 0.15;
-        const rig = createCharacter(colors, (1.78 + Math.random() * 0.12) * (female ? 0.94 : 1), {
+        const rig = createNpcCharacter(colors, (1.78 + Math.random() * 0.12) * (female ? 0.94 : 1), {
           build: 1.02 + Math.random() * 0.16,
           gender: female ? 'female' : 'male',
           bodyType: female ? 'athletic' : 'muscular',

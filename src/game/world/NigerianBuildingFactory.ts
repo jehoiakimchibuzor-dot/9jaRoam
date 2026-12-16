@@ -28,6 +28,7 @@
  *   scene.add(factory.finish());
  */
 import * as THREE from 'three';
+import { IS_ANDROID } from '../platform.ts';
 
 // ───────────────────────────── Public types ─────────────────────────────
 export interface RingPoint { x: number; z: number }
@@ -46,6 +47,19 @@ export interface BuildingInput {
 }
 export interface RoadSample { distance: number; major: boolean }
 export interface BuildingCollider { minX: number; maxX: number; minZ: number; maxZ: number; height: number }
+/** Front-door record for the on-demand interior system (HouseInteriorFactory). */
+export interface BuildingEntrance {
+  id: string;
+  /** Door point just outside the facade (world metres). */
+  x: number;
+  z: number;
+  /** Outward facade normal. */
+  nx: number;
+  nz: number;
+  width: number;
+  depth: number;
+  storeys: number;
+}
 export interface FactoryOptions {
   roadAt?: (x: number, z: number) => RoadSample;
   groundY?: number;
@@ -254,7 +268,11 @@ function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => 
   t.needsUpdate = true;
   return t;
 }
+let cachedDetailTextures: DetailTextures | null = null;
+
 function makeTextures(): DetailTextures {
+  // Shared across every tile factory: one canvas texture set for the city.
+  if (cachedDetailTextures) return cachedDetailTextures;
   const window = canvasTex(128, 128, (c) => {
     c.fillStyle = '#e0d4bc'; c.fillRect(0, 0, 128, 128);                // cream frame
     const g = c.createLinearGradient(0, 8, 0, 120);
@@ -301,7 +319,8 @@ function makeTextures(): DetailTextures {
     c.fillRect(0, 56, 128, 8);
     for (let x = 4; x < 128; x += 12) c.fillRect(x, 6, 4, 54);
   });
-  return { window, door, shutter, sign, rail };
+  cachedDetailTextures = { window, door, shutter, sign, rail };
+  return cachedDetailTextures;
 }
 
 // ───────────────────────────── The factory ─────────────────────────────
@@ -321,6 +340,8 @@ export class NigerianBuildingFactory {
   private rail = new Bucket();
 
   stats = { buildings: 0, instances: 0 };
+  /** Every front door built so far (for InteriorSystem). */
+  readonly entrances: BuildingEntrance[] = [];
 
   private readonly opts: FactoryOptions;
 
@@ -471,6 +492,26 @@ export class NigerianBuildingFactory {
         for (let c = 0; c < cols; c++) {
           const s = sAt(c);
           if (f === 0 && c === doorCol) {
+            // Record the front door for the interior system (just outside the facade).
+            {
+              let minT = Infinity, maxT = -Infinity, minN = Infinity, maxN = -Infinity;
+              for (const p of pts) {
+                const pt = p.x * e.t.x + p.z * e.t.z;
+                const pn = p.x * e.n.x + p.z * e.n.z;
+                minT = Math.min(minT, pt); maxT = Math.max(maxT, pt);
+                minN = Math.min(minN, pn); maxN = Math.max(maxN, pn);
+              }
+              this.entrances.push({
+                id: String(input.id),
+                x: e.mid.x + e.t.x * s + e.n.x * 0.6,
+                z: e.mid.z + e.t.z * s + e.n.z * 0.6,
+                nx: e.n.x,
+                nz: e.n.z,
+                width: maxT - minT,
+                depth: maxN - minN,
+                storeys
+              });
+            }
             // entrance: shadowy reveal + door + lintel (+ porch for houses)
             put(this.box, e, s, 1.42, 0.03, 1.7, 2.85, 0.1, REVEAL);
             const accentDoor = rnd() < 0.22;
@@ -517,8 +558,8 @@ export class NigerianBuildingFactory {
           put(this.box, e, 0, 3.15, 1.1, usable, 0.07, 1.15, awn, 0.34);
           put(this.sign, e, 0, 3.55, 0.1, usable, 0.55, 0.08, ACCENTS[Math.floor(rnd() * ACCENTS.length)].clone().lerp(CREAM, 0.55));
         }
-        // crenellated parapet (Hausa-style) on some buildings
-        if (rnd() < 0.4) {
+        // crenellated parapet (Hausa-style) on some buildings (skipped on Android perf)
+        if (!IS_ANDROID && rnd() < 0.4) {
           const count = Math.max(2, Math.floor(e.L / 1.4));
           for (let k = 0; k < count; k++) {
             put(this.box, e, -e.L / 2 + ((k + 0.5) * e.L) / count, H + PARAPET_H + 0.13, 0.0, 0.5, 0.26, 0.22, PARAPET);
@@ -614,7 +655,7 @@ export class NigerianBuildingFactory {
 
     const tx = makeTextures();
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 14);
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, IS_ANDROID ? 8 : 14);
     const plain = new THREE.MeshLambertMaterial();
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, b: Bucket, name: string) => {
       if (b.n === 0) return;
@@ -623,7 +664,33 @@ export class NigerianBuildingFactory {
       (mesh.instanceMatrix.array as Float32Array).set(b.m);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(b.c), 3);
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.frustumCulled = false; // whole district is small; avoids stale per-instance bounds
+      // Per-tile factories (see SabonGariCity) make frustum culling safe and
+      // effective: bound the instance set from its own translations.
+      {
+        const arr = b.m;
+        let cx = 0;
+        let cy = 0;
+        let cz = 0;
+        for (let i = 0; i < b.n; i += 1) {
+          cx += arr[i * 16 + 12];
+          cy += arr[i * 16 + 13];
+          cz += arr[i * 16 + 14];
+        }
+        if (b.n > 0) {
+          cx /= b.n;
+          cy /= b.n;
+          cz /= b.n;
+          let radius = 0;
+          for (let i = 0; i < b.n; i += 1) {
+            const dx = arr[i * 16 + 12] - cx;
+            const dy = arr[i * 16 + 13] - cy;
+            const dz = arr[i * 16 + 14] - cz;
+            radius = Math.max(radius, Math.hypot(dx, dy, dz));
+          }
+          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), radius + 3);
+        }
+      }
+      mesh.frustumCulled = true;
       group.add(mesh);
       this.stats.instances += b.n;
     };

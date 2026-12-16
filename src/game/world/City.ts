@@ -14,7 +14,20 @@ import {
 let activeRoadNetwork: RoadNetwork | null = null;
 
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { IS_ANDROID } from '../platform';
+import { IS_ANDROID } from '../platform.ts';
+import type { BuildingEntrance } from './NigerianBuildingFactory.ts';
+
+export interface ColliderObb {
+  cx: number;
+  cz: number;
+  /** Half-extent along local X axis. */
+  hx: number;
+  /** Half-extent along local Z axis. */
+  hz: number;
+  /** Local X axis in world XZ (unit vector). */
+  ux: number;
+  uz: number;
+}
 
 export interface Collider {
   minX: number;
@@ -24,6 +37,9 @@ export interface Collider {
   /** Optional height band. Colliders without these stay vertically infinite. */
   minY?: number;
   maxY?: number;
+  /** Oriented box (rotated footprint). When present, collision uses the OBB
+   *  and the AABB fields only bound the spatial-grid envelope. */
+  obb?: ColliderObb;
 }
 
 export type SiteKind =
@@ -191,6 +207,8 @@ export interface AirportGate {
 
 export interface City {
   worldType?: 'kano' | 'sabon-gari';
+  /** Front doors recorded by the building factory (for house interiors). */
+  entrances?: BuildingEntrance[];
   group: THREE.Group;
   colliders: Collider[];
   buildings: Collider[];
@@ -239,8 +257,10 @@ export interface City {
     referenceY?: number,
     layer?: RoadLayer
   ): number | null;
-  /** Animates water, boats and river traffic. */
-  update(dt: number): void;
+  /** Animates water, boats, river traffic and (Sabon Gari) house gates.
+   *  `focus` is the player's current position (vehicle position while
+   *  driving) so proximity-driven city props can react locally. */
+  update(dt: number, focus?: THREE.Vector3 | null): void;
   /** Turns the city's window lights and rooftop beacons on at night. */
   setNightMode(enabled: boolean): void;
   isRoad(x: number, z: number): boolean;
@@ -1504,19 +1524,29 @@ function getRazorWireMaterial(): THREE.MeshStandardMaterial {
 class PerimeterCoilCurve extends THREE.Curve<THREE.Vector3> {
   private readonly vx: number[];
   private readonly vz: number[];
+  private readonly cx: number;
+  private readonly cz: number;
+  private readonly baseY: number;
+  private readonly coilRadius: number;
+  private readonly loops: number;
 
   constructor(
-    private readonly cx: number,
-    private readonly cz: number,
+    cx: number,
+    cz: number,
     radius: number,
-    private readonly baseY: number,
-    private readonly coilRadius: number,
-    private readonly loops: number,
+    baseY: number,
+    coilRadius: number,
+    loops: number,
     segments: number,
     startAngle = 0,
     angleSpan = Math.PI * 2
   ) {
     super();
+    this.cx = cx;
+    this.cz = cz;
+    this.baseY = baseY;
+    this.coilRadius = coilRadius;
+    this.loops = loops;
     this.vx = [];
     this.vz = [];
     for (let i = 0; i <= segments; i += 1) {

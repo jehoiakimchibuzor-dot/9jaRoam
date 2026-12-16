@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CharacterRig, createCharacter } from './CharacterModel';
+import { CharacterRig } from './CharacterModel';
+import { createNpcCharacter } from './NpcCharacter';
 import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import { City, ServiceSpot } from '../world/City';
 
@@ -39,7 +40,7 @@ export class StreetPeople {
       : [city.crossZs[3], city.crossZs[4], city.crossZs[5], city.crossZs[1]];
     for (let i = 0; i < junctionZs.length; i += 1) {
       const z = junctionZs[i];
-      const rig = createCharacter(
+      const rig = createNpcCharacter(
         { skin: NPC_SKIN_TONES[i % NPC_SKIN_TONES.length], shirt: 0xf1f0e8, pants: 0x1b1d22, shoes: 0x121316, accent: 0xe8e24a },
         1.84,
         {
@@ -71,7 +72,7 @@ export class StreetPeople {
     for (let i = 0; i < city.posStands.length; i += 1) {
       const spot = city.posStands[i];
       const side = Math.sign(spot.x) || 1;
-      const rig = createCharacter(
+      const rig = createNpcCharacter(
         {
           skin: NPC_SKIN_TONES[(i * 3 + 2) % NPC_SKIN_TONES.length],
           shirt: [0x2f6fa8, 0x2f7f5b, 0xc94b33][i % 3],

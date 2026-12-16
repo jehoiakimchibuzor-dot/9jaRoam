@@ -512,6 +512,10 @@ export class RealisticCharacter extends THREE.Group {
   private faceTex: THREE.CanvasTexture | null = null;
   private phase = 0;
   private t = 0;
+  /** 'sit' = car/bus/truck/keke seat, 'ride' = motorcycle, 'none' = walking/idle animation */
+  pose: 'none' | 'sit' | 'ride' = 'none';
+  /** -1..1 steering input, used to turn the torso while seated */
+  driveSteer = 0;
 
   constructor(options: Partial<CharacterOptions> = {}) {
     super();
@@ -830,8 +834,27 @@ export class RealisticCharacter extends THREE.Group {
    * @param dt     frame delta in seconds
    * @param speed  current ground speed in m/s (0 = idle, ~1.5 walk, ~5 run)
    */
+  /** World-scale height of the hip joint above the model origin (for seating the character on an anchor). */
+  get hipHeight(): number { return HIPS_Y * this.scale.y; }
+
+  private applyPose(): void {
+    const b = this.bones;
+    const ride = this.pose === 'ride';
+    for (const bone of b) bone.rotation.set(0, 0, 0);
+    b[B.hips].position.y = HIPS_Y;
+    for (const sd of [B.legL, B.legR]) b[sd].rotation.x = ride ? -0.95 : -1.45;
+    for (const sd of [B.shinL, B.shinR]) b[sd].rotation.x = ride ? 1.3 : 1.5;
+    if (ride) { b[B.legL].rotation.z = -0.12; b[B.legR].rotation.z = 0.12; }
+    for (const sd of [B.armL, B.armR]) b[sd].rotation.x = ride ? -1.25 : -1.15;
+    for (const sd of [B.foreL, B.foreR]) b[sd].rotation.x = ride ? -0.3 : -0.5;
+    b[B.spine].rotation.x = ride ? 0.28 : -0.05;
+    b[B.head].rotation.x = ride ? -0.25 : 0;
+    b[B.chest].rotation.y = -this.driveSteer * (ride ? 0.08 : 0.16);
+  }
+
   update(dt: number, speed: number): void {
     if (this.bones.length === 0) return;
+    if (this.pose !== 'none') { this.applyPose(); return; }
     // External gameplay poses (crouch, punch, riding, freefall, …) write bone
     // rotations after this update each frame. Reset every bone first so the
     // channels this locomotion pass does not drive (arm/leg Z splay, hip

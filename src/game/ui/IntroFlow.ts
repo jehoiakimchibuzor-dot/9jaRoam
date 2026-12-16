@@ -74,7 +74,7 @@ export class IntroFlow {
     this.splashEl?.classList.add('is-hidden');
     document.body.classList.remove('splash-active');
 
-    if (restored && !restored.isGuest && this.authService.hasCompletedPersona()) {
+    if (restored && this.authService.hasCompletedPersona()) {
       this.complete(restored);
       return;
     }
@@ -333,6 +333,12 @@ export class IntroFlow {
       }
       await handleGoogle();
     });
+
+    const btnGuest = document.getElementById('btn-guest');
+    btnGuest?.addEventListener('click', () => {
+      clearError();
+      this.complete(this.authService.continueAsGuest());
+    });
   }
 
   private showCharacterScreen(user: UserProfile): void {
@@ -477,18 +483,12 @@ export class IntroFlow {
   }
 
   private complete(user: UserProfile): void {
-    if (user.isGuest) {
-      console.error('Refusing to start gameplay without an authenticated account.');
-      this.charEl?.classList.remove('is-active');
-      this.charEl?.classList.add('is-hidden');
-      this.showAuthScreen();
-      return;
-    }
-
     this.characterPreview?.stop();
     this.characterPreview = null;
     this.charEl?.classList.remove('is-active');
     this.charEl?.classList.add('is-hidden');
+    this.authEl?.classList.remove('is-active');
+    this.authEl?.classList.add('is-hidden');
     this.onComplete(user);
   }
 }

@@ -127,10 +127,14 @@ export class AuthService {
   }
 
   private saveSession(): void {
-    if (this.currentUser) {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(this.currentUser));
-    } else {
-      localStorage.removeItem(SESSION_KEY);
+    try {
+      if (this.currentUser) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(this.currentUser));
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch {
+      // Storage may be unavailable/full; the in-memory session still works.
     }
   }
 
@@ -166,9 +170,8 @@ export class AuthService {
 
     this.currentUser = saved;
     if (saved.isGuest) {
-      localStorage.removeItem(SESSION_KEY);
-      this.currentUser = null;
-      return null;
+      // Guest sessions persist on this device (local saves only, no cloud).
+      return saved;
     }
 
     const state = await waitForFirebaseUser(3500);
@@ -214,6 +217,37 @@ export class AuthService {
       throw new Error('An authenticated account is required.');
     }
     return this.currentUser;
+  }
+
+  /** Active session user including guests; null when signed out entirely. */
+  getActiveUser(): UserProfile | null {
+    if (!this.currentUser) this.loadSession();
+    return this.currentUser && isValidUserProfile(this.currentUser) ? this.currentUser : null;
+  }
+
+  /** Start immediately as a guest on this device: local saves only, no
+   *  cloud sync or multiplayer. The guest can sign in later from Settings. */
+  continueAsGuest(): UserProfile {
+    const existing = this.getStoredUser();
+    if (existing?.isGuest) {
+      this.currentUser = existing;
+      this.markPersonaComplete();
+      return existing;
+    }
+    const guest: UserProfile = {
+      id: `guest-${Math.random().toString(36).slice(2, 10)}`,
+      username: 'Guest Player',
+      isGuest: true,
+      avatar: 'street-rebel',
+      gender: 'male',
+      occupation: 'Hustler',
+      joinedAt: new Date().toISOString(),
+      stats: { cash: 250, bank: 2000, missionsCompleted: 0, playTimeMinutes: 0 }
+    };
+    this.currentUser = guest;
+    this.saveSession();
+    this.markPersonaComplete();
+    return guest;
   }
 
   /* ── Firebase Authentication ───────────────────────────────── */
@@ -412,7 +446,7 @@ export class AuthService {
   updateCharacter(
     updates: Partial<Pick<UserProfile, 'username' | 'avatar' | 'gender' | 'occupation'>>
   ): UserProfile {
-    if (!this.currentUser || this.currentUser.isGuest) {
+    if (!this.currentUser) {
       throw new Error('An authenticated account is required.');
     }
 
@@ -423,7 +457,7 @@ export class AuthService {
   }
 
   updateAppearance(appearance?: PlayerAppearance): UserProfile {
-    if (!this.currentUser || this.currentUser.isGuest) {
+    if (!this.currentUser) {
       throw new Error('An authenticated account is required.');
     }
 

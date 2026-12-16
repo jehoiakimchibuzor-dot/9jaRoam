@@ -1,8 +1,9 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildLoftGeometryData, type LoftStation } from './LoftGeometry.ts';
 import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import { mergeDirectMeshes, mergeDriverGroup, mergeVehicleShell } from './MeshMerge.ts';
+import { createPlateTexture, createVehicle as createFactoryVehicle, nextPlateText } from './VehicleFactory.ts';
 
 export interface VehicleAccess {
   label: string;
@@ -57,6 +58,10 @@ export interface VehicleRig {
   landingGear?: THREE.Group[];
   /** 0 = gear down, 1 = gear fully stowed. */
   gearRetract?: number;
+  /** Factory-vehicle animation hook: (dt, signedSpeed, steer with +1 = left). */
+  onFrame?: (dt: number, speed: number, steer: number) => void;
+  /** Exhaust tip anchors (world via getWorldPosition) for the smoke system. */
+  exhaustAnchors?: THREE.Object3D[];
 }
 
 /** Bikes need their own classification once they are scaled up past 2.5 m. */
@@ -128,7 +133,7 @@ function mat(color: number, roughness = 0.7, metalness = 0.05): THREE.MeshStanda
 
 const paintMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
-/** Glossy clear-coated body paint — merged into CAR_PAINT_MATERIAL later. */
+/** Glossy clear-coated body paint â€” merged into CAR_PAINT_MATERIAL later. */
 function paintMat(color: number): THREE.MeshStandardMaterial {
   let material = paintMaterials.get(color);
   if (!material) {
@@ -141,7 +146,7 @@ function paintMat(color: number): THREE.MeshStandardMaterial {
 
 const chromeMaterials = new Map<string, THREE.MeshStandardMaterial>();
 
-/** Polished brightwork — merged into CAR_TRIM_MATERIAL later. */
+/** Polished brightwork â€” merged into CAR_TRIM_MATERIAL later. */
 function chromeMat(color = 0xd7dade, roughness = 0.16): THREE.MeshStandardMaterial {
   const key = `${color}:${roughness}`;
   let material = chromeMaterials.get(key);
@@ -690,6 +695,12 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
     rig.centerOfMassY *= heightFactor;
     if (rig.access) rig.access.cameraHeight *= heightFactor;
   }
+  addVehicleLighting(rig);
+  addLicensePlates(rig);
+  return rig;
+}
+
+function addVehicleLighting(rig: VehicleRig): void {
 
   // Headlights are two real spotlights aimed down at the tarmac. There is
   // deliberately no additive cone mesh: a glowing volume above the bonnet
@@ -766,7 +777,27 @@ function finishVehicle(rig: VehicleRig): VehicleRig {
   boostFlames.visible = false;
   rig.group.add(boostFlames);
   rig.group.userData.boostFlames = boostFlames;
-  return rig;
+}
+
+/** Textured Nigerian plates (front + rear) with a unique registration per rig. */
+function addLicensePlates(rig: VehicleRig): void {
+  if (rig.kind === 'plane' || rig.kind === 'helicopter') return;
+  const texture = createPlateTexture(nextPlateText());
+  if (!texture) return;
+  const material = new THREE.MeshLambertMaterial({ map: texture });
+  const plateWidth = Math.min(0.62, Math.max(0.3, rig.width * 0.32));
+  const plateHeight = plateWidth * 0.28;
+  const addPlate = (z: number, rotY: number, name: string): void => {
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(plateWidth, plateHeight), material);
+    plate.name = name;
+    plate.position.set(0, 0.55, z);
+    plate.rotation.y = rotY;
+    rig.group.add(plate);
+  };
+  if (rig.kind !== 'bike') {
+    addPlate(rig.length / 2 + 0.04, 0, 'license-plate-front');
+  }
+  addPlate(-rig.length / 2 - 0.04, Math.PI, 'license-plate-rear');
 }
 
 export function setVehicleNightLighting(
@@ -774,6 +805,8 @@ export function setVehicleNightLighting(
   enabled: boolean,
   illuminateRoad = false
 ): void {
+  const factoryVehicle = rig.group.userData.factoryVehicle as FactoryVehicle | undefined;
+  factoryVehicle?.setHeadlights(enabled);
   const spots = rig.group.userData.headlightSpots as THREE.Group | undefined;
   if (spots) spots.visible = enabled && illuminateRoad;
   // Traffic cars get a cheap painted beam instead of two extra spotlights, so
@@ -946,131 +979,101 @@ function addCabinPassengers(rig: VehicleRig, positions: THREE.Vector3[]): void {
   rig.group.userData.passengers = passengers;
 }
 
-export function createDanfo(color = 0xd08a25): VehicleRig {
-  const group = new THREE.Group();
-  const dark = 0x1b1d20;
-  const glass = glassMat(0x4a7fae);
-  const wheelRadius = 0.44;
-  const length = 7;
+/* â”€â”€ VehicleFactory adapter â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+ * The procedural VehicleFactory models (sports/jeep/truck/bus/keke/okada)
+ * are dressed up as legacy VehicleRigs: boarding seats, labels, scaling and
+ * night lighting stay exactly as tuned for the old models, while wheel spin,
+ * steering, body pitch/roll/lean and brake lights run through the factory's
+ * own update() via the rig's onFrame hook. */
+type FactoryVehicle = ReturnType<typeof createFactoryVehicle>;
 
-  rbox(group, 2.4, 0.5, length - 0.1, 0.12, 0x1a1b1e, 0, 0.42, 0, 0.95);
-  rbox(group, 2.4, 0.62, length, 0.18, color, 0, 1.0, 0, 0.72);
-  rbox(group, 2.4, 0.12, length, 0.18, color, 0, 2.1, 0, 0.72);
-  rbox(group, 2.36, 0.45, length - 0.5, 0.14, color, 0, 2.32, -0.2, 0.72);
+function hexOf(color: number): string {
+  return `#${(color >>> 0).toString(16).padStart(6, '0')}`;
+}
 
-  box(group, 2.42, 0.09, length - 0.15, dark, 0, 1.28, 0, 0.85);
-  box(group, 2.43, 0.06, length - 0.15, 0x9a7218, 0, 1.12, 0, 0.8);
+function cloneAccess(access: VehicleAccess): VehicleAccess {
+  return {
+    label: access.label,
+    entry: access.entry.clone(),
+    seat: access.seat.clone(),
+    interactionRange: access.interactionRange,
+    cameraHeight: access.cameraHeight,
+    passengerEntry: access.passengerEntry?.clone(),
+    passengerLabel: access.passengerLabel,
+    seats: access.seats?.map((seat) => seat.clone())
+  };
+}
 
-  const wind = rbox(group, 2.12, 0.85, 0.07, 0.02, 0x4a7fae, 0, 1.78, 3.32, 0.24);
-  wind.rotation.x = -0.5;
-  wind.material = glass;
-  rbox(group, 2.1, 0.6, 0.06, 0.02, 0x4a7fae, 0, 1.42, 3.48, 0.24).material = glass;
-  box(group, 0.12, 0.95, 0.3, color, -1.08, 1.76, 3.2);
-  box(group, 0.12, 0.95, 0.3, color, 1.08, 1.76, 3.2);
+interface FactoryRigOptions {
+  access: VehicleAccess;
+  kind?: VehicleRig['kind'];
+  maxSpeed?: number;
+  scaleFactor: number;
+  tallHeight?: boolean;
+  driverPosition: THREE.Vector3;
+  bikeDriver?: boolean;
+  /** Exhaust puff size multiplier (diesels/trucks smoke bigger and darker). */
+  smokeSize?: number;
+  /** Smoke darkness 0 (pale petrol) .. 1 (black diesel). */
+  smokeDarkness?: number;
+  /** Exhaust exits upward (truck stack) instead of backward. */
+  exhaustUp?: boolean;
+}
 
-  for (const side of [-1, 1]) {
-    rbox(group, 0.06, 0.62, 1.7, 0.02, 0x4a7fae, side * 1.21, 1.75, 0.5, 0.22).material = glass;
-    rbox(group, 0.06, 0.62, 1.5, 0.02, 0x4a7fae, side * 1.21, 1.75, -1.4, 0.22).material = glass;
-    rbox(group, 0.06, 0.62, 1.1, 0.02, 0x4a7fae, side * 1.21, 1.75, -2.7, 0.22).material = glass;
-    box(group, 0.07, 0.65, 0.1, dark, side * 1.22, 1.73, 1.48);
-    box(group, 0.07, 0.65, 0.1, dark, side * 1.22, 1.73, 1.42);
-    box(group, 0.07, 0.65, 0.1, dark, side * 1.22, 1.73, -0.5);
-    box(group, 0.07, 0.65, 0.1, dark, side * 1.22, 1.73, -2.1);
-    box(group, 0.12, 0.8, 0.12, color, side * 1.16, 1.72, 3.4);
-    box(group, 0.12, 0.8, 0.12, color, side * 1.16, 1.72, -3.4);
-  }
-
-  rbox(group, 2.14, 0.55, 0.07, 0.02, 0x4a7fae, 0, 1.72, -3.46, 0.22).material = glass;
-  box(group, 2.2, 0.5, 0.06, color, 0, 1.5, -3.48);
-  box(group, 2.24, 0.08, 0.09, dark, 0, 1.74, -3.5);
-  box(group, 0.03, 0.8, 0.04, dark, -0.72, 1.62, -3.52);
-  box(group, 0.03, 0.8, 0.04, dark, 0.72, 1.62, -3.52);
-  box(group, 0.56, 0.13, 0.04, 0xf1efe6, 0, 1.02, -3.53);
-
-  rbox(group, 2.3, 0.16, 0.22, 0.05, dark, 0, 0.52, length / 2 - 0.05, 0.9);
-  rbox(group, 2.3, 0.16, 0.22, 0.05, dark, 0, 0.52, -length / 2 + 0.05, 0.9);
-
-  box(group, 1.7, 0.3, 0.12, dark, 0, 1.05, 3.51);
-  for (const dx of [-0.55, 0, 0.55]) {
-    box(group, 0.08, 0.26, 0.08, dark, dx, 1.2, 3.52);
-  }
-  const hl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), glowMat(0xfdf8e8, 0xfff3c0, 1.4));
-  hl.position.set(-0.78, 1.28, 3.5);
-  hl.scale.set(1, 0.72, 0.5);
-  group.add(hl);
-  const hl2 = hl.clone();
-  hl2.position.x = 0.78;
-  group.add(hl2);
-
-  emissive(group, 0.3, 0.18, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, -0.8, 1.1, -3.52);
-  emissive(group, 0.3, 0.18, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, 0.8, 1.1, -3.52);
-
-  for (const side of [-1, 1]) {
-    box(group, 0.07, 0.1, 0.24, dark, side * 1.3, 1.95, 2.75);
-    box(group, 0.16, 0.08, 0.06, 0x2a2c30, side * 1.4, 1.95, 2.65);
-  }
-
-  const interior = new THREE.Group();
-  group.add(interior);
-  box(interior, 2.1, 0.08, length - 0.4, 0x555048, 0, 0.72, 0);
-  box(interior, 1.9, 0.5, 0.55, 0x3a352c, 0, 1.0, -0.6);
-  box(interior, 1.9, 0.5, 0.55, 0x3a352c, 0, 1.0, -1.8);
-  box(interior, 1.9, 0.45, 0.5, 0x3a352c, 0, 0.98, -2.9);
-  box(interior, 1.9, 0.5, 0.5, 0x2e2b25, 0, 1.0, 0.5);
-  box(interior, 2.0, 0.36, 0.4, 0x1e1f22, 0, 1.28, 2.7);
-  box(interior, 1.8, 0.06, 0.3, 0x33363a, 0, 1.5, 2.55);
-
-  const steering = new THREE.Mesh(
-    new THREE.TorusGeometry(0.17, 0.028, 8, 18),
-    mat(0x17181b, 0.6)
-  );
-  steering.position.set(0.68, 1.45, 2.42);
-  steering.rotation.x = -0.55;
-  interior.add(steering);
-  box(interior, 0.06, 0.28, 0.06, 0x2a2c30, 0.68, 1.3, 2.5);
-
-  const driver = buildDriver();
-  driver.position.set(0.68, 1.0, 1.55);
-  interior.add(driver);
-
-  const doorPivot = new THREE.Group();
-  doorPivot.position.set(1.21, 1.5, 2.5);
-  group.add(doorPivot);
-  rbox(doorPivot, 0.07, 0.55, 1.3, 0.03, color, 0, -0.35, -0.65);
-  rbox(doorPivot, 0.07, 0.6, 1.26, 0.02, 0x4a7fae, 0, 0.28, -0.65, 0.22).material = glass;
-  box(doorPivot, 0.08, 0.07, 1.3, dark, 0, 0.0, -0.65);
-  box(doorPivot, 0.09, 0.08, 0.24, dark, 0.02, -0.05, -1.1);
-  doorPivot.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-
-  const wheels = addWheels(
-    group,
-    wheelRadius,
-    [
-      [-1.24, 2.15, true],
-      [1.24, 2.15, true],
-      [-1.24, -2.15, false],
-      [1.24, -2.15, false]
-    ],
-    0.32
-  );
-
-  const rig = finishVehicle({
-    group,
-    steerPivots: wheels.steerPivots,
-    spinners: wheels.spinners,
-    wheelRadius,
-    length,
-    width: 2.4,
-    centerOfMassY: 0.85,
-    doorPivot,
+function rigFromFactory(vehicle: FactoryVehicle, opts: FactoryRigOptions): VehicleRig {
+  const driver = buildDriver(undefined, opts.bikeDriver);
+  if (opts.bikeDriver) driver.visible = true;
+  driver.position.copy(opts.driverPosition);
+  vehicle.chassis.add(driver);
+  mergeDriverGroup(driver);
+  let previousSpeed = 0;
+  const rig: VehicleRig = {
+    group: vehicle.object,
+    steerPivots: [],
+    spinners: [],
+    wheelRadius: vehicle.dims.wheelRadius,
+    length: vehicle.dims.length,
+    width: vehicle.dims.width,
+    centerOfMassY: vehicle.collider.center.y,
     driver,
-    steeringWheel: steering,
-    doorOpen: false,
+    access: cloneAccess(opts.access),
+    kind: opts.kind,
+    maxSpeed: opts.maxSpeed,
+    onFrame: (dt, speed, steer) => {
+      vehicle.update(dt, speed, steer);
+      vehicle.setBraking(speed > 0.2 && previousSpeed - speed > 1.2);
+      previousSpeed = speed;
+    }
+  };
+  rig.group.userData.factoryVehicle = vehicle;
+  const exhaustAnchors = (vehicle.anchors.exhausts ?? []).map((point) => {
+    const anchor = new THREE.Object3D();
+    anchor.position.copy(point);
+    anchor.userData.smokeSize = opts.smokeSize ?? 1;
+    anchor.userData.smokeDarkness = opts.smokeDarkness ?? 0.25;
+    anchor.userData.exhaustUp = opts.exhaustUp ?? false;
+    vehicle.chassis.add(anchor);
+    return anchor;
+  });
+  if (exhaustAnchors.length) rig.exhaustAnchors = exhaustAnchors;
+  ensureVehicleHealth(rig);
+  scaleVehicle(rig, opts.scaleFactor);
+  if (opts.tallHeight) {
+    rig.group.scale.y *= 1.22;
+    rig.centerOfMassY *= 1.22;
+    if (rig.access) rig.access.cameraHeight *= 1.22;
+  }
+  addVehicleLighting(rig);
+  return rig;
+}
+
+export function createDanfo(color = 0xd08a25): VehicleRig {
+  const vehicle = createFactoryVehicle('bus', { paint: hexOf(color), variant: 'danfo' });
+  const rig = rigFromFactory(vehicle, {
+    scaleFactor: 1.14,
+    smokeSize: 1.35,
+    smokeDarkness: 0.65,
+    driverPosition: new THREE.Vector3(0.68, 1.0, 1.55),
     access: {
       label: 'DANFO',
       entry: new THREE.Vector3(1.72, 0, 1.35),
@@ -1244,54 +1247,12 @@ export function createLuxuryCar(color = 0x15191f): VehicleRig {
 }
 
 export function createKeke(): VehicleRig {
-  const group = new THREE.Group();
-  const yellow = 0xefc12c;
-  const dark = 0x1a1b1e;
-  const glass = glassMat(0x4a7fae);
-  const wheelRadius = 0.28;
-
-  rbox(group, 1.25, 0.55, 2.2, 0.12, yellow, 0, 0.6, -0.15, 0.72);
-  rbox(group, 1.18, 0.45, 1.7, 0.1, dark, 0, 0.9, -0.35, 0.8);
-  rbox(group, 1.3, 0.12, 2.1, 0.05, yellow, 0, 1.38, -0.2, 0.72);
-  rbox(group, 1.16, 0.1, 1.6, 0.04, dark, 0, 1.44, -0.25, 0.85);
-  rbox(group, 0.9, 0.5, 0.55, 0.1, yellow, 0, 0.75, 0.95, 0.72);
-  rbox(group, 0.84, 0.38, 0.06, 0.02, 0x4a7fae, 0, 1.08, 1.2, 0.22).material = glass;
-  box(group, 0.92, 0.1, 0.5, dark, 0, 1.0, 0.92);
-  box(group, 1.28, 0.1, 0.5, dark, 0, 0.44, 0.5);
-  for (const side of [-1, 1]) {
-    box(group, 0.06, 0.32, 0.6, dark, side * 0.64, 1.14, -0.2);
-  }
-
-  const hl = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), glowMat(0xfdf8e8, 0xfff3c0, 1.5));
-  hl.position.set(0, 0.8, 1.24);
-  group.add(hl);
-  emissive(group, 0.14, 0.09, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, -0.42, 0.66, -1.24);
-  emissive(group, 0.14, 0.09, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, 0.42, 0.66, -1.24);
-
-  const driver = buildDriver();
-  driver.position.set(0, 0.55, 0.6);
-  group.add(driver);
-
-  const wheels = addWheels(
-    group,
-    wheelRadius,
-    [
-      [0, 0.95, true],
-      [-0.56, -0.8, false],
-      [0.56, -0.8, false]
-    ],
-    0.18
-  );
-
-  return finishVehicle({
-    group,
-    steerPivots: wheels.steerPivots,
-    spinners: wheels.spinners,
-    wheelRadius,
-    length: 2.55,
-    width: 1.28,
-    centerOfMassY: 0.55,
-    driver,
+  const vehicle = createFactoryVehicle('tricycle');
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.25,
+    smokeSize: 1.2,
+    smokeDarkness: 0.5,
+    driverPosition: new THREE.Vector3(0, 0.74, 0.42),
     access: {
       label: 'KEKE',
       entry: new THREE.Vector3(-1.08, 0, 0.05),
@@ -1309,77 +1270,15 @@ export function createKeke(): VehicleRig {
 }
 
 export function createBike(color = 0xc23b2e): VehicleRig {
-  const group = new THREE.Group();
-  const dark = 0x1b1d20;
-  const wheelRadius = 0.3;
-  const length = 1.9;
-
-  rbox(group, 0.24, 0.27, 1.08, 0.08, color, 0, 0.74, 0.02, 0.38);
-  rbox(group, 0.4, 0.34, 0.62, 0.12, color, 0, 0.91, 0.06, 0.32);
-  rbox(group, 0.32, 0.2, 0.5, 0.08, 0x272b30, 0, 0.5, -0.02, 0.9);
-  for (const side of [-1, 1]) {
-    const engine = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.13, 0.15, 0.2, 12),
-      mat(0x858b90, 0.45, 0.55)
-    );
-    engine.rotation.z = Math.PI / 2;
-    engine.position.set(side * 0.1, 0.52, -0.04);
-    group.add(engine);
-    box(group, 0.035, 0.025, 0.38, 0xaeb4b9, side * 0.19, 0.54, -0.04, 0.45);
-    box(group, 0.08, 0.08, 0.54, 0x8c9298, side * 0.23, 0.4, -0.55, 0.45);
-    const rotor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.19, 0.025, 20),
-      mat(0xb9c0c6, 0.45, 0.5)
-    );
-    rotor.rotation.z = Math.PI / 2;
-    rotor.position.set(side * 0.08, wheelRadius, 0.62);
-    group.add(rotor);
-  }
-  // Rear saddle. A full-body rider sits here, so it runs forward under the tank.
-  rbox(group, 0.36, 0.13, 0.66, 0.05, 0x141519, 0, 0.94, -0.38, 0.9);
-  rbox(group, 0.28, 0.16, 0.34, 0.05, color, 0, 0.86, -0.76, 0.5);
-
-  // Short wheelbase and the bars set back over the tank so a full-size rider
-  // can actually wrap their hands around the grips without stretching.
-  const fork = box(group, 0.07, 0.68, 0.07, 0x9aa0a6, 0, 0.64, 0.24, 0.4);
-  fork.rotation.x = 0.3;
-  box(group, 0.56, 0.05, 0.05, dark, 0, 1.06, 0.13);
-  box(group, 0.05, 0.2, 0.05, dark, 0, 0.98, 0.13);
-  rbox(group, 0.24, 0.16, 0.1, 0.04, 0xfdf8e8, 0, 0.92, 0.56, 0.9).material = glowMat(0xfdf8e8, 0xfff3c0, 1.3);
-  emissive(group, 0.16, 0.1, 0.05, 0x8c1f1f, 0xff2a1a, 1.2, 0, 0.76, -0.9);
-
-  const wheels = addWheels(
-    group,
-    wheelRadius,
-    [
-      [0, 0.62, true],
-      [0, -0.62, false]
-    ],
-    0.12
-  );
-
-  // Wide, raised pegs line up with the boots of a full-body seated rider.
-  for (const side of [-1, 1]) {
-    box(group, 0.05, 0.05, 0.2, dark, side * 0.26, 0.62, 0.01);
-    box(group, 0.16, 0.04, 0.04, 0x6f747a, side * 0.33, 0.62, 0.01);
-  }
-
-  const rider = buildDriver(0x263e52, true);
-  rider.position.set(0, 0.78, -0.38);
-  rider.visible = true;
-  group.add(rider);
-
-  return finishVehicle({
-    group,
-    steerPivots: wheels.steerPivots,
-    spinners: wheels.spinners,
-    wheelRadius,
-    length,
-    width: 0.62,
-    centerOfMassY: 0.6,
+  const vehicle = createFactoryVehicle('motorcycle', { paint: hexOf(color), variant: 'okada' });
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.5,
+    smokeSize: 0.7,
+    smokeDarkness: 0.35,
     kind: 'bike',
-    driver: rider,
     maxSpeed: 27,
+    bikeDriver: true,
+    driverPosition: new THREE.Vector3(0, 0.78, -0.38),
     access: {
       label: 'OKADA',
       entry: new THREE.Vector3(-0.95, 0, 0),
@@ -1396,82 +1295,17 @@ export function createBike(color = 0xc23b2e): VehicleRig {
   });
 }
 
+
 /** Low, wide two-door coupe with a spoiler. */
 export function createSportCar(color = 0xe03a2f): VehicleRig {
-  const group = new THREE.Group();
-  const dark = 0x141519;
-  const glass = glassMat(0x2b4258);
-  const wheelRadius = 0.37;
-  const length = 4.35;
-
-  // Lofted low-slung coupe shell with a defined shoulder line.
-  loftBody(group, [
-    { z: 2.16, hw: 0.78, bottom: 0.26, shoulder: 0.48, deck: 0.60 },
-    { z: 1.78, hw: 0.92, bottom: 0.26, shoulder: 0.66, deck: 0.78 },
-    { z: 1.05, hw: 0.96, bottom: 0.26, shoulder: 0.71, deck: 0.85 },
-    { z: 0.42, hw: 0.96, bottom: 0.26, shoulder: 0.73, deck: 0.87 },
-    { z: -0.35, hw: 0.97, bottom: 0.26, shoulder: 0.74, deck: 0.88 },
-    { z: -1.15, hw: 0.95, bottom: 0.27, shoulder: 0.72, deck: 0.85 },
-    { z: -1.82, hw: 0.91, bottom: 0.28, shoulder: 0.66, deck: 0.78 },
-    { z: -2.12, hw: 0.84, bottom: 0.31, shoulder: 0.60, deck: 0.72 }
-  ], color);
-
-  // Tapered glass canopy: raked screen, low roof, short rear glass.
-  loftBody(group, [
-    { z: 0.40, hw: 0.70, bottom: 0.84, shoulder: 0.98, deck: 1.03, crown: 0.01 },
-    { z: 0.02, hw: 0.66, bottom: 0.88, shoulder: 1.16, deck: 1.24, crown: 0.02 },
-    { z: -0.70, hw: 0.64, bottom: 0.88, shoulder: 1.18, deck: 1.26, crown: 0.02 },
-    { z: -1.20, hw: 0.69, bottom: 0.85, shoulder: 1.00, deck: 1.06, crown: 0.01 }
-  ], 0x2b4258, glass);
-  for (const side of [-1, 1]) {
-    pbox(group, 0.055, 0.38, 0.07, color, side * 0.70, 1.02, 0.33);
-    pbox(group, 0.055, 0.38, 0.07, color, side * 0.68, 1.01, -1.12);
-  }
-  // Bonnet scoop and splitter.
-  rbox(group, 0.7, 0.08, 0.5, 0.03, dark, 0, 0.66, 1.5, 0.8);
-  rbox(group, 1.9, 0.1, 0.34, 0.04, dark, 0, 0.32, 2.02, 0.85);
-  // Rear spoiler.
-  box(group, 1.7, 0.07, 0.32, dark, 0, 1.16, -2.0);
-  for (const side of [-1, 1]) {
-    box(group, 0.08, 0.3, 0.1, dark, side * 0.68, 1.0, -1.98);
-  }
-  // Side skirts and visible door shut lines with chrome pulls.
-  for (const side of [-1, 1]) {
-    box(group, 0.1, 0.16, 2.4, dark, side * 0.98, 0.36, 0);
-  }
-  addCoupeDoorMarks(group, 0.965, 0.84, 0.42, -1.05, -0.35, dark, chromeMat());
-
-  const driver = buildDriver();
-  driver.position.set(0.45, 0.56, 0.05);
-  group.add(driver);
-
-  emissive(group, 0.4, 0.12, 0.05, 0xfdf6d8, 0xfff2c0, 1.8, -0.62, 0.56, 2.17);
-  emissive(group, 0.4, 0.12, 0.05, 0xfdf6d8, 0xfff2c0, 1.8, 0.62, 0.56, 2.17);
-  emissive(group, 0.44, 0.11, 0.05, 0x8c1f1f, 0xff2a1a, 1.4, -0.62, 0.56, -2.17);
-  emissive(group, 0.44, 0.11, 0.05, 0x8c1f1f, 0xff2a1a, 1.4, 0.62, 0.56, -2.17);
-
-  const wheels = addWheels(
-    group,
-    wheelRadius,
-    [
-      [-0.9, 1.42, true],
-      [0.9, 1.42, true],
-      [-0.9, -1.4, false],
-      [0.9, -1.4, false]
-    ],
-    0.3
-  );
-
-  return finishVehicle({
-    group,
-    steerPivots: wheels.steerPivots,
-    spinners: wheels.spinners,
-    wheelRadius,
-    length,
-    width: 1.94,
-    centerOfMassY: 0.52,
-    driver,
+  const vehicle = createFactoryVehicle('sports', { paint: hexOf(color) });
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.28,
+    smokeSize: 0.85,
+    smokeDarkness: 0.2,
+    tallHeight: true,
     maxSpeed: 30,
+    driverPosition: new THREE.Vector3(0.45, 0.56, 0.05),
     access: {
       label: 'SPORT CAR',
       entry: new THREE.Vector3(1.38, 0, 0.1),
@@ -1485,6 +1319,73 @@ export function createSportCar(color = 0xe03a2f): VehicleRig {
         new THREE.Vector3(-0.38, 0, -0.82),
         new THREE.Vector3(0.38, 0, -0.82)
       ]
+    }
+  });
+}
+
+/** Boxy 4x4 from the vehicle factory, dressed as a drivable rig. */
+export function createJeep(color = 0x3f5a3a): VehicleRig {
+  const vehicle = createFactoryVehicle('jeep', { paint: hexOf(color) });
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.15,
+    smokeSize: 1.05,
+    smokeDarkness: 0.4,
+    driverPosition: vehicle.anchors.driver.clone(),
+    access: {
+      label: 'JEEP',
+      entry: new THREE.Vector3(1.55, 0, 0.3),
+      seat: new THREE.Vector3(vehicle.anchors.driver.x, 0, vehicle.anchors.driver.z),
+      interactionRange: 3,
+      cameraHeight: 1.7,
+      passengerEntry: new THREE.Vector3(-1.55, 0, 0.3),
+      passengerLabel: 'PASSENGER',
+      seats: vehicle.anchors.passengers.map((seat) => new THREE.Vector3(seat.x, 0, seat.z))
+    }
+  });
+}
+
+/** Cab-over truck ('box' | 'flatbed' | 'tanker') from the vehicle factory. */
+export function createTruck(variant: 'box' | 'flatbed' | 'tanker' = 'box', color?: number): VehicleRig {
+  const vehicle = createFactoryVehicle('truck', {
+    variant,
+    ...(color !== undefined ? { paint: hexOf(color) } : {})
+  });
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.05,
+    smokeSize: 1.7,
+    smokeDarkness: 0.8,
+    exhaustUp: true,
+    driverPosition: vehicle.anchors.driver.clone(),
+    access: {
+      label: 'TRUCK',
+      entry: new THREE.Vector3(1.9, 0, 3.3),
+      seat: new THREE.Vector3(vehicle.anchors.driver.x, 0, vehicle.anchors.driver.z),
+      interactionRange: 3.5,
+      cameraHeight: 2.4,
+      passengerEntry: new THREE.Vector3(-1.9, 0, 3.3),
+      passengerLabel: 'PASSENGER',
+      seats: vehicle.anchors.passengers.map((seat) => new THREE.Vector3(seat.x, 0, seat.z))
+    }
+  });
+}
+
+/** Long city coach bus from the vehicle factory. */
+export function createCoach(color = 0xf4f4f0): VehicleRig {
+  const vehicle = createFactoryVehicle('bus', { paint: hexOf(color), variant: 'coach' });
+  return rigFromFactory(vehicle, {
+    scaleFactor: 1.05,
+    smokeSize: 1.55,
+    smokeDarkness: 0.75,
+    driverPosition: vehicle.anchors.driver.clone(),
+    access: {
+      label: 'COACH',
+      entry: new THREE.Vector3(-1.9, 0, 3.8),
+      seat: new THREE.Vector3(vehicle.anchors.driver.x, 0, vehicle.anchors.driver.z),
+      interactionRange: 3.5,
+      cameraHeight: 2.6,
+      passengerEntry: new THREE.Vector3(-1.9, 0, 3.8),
+      passengerLabel: 'PASSENGER',
+      seats: vehicle.anchors.passengers.map((seat) => new THREE.Vector3(seat.x, 0, seat.z))
     }
   });
 }
@@ -1531,7 +1432,7 @@ export function createAzureGTCar(color = 0x1e6fd8): VehicleRig {
   // Bonnet vents and front splitter.
   rbox(group, 0.66, 0.07, 0.44, 0.03, dark, 0, 0.76, 1.42, 0.8);
   rbox(group, 1.92, 0.1, 0.3, 0.04, dark, 0, 0.3, 2.06, 0.85);
-  // Tall two-post rear wing — the signature coupe cue.
+  // Tall two-post rear wing â€” the signature coupe cue.
   box(group, 1.78, 0.06, 0.34, dark, 0, 1.38, -1.98);
   for (const side of [-1, 1]) {
     box(group, 0.07, 0.42, 0.12, dark, side * 0.64, 1.16, -1.94);
@@ -1798,7 +1699,7 @@ export function createShamalJet(color = 0x1d5fa8): VehicleRig {
   rbox(group, 1.62, 0.72, 12.1, 0.3, blue, 0, 1.32, 0.05);
 
   // Nose: the fuselage tapers into a blunt radome. An airliner nose is rounded,
-  // not a cone — the old cone is what made the whole aircraft look like a
+  // not a cone â€” the old cone is what made the whole aircraft look like a
   // pencil with wings glued on.
   const noseTaper = new THREE.Mesh(
     new THREE.CylinderGeometry(0.62, 0.95, 1.75, 14),

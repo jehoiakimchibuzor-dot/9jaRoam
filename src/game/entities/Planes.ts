@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeVehicleShell } from './MeshMerge';
+import { mergeVehicleShell } from './MeshMerge.ts';
 
 interface Plane {
   group: THREE.Group;
@@ -362,6 +362,9 @@ function buildAirliner(livery: number): { group: THREE.Group; beacon: THREE.Mesh
 
 export class Planes {
   readonly list: Plane[] = [];
+  /** Orbit centre drifts slowly toward the player so airliners circle the
+   *  area the player is actually in, anywhere on the big tile. */
+  private readonly centre = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     const specs: Array<{
@@ -372,9 +375,9 @@ export class Planes {
       speed: number;
       angle: number;
     }> = [
-      { color: 0x1d5fa8, radiusX: 280, radiusZ: 420, height: 64, speed: 0.026, angle: 0.4 },
-      { color: 0x2a6fbd, radiusX: 220, radiusZ: 330, height: 82, speed: 0.035, angle: 2.2 },
-      { color: 0x123f73, radiusX: 330, radiusZ: 250, height: 96, speed: 0.021, angle: 4.4 }
+      { color: 0x1d5fa8, radiusX: 280, radiusZ: 420, height: 152, speed: 0.026, angle: 0.4 },
+      { color: 0x2a6fbd, radiusX: 220, radiusZ: 330, height: 188, speed: 0.035, angle: 2.2 },
+      { color: 0x123f73, radiusX: 330, radiusZ: 250, height: 228, speed: 0.021, angle: 4.4 }
     ];
 
     specs.forEach((spec, index) => {
@@ -400,7 +403,12 @@ export class Planes {
     });
   }
 
-  update(dt: number): void {
+  update(dt: number, focus?: THREE.Vector3 | null): void {
+    if (focus) {
+      const k = 1 - Math.exp(-Math.max(0, dt) * 0.05);
+      this.centre.x += (focus.x - this.centre.x) * k;
+      this.centre.z += (focus.z - this.centre.z) * k;
+    }
     for (const plane of this.list) {
       plane.angle = (plane.angle + plane.speed * dt) % (Math.PI * 2);
       plane.bob += dt;
@@ -410,8 +418,8 @@ export class Planes {
 
   private place(plane: Plane, dt: number): void {
     const a = plane.angle;
-    const x = Math.cos(a) * plane.radiusX;
-    const z = Math.sin(a) * plane.radiusZ;
+    const x = this.centre.x + Math.cos(a) * plane.radiusX;
+    const z = this.centre.z + Math.sin(a) * plane.radiusZ;
     const height = plane.height + Math.sin(plane.bob * 0.35) * 2.4;
     plane.group.position.set(x, height, z);
 

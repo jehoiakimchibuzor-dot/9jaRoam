@@ -424,6 +424,12 @@ export class Player {
     this.setCrouched(!this.crouched);
   }
 
+  /** Stand up instantly (leaving a vehicle/house must never stay crouched). */
+  clearCrouch(): void {
+    this.setCrouched(false);
+    this.crouchBlend = 0;
+  }
+
   setArmed(active: boolean): void {
     if (this.armed === active) return;
     this.armed = active;
@@ -462,6 +468,8 @@ export class Player {
   setRiding(active: boolean): void {
     if (this.riding === active) return;
     this.riding = active;
+    this.rig.model.pose = active ? 'ride' : 'none';
+    if (!active) this.rig.model.driveSteer = 0;
     const melee = this.currentWeapon === 'machete';
     this.gun.visible = !active && this.armed && !melee;
     this.machete.visible = !active && this.armed && melee;

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import {
-  CharacterColors,
-  CharacterRig,
-  CharacterStyle,
-  HumanoidAnimator,
-  createCharacter
-} from './CharacterModel';
+  type CharacterColors,
+  type CharacterRig,
+  type CharacterStyle,
+  HumanoidAnimator
+} from './CharacterModel.ts';
+import { createNpcCharacter } from './NpcCharacter.ts';
 import { NPC_SKIN_TONES } from './CharacterSkin.ts';
 import {
-  City,
+  type City,
   CROSS_HALF,
   CROSS_ZS,
   ROAD_HALF,
@@ -21,17 +21,18 @@ import {
   SOUTH_CROSS_ZS,
   WEST_DISTRICT_MIN_X,
   WORLD_HALF_X
-} from '../world/City';
-import { CombatHit } from '../systems/CombatTypes';
-import { createHealth, damageHealth, Health } from '../systems/Health';
+} from '../world/City.ts';
+import type { CombatHit } from '../systems/CombatTypes.ts';
+import { createHealth, damageHealth, type Health } from '../systems/Health.ts';
 import {
   pedActivityFor,
   pedDwellChance,
   pedEndpointDwell,
   pedLinePool,
   pedSpeedScale
-} from '../systems/NpcSchedule';
-import { IS_ANDROID } from '../platform';
+} from '../systems/NpcSchedule.ts';
+import { IS_ANDROID } from '../platform.ts';
+import { getSabonGariRoadLines } from '../world/SabonGariMap.ts';
 
 type PedAxis = 'z' | 'x';
 type PropKind = 'tray' | 'bag' | 'backpack' | 'stick' | 'phone';
@@ -319,13 +320,96 @@ const ARCHETYPES: Archetype[] = [
   }
 ];
 
+interface SabonLane { axis: PedAxis; fixed: number; min: number; max: number }
+
+/**
+ * Pavement lanes along the real Sabon Gari streets: each straight run of a
+ * road line becomes a walkable lane on both pavements (offset just outside
+ * the carriageway). Runs follow the line's own bends by splitting wherever
+ * the direction changes.
+ */
+function buildSabonLanes(): SabonLane[] {
+  const lanes: SabonLane[] = [];
+  for (const line of getSabonGariRoadLines()) {
+    const pts = line.points;
+    if (pts.length < 2) continue;
+    const emitChunk = (ax: number, az: number, bx: number, bz: number): void => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      if (Math.hypot(dx, dz) < 20) return;
+      const offset = line.halfWidth + 1.0;
+      if (Math.abs(dx) > Math.abs(dz) * 3) {
+        // Lane runs at the average z: reject chunks whose ends would drift
+        // more than 1.5 m off the pavement line.
+        if (Math.abs(az - bz) / 2 > 1.5) return;
+        for (const side of [-1, 1]) {
+          lanes.push({
+            axis: 'x',
+            fixed: (az + bz) / 2 + side * offset,
+            min: Math.min(ax, bx) + 2,
+            max: Math.max(ax, bx) - 2
+          });
+        }
+      } else if (Math.abs(dz) > Math.abs(dx) * 3) {
+        if (Math.abs(ax - bx) / 2 > 1.5) return;
+        for (const side of [-1, 1]) {
+          lanes.push({
+            axis: 'z',
+            fixed: (ax + bx) / 2 + side * offset,
+            min: Math.min(az, bz) + 2,
+            max: Math.max(az, bz) - 2
+          });
+        }
+      }
+    };
+    const emit = (ax: number, az: number, bx: number, bz: number): void => {
+      const length = Math.hypot(bx - ax, bz - az);
+      const chunks = Math.max(1, Math.ceil(length / 30));
+      for (let i = 0; i < chunks; i += 1) {
+        const t0 = i / chunks;
+        const t1 = (i + 1) / chunks;
+        emitChunk(
+          ax + (bx - ax) * t0, az + (bz - az) * t0,
+          ax + (bx - ax) * t1, az + (bz - az) * t1
+        );
+      }
+    };
+    let runStart = 0;
+    let runDx = pts[1][0] - pts[0][0];
+    let runDz = pts[1][1] - pts[0][1];
+    const runLen = Math.hypot(runDx, runDz) || 1;
+    runDx /= runLen;
+    runDz /= runLen;
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const dx = pts[i + 1][0] - pts[i][0];
+      const dz = pts[i + 1][1] - pts[i][1];
+      const len = Math.hypot(dx, dz) || 1;
+      if ((dx / len) * runDx + (dz / len) * runDz < 0.998) {
+        emit(pts[runStart][0], pts[runStart][1], pts[i][0], pts[i][1]);
+        runStart = i;
+        runDx = dx / len;
+        runDz = dz / len;
+      }
+    }
+    emit(pts[runStart][0], pts[runStart][1], pts[pts.length - 1][0], pts[pts.length - 1][1]);
+  }
+  return lanes;
+}
+
 export class Pedestrians {
   readonly list: Pedestrian[] = [];
   private onKilled: ((position: THREE.Vector3) => void) | null = null;
   private desertCleared = false;
   private scheduleHour = -1;
+  private sabonLanes: SabonLane[] | null = null;
 
-  constructor(private scene: THREE.Scene, private city: City, count = 18) {
+  private readonly scene: THREE.Scene;
+  private readonly city: City;
+
+  constructor(scene: THREE.Scene, city: City, count = 18) {
+    this.scene = scene;
+    this.city = city;
+    if (city.worldType === 'sabon-gari') this.sabonLanes = buildSabonLanes();
     const zLimit = city.maxZ - 14;
     for (let i = 0; i < count; i += 1) {
       const style = i % 7;
@@ -335,7 +419,14 @@ export class Pedestrians {
       let min = -zLimit;
       let max = zLimit;
 
-      if (style <= 2) {
+      if (this.sabonLanes && this.sabonLanes.length) {
+        const lane = this.sabonLanes[Math.floor(Math.random() * this.sabonLanes.length)];
+        axis = lane.axis;
+        fixed = lane.fixed;
+        min = lane.min;
+        max = lane.max;
+        along = min + Math.random() * (max - min);
+      } else if (style <= 2) {
         const side = i % 2 === 0 ? -1 : 1;
         fixed = side * (ROAD_HALF + 2.5 + Math.random() * 1.3);
         along = i < 14 ? 30 + (Math.random() - 0.5) * 150 : -zLimit + Math.random() * zLimit * 2;
@@ -366,7 +457,7 @@ export class Pedestrians {
       }
 
       const look = this.makeLook();
-      const rig = createCharacter(look.colors, look.height, look.style);
+      const rig = createNpcCharacter(look.colors, look.height, look.style);
       attachProp(rig, look.prop);
 
       const startX = axis === 'z' ? fixed : along;
@@ -455,7 +546,7 @@ export class Pedestrians {
     const z = carPosition.z + leftZ * 1.9;
 
     const look = this.makeLook();
-    const rig = createCharacter(look.colors, look.height, look.style);
+    const rig = createNpcCharacter(look.colors, look.height, look.style);
     attachProp(rig, look.prop);
 
     const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
@@ -795,6 +886,70 @@ export class Pedestrians {
 
   /** Move a far-away pedestrian to a road just outside the view distance. */
   private recycle(p: Pedestrian, player: THREE.Vector3, city: City): void {
+    if (this.sabonLanes && this.sabonLanes.length) {
+      const lanes = this.sabonLanes;
+      let lane: SabonLane | null = null;
+      let along = 0;
+      for (let attempt = 0; attempt < 12 && !lane; attempt += 1) {
+        const candidate = lanes[Math.floor(Math.random() * lanes.length)];
+        const playerAlong = candidate.axis === 'z' ? player.z : player.x;
+        const playerFixed = candidate.axis === 'z' ? player.x : player.z;
+        if (Math.abs(candidate.fixed - playerFixed) > 180) continue;
+        const dirSign = Math.random() < 0.5 ? 1 : -1;
+        const target = THREE.MathUtils.clamp(
+          playerAlong + dirSign * (VIEW_DISTANCE + 18 + Math.random() * 55),
+          candidate.min + 1,
+          candidate.max - 1
+        );
+        const px = candidate.axis === 'z' ? candidate.fixed : target;
+        const pz = candidate.axis === 'z' ? target : candidate.fixed;
+        if (Math.hypot(px - player.x, pz - player.z) < VIEW_DISTANCE * 0.75) continue;
+        lane = candidate;
+        along = target;
+      }
+      if (!lane) {
+        let bestDistance = Infinity;
+        let fallbackLane: SabonLane | null = null;
+        let fallbackAlong = 0;
+        for (const candidate of lanes) {
+          const playerAlong = candidate.axis === 'z' ? player.z : player.x;
+          const playerFixed = candidate.axis === 'z' ? player.x : player.z;
+          const clamped = THREE.MathUtils.clamp(playerAlong, candidate.min, candidate.max);
+          const distance = Math.hypot(candidate.fixed - playerFixed, clamped - playerAlong);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            fallbackLane = candidate;
+            fallbackAlong = clamped;
+          }
+        }
+        // Never materialize on top of the player: if even the nearest lane
+        // is inside the view distance, keep the pedestrian where it was.
+        if (fallbackLane && bestDistance >= VIEW_DISTANCE * 0.75) {
+          lane = fallbackLane;
+          along = fallbackAlong;
+        }
+      }
+      if (lane) {
+        p.axis = lane.axis;
+        p.fixed = lane.fixed;
+        p.min = lane.min;
+        p.max = lane.max;
+        p.along = along;
+      }
+      p.dir = Math.random() < 0.5 ? 1 : -1;
+      p.hitTimer = 0;
+      p.flee = 0;
+      p.speed = p.baseSpeed;
+      p.pause = Math.random() < 0.4 ? 0.5 + Math.random() * 3 : 0;
+      const x = p.axis === 'z' ? p.fixed : p.along;
+      const z = p.axis === 'z' ? p.along : p.fixed;
+      p.group.position.set(x, city.groundHeightAt(x, z, p.axis), z);
+      p.district = city.districtAt(x, z);
+      p.group.rotation.y = this.yawFor(p);
+      p.group.rotation.z = 0;
+      p.animator.phase = Math.random() * Math.PI * 2;
+      return;
+    }
     // The same roster serves both cities: walkers follow the player into the
     // south-bank state instead of being recycled back to the original grid.
     const south = player.z > SOUTH_CITY_MIN_Z - 160;

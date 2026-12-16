@@ -1,0 +1,274 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Sabon Gari graybox grid</title>
+  <style>html,body{margin:0;height:100%;background:#14181d}canvas{display:block}</style>
+  </head>
+  <body>
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ---- deterministic variation ----
+    let seed = 1234567;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+
+    // ---- dimensions (metres) ----
+    const INNER_PITCH = 72;          // inner street centre to centre
+    const MAJOR_PITCH = 150;         // major road centre to centre
+    const INNER_ROAD = 12;           // inner carriageway
+    const MAJOR_ROAD = 16;           // major carriageway
+    const INNER_PAVEMENT = 2;
+    const MAJOR_PAVEMENT = 3;
+    const BLOCK_W = INNER_PITCH - (INNER_ROAD + INNER_PAVEMENT * 2);   // 56 frontage-to-frontage
+    const BLOCK_L = MAJOR_PITCH - (MAJOR_ROAD + MAJOR_PAVEMENT * 2);   // 128
+    const CORNER_DEPTH = 17;         // corner plot depth from the major frontage
+    const PLOT_COUNT = 8;
+    const PLOT_W = (BLOCK_L - CORNER_DEPTH * 2) / PLOT_COUNT;          // 11.75 along inner street
+    const WALL_H = 3.0;
+    const FRONT_WALL_H = 3.0;
+    const MAJOR_WALL_H = 3.2;
+    const SPINE_H = 3.6;
+
+    const innerStreetsX = [-108, -36, 36, 108];
+    const majorRoadsZ = [-150, 0, 150];
+    const blockCentresX = [-72, 0, 72];
+    const blockCentresZ = [-75, 75];
+    const WORLD_X = 150;
+    const WORLD_Z = 172;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xbfd6e4);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 3000);
+    scene.add(new THREE.HemisphereLight(0xdfeaff, 0x8a7a5c, 1.7));
+    const sun = new THREE.DirectionalLight(0xfff0d0, 2.2);
+    sun.position.set(160, 240, 120);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -260;
+    sun.shadow.camera.right = 260;
+    sun.shadow.camera.top = 260;
+    sun.shadow.camera.bottom = -260;
+    sun.shadow.camera.far = 800;
+    scene.add(sun);
+
+    // ---- instanced box collectors ----
+    const houses = [];   // {x,y,z,sx,sy,sz,rotY,color}
+    const roofs = [];
+    const walls = [];
+    const windows = [];
+    const gates = [];
+    const dashes = [];
+    const addHouse = (x, z, w, d, h, rotY, color) => {
+      houses.push({ x, z, w, d, h, rotY, color });
+      roofs.push({ x, z, w: w + 0.5, d: d + 0.5, h: 0.35, y: h + 0.17, rotY });
+    };
+    const addWall = (x, z, len, h, alongZ) => {
+      walls.push({ x, z, len, h, rotY: alongZ ? Math.PI / 2 : 0 });
+    };
+    const addGate = (x, z, alongZ) => {
+      gates.push({ x, z, rotY: alongZ ? Math.PI / 2 : 0 });
+    };
+    // Windows on a facade facing dir: 'W' (-x), 'E' (+x), 'N' (-z), 'S' (+z)
+    const addWindows = (cx, cz, w, d, h, facing) => {
+      const floors = Math.max(1, Math.round(h / 3.4));
+      for (let f = 0; f < floors; f += 1) {
+        const y = 1.9 + f * 3.3;
+        for (const off of [-0.26, 0.26]) {
+          if (facing === 'W') windows.push({ x: cx - d / 2 - 0.07, y, z: cz + off * w, sx: 0.14, sy: 1.5, sz: 1.7, rotY: 0 });
+          if (facing === 'E') windows.push({ x: cx + d / 2 + 0.07, y, z: cz + off * w, sx: 0.14, sy: 1.5, sz: 1.7, rotY: 0 });
+          if (facing === 'N') windows.push({ x: cx + off * w, y, z: cz - d / 2 - 0.07, sx: 1.7, sy: 1.5, sz: 0.14, rotY: 0 });
+          if (facing === 'S') windows.push({ x: cx + off * w, y, z: cz + d / 2 + 0.07, sx: 1.7, sy: 1.5, sz: 0.14, rotY: 0 });
+        }
+      }
+    };
+
+    const HOUSE_SHADES = [0xcfc8ba, 0xb8b0a0, 0x9c9484, 0xd8d2c4, 0xbfb49e];
+    const HOUSE_HEIGHTS = [7.2, 10.4, 13.6, 8.8, 11.8];
+
+    // ---- ground + roads ----
+    const ground = new THREE.Mesh(
+      new THREE.BoxGeometry(WORLD_X * 2 + 60, 0.1, WORLD_Z * 2 + 60),
+      new THREE.MeshStandardMaterial({ color: 0x877a66, roughness: 1 })
+    );
+    ground.position.y = -0.06;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3c3f43, roughness: 0.95 });
+    const pavementMat = new THREE.MeshStandardMaterial({ color: 0xa9a294, roughness: 1 });
+    const roadSlab = (w, d, x, z, mat, y) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), mat);
+      m.position.set(x, y, z);
+      m.receiveShadow = true;
+      scene.add(m);
+    };
+    for (const x of innerStreetsX) {
+      roadSlab(INNER_ROAD, WORLD_Z * 2, x, 0, asphaltMat, 0.06);
+      roadSlab(INNER_PAVEMENT, WORLD_Z * 2, x - INNER_ROAD / 2 - INNER_PAVEMENT / 2, 0, pavementMat, 0.09);
+      roadSlab(INNER_PAVEMENT, WORLD_Z * 2, x + INNER_ROAD / 2 + INNER_PAVEMENT / 2, 0, pavementMat, 0.09);
+      for (let z = -WORLD_Z + 4; z < WORLD_Z; z += 7.5) {
+        if (majorRoadsZ.some((mz) => Math.abs(z - mz) < 14)) continue;
+        dashes.push({ x, z, rotY: 0, alongZ: true });
+      }
+    }
+    for (const z of majorRoadsZ) {
+      roadSlab(WORLD_X * 2, MAJOR_ROAD, 0, z, asphaltMat, 0.06);
+      roadSlab(WORLD_X * 2, MAJOR_PAVEMENT, 0, z - MAJOR_ROAD / 2 - MAJOR_PAVEMENT / 2, pavementMat, 0.09);
+      roadSlab(WORLD_X * 2, MAJOR_PAVEMENT, 0, z + MAJOR_ROAD / 2 + MAJOR_PAVEMENT / 2, pavementMat, 0.09);
+      for (let x = -WORLD_X + 4; x < WORLD_X; x += 7.5) {
+        if (innerStreetsX.some((ix) => Math.abs(x - ix) < 14)) continue;
+        dashes.push({ x, z, rotY: Math.PI / 2, alongZ: false });
+      }
+    }
+
+    // ---- blocks ----
+    for (const bx of blockCentresX) {
+      for (const bz of blockCentresZ) {
+        const halfW = BLOCK_W / 2;   // 28
+        const halfL = BLOCK_L / 2;   // 64
+
+        // Central spine wall: continuous down the block centre.
+        addWall(bx, bz, BLOCK_L, SPINE_H, true);
+        // Frontage walls (west/east on inner streets, north/south on majors).
+        addWall(bx - halfW, bz, BLOCK_L, FRONT_WALL_H, true);
+        addWall(bx + halfW, bz, BLOCK_L, FRONT_WALL_H, true);
+        addWall(bx, bz - halfL, BLOCK_W, MAJOR_WALL_H, false);
+        addWall(bx, bz + halfL, BLOCK_W, MAJOR_WALL_H, false);
+
+        // Party walls between every pair of houses + corner plot divisions.
+        const boundaries = [];
+        for (let i = 0; i <= PLOT_COUNT; i += 1) boundaries.push(-halfL + CORNER_DEPTH + i * PLOT_W);
+        for (const lz of boundaries) {
+          addWall(bx - halfW / 2, bz + lz, halfW, WALL_H, false);  // west half: frontage -> spine
+          addWall(bx + halfW / 2, bz + lz, halfW, WALL_H, false);  // east half: spine -> frontage
+        }
+
+        // West row: faces west across the left inner street.
+        for (let i = 0; i < PLOT_COUNT; i += 1) {
+          const plotZ = -halfL + CORNER_DEPTH + PLOT_W * (i + 0.5);
+          const h = pick(HOUSE_HEIGHTS);
+          const cx = bx - halfW + 12 + 6;
+          addHouse(cx, bz + plotZ, 12, PLOT_W - 1.6, h, 0, pick(HOUSE_SHADES));
+          addWindows(cx, bz + plotZ, PLOT_W - 1.6, 12, h, 'W');
+          addGate(bx - halfW, bz + plotZ, true);
+        }
+        // East row: faces east across the right inner street (face-to-face).
+        for (let i = 0; i < PLOT_COUNT; i += 1) {
+          const plotZ = -halfL + CORNER_DEPTH + PLOT_W * (i + 0.5);
+          const h = pick(HOUSE_HEIGHTS);
+          const cx = bx + halfW - 12 - 6;
+          addHouse(cx, bz + plotZ, 12, PLOT_W - 1.6, h, 0, pick(HOUSE_SHADES));
+          addWindows(cx, bz + plotZ, PLOT_W - 1.6, 12, h, 'E');
+          addGate(bx + halfW, bz + plotZ, true);
+        }
+
+        // Corner buildings: face outward toward the major road.
+        const corner = (cx, cz, facing) => {
+          const h = pick(HOUSE_HEIGHTS);
+          addHouse(cx, cz, halfW - 3.5, 13, h, 0, pick(HOUSE_SHADES));
+          addWindows(cx, cz, halfW - 3.5, 13, h, facing);
+        };
+        corner(bx - halfW / 2, bz - halfL + 2 + 6.5, 'N');
+        corner(bx + halfW / 2, bz - halfL + 2 + 6.5, 'N');
+        corner(bx - halfW / 2, bz + halfL - 2 - 6.5, 'S');
+        corner(bx + halfW / 2, bz + halfL - 2 - 6.5, 'S');
+        addGate(bx - halfW / 2, bz - halfL, false);
+        addGate(bx + halfW / 2, bz - halfL, false);
+        addGate(bx - halfW / 2, bz + halfL, false);
+        addGate(bx + halfW / 2, bz + halfL, false);
+      }
+    }
+
+    // ---- build instanced meshes ----
+    const dummy = new THREE.Object3D();
+    const buildInstanced = (list, mat, fill) => {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, list.length);
+      list.forEach((item, i) => {
+        fill(item, dummy);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    };
+    const houseMesh = buildInstanced(houses, new THREE.MeshStandardMaterial({ roughness: 0.95 }), (item, d) => {
+      d.position.set(item.x, item.h / 2, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(item.w, item.h, item.d);
+      d.updateMatrix();
+    });
+    houses.forEach((item, i) => houseMesh.setColorAt(i, new THREE.Color(item.color)));
+    buildInstanced(roofs, new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 1 }), (item, d) => {
+      d.position.set(item.x, item.y, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(item.w, item.h, item.d);
+    });
+    buildInstanced(walls, new THREE.MeshStandardMaterial({ color: 0x9b978e, roughness: 1 }), (item, d) => {
+      d.position.set(item.x, item.h / 2, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(item.len, item.h, 0.35);
+    });
+    buildInstanced(windows, new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6 }), (item, d) => {
+      d.position.set(item.x, item.y, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(item.sx, item.sy, item.sz);
+    });
+    buildInstanced(gates, new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.6, metalness: 0.35 }), (item, d) => {
+      d.position.set(item.x, 1.05, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(3.4, 2.1, 0.1);
+    });
+    buildInstanced(dashes, new THREE.MeshStandardMaterial({ color: 0xe8e8e2, roughness: 0.9 }), (item, d) => {
+      d.position.set(item.x, 0.14, item.z);
+      d.rotation.set(0, item.rotY, 0);
+      d.scale.set(item.alongZ ? 0.18 : 3, 0.03, item.alongZ ? 3 : 0.18);
+    });
+
+    window.__poseAerial = () => {
+      camera.position.set(210, 190, 240);
+      camera.lookAt(0, 0, 0);
+      renderer.render(scene, camera);
+    };
+    window.__poseInnerStreet = () => {
+      // Driver view north along the x=-36 inner street: face-to-face rows.
+      camera.position.set(-36 + 3, 3.2, 128);
+      camera.lookAt(-36 + 3, 5, -140);
+      renderer.render(scene, camera);
+    };
+    window.__poseMajor = () => {
+      // Driver view east along the central major road.
+      camera.position.set(-135, 3.2, 3);
+      camera.lookAt(140, 5, 3);
+      renderer.render(scene, camera);
+    };
+    window.__poseCorner = () => {
+      // On the major road facing a corner plot front-on.
+      camera.position.set(-84, 4, -164);
+      camera.lookAt(-84, 6, -128);
+      renderer.render(scene, camera);
+    };
+    window.__info = {
+      blocks: blockCentresX.length * blockCentresZ.length,
+      houses: houses.length,
+      walls: walls.length,
+      blockW: BLOCK_W,
+      blockL: BLOCK_L,
+      plotW: PLOT_W
+    };
+    window.__poseAerial();
+    window.__ready = true;
+  </script>
+  </body>
+</html>
