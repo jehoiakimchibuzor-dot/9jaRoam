@@ -1,0 +1,7 @@
+{
+  "description": "Manual overrides for generated Sabon Gari houses, applied deterministically at generation time in SabonGariCity.generateSabonGariHouses. removeHouseIds lists generated-house ids (seeded as '<roadLineId>:a|b:<plotIndex>') that are skipped entirely; all other ids, seeds and plot cursors are unchanged, so saves/missions keyed by house id stay stable. Add an entry only when a house blocks a road or is a true duplicate, and record the reason in notes. Never hand-edit sabon-gari.json generated data.",
+  "removeHouseIds": [],
+  "notes": [
+    "Phase 0b cross-layer audit: 0 generated houses overlap any rendered hotel footprint and 0 overlap each other; no removals required. Empty list is intentional."
+  ]
+}

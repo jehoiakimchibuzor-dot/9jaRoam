@@ -1,0 +1,1202 @@
+{
+  "scope": "Phase 0 audit of playable Sabon Gari houses/fences + raw OSM footprint scale hypothesis. No data changed.",
+  "assumptions": [
+    "Playable houses are the procedural rectangles from generateSabonGariHouses (18k scale), NOT the raw OSM footprints in sabon-gari.json, which are validated but never rendered in SabonGariCity. The x1.4 hypothesis is therefore measured on the raw OSM data set.",
+    "Fence truth = segments recorded by buildCompoundWalls during createSabonGariCity (front/gate/party/spine with built/dropped/shrunk state), not a re-derivation.",
+    "Design bands: front gap 15m (FRONT_YARD_METRES), house-to-party gaps 0m (flush side) or 5m (parking strip side) by construction; party walls parallel to house facing; spine at backyard depth >=7m behind rear facade (paired midline may increase it).",
+    "Corner plot = any front-facade corner within 30m of a road-network junction.",
+    "OSM overlap = proper edge crossing or one ring vertex inside the other (closed-ring duplicate last point removed before centroid).",
+    "Severity: critical = geometry in a carriageway/another building; major = missing enclosure or >0.35m enclosure gap / >25deg skew / tight <0.2m; minor = shrunk spine, 10-25deg skew, unexpected side gap, <0.8m clearance; info = documented by-design conditions.",
+    "Spine segments are attributed to both pair members and deduped per house by endpoints before counting; raw recorded segment total includes the shared-spine double attribution."
+  ],
+  "totals": {
+    "houses": 11482,
+    "fenceSegmentsRecorded": 90379,
+    "roads": 7440,
+    "junctions": 2219,
+    "osmBuildings": 14976,
+    "osmRoads": 1717
+  },
+  "houses": {
+    "overlapCounts": {
+      "duplicate": 0,
+      "nested": 0,
+      "partial": 0,
+      "attached_tight": 0
+    },
+    "overlapExamples": {
+      "duplicate": [],
+      "nested": [],
+      "partial": [],
+      "attached_tight": []
+    },
+    "minNeighbourRingDistance": 1.2004,
+    "minRoadClearance": 1.3004,
+    "housesWithRoadClearanceBelow1_3m": 0,
+    "edgeLengthStats": {
+      "count": 45928,
+      "min": 4.8065,
+      "p50": 13.0007,
+      "p95": 18.3699,
+      "max": 18.9995,
+      "mean": 12.5678
+    }
+  },
+  "fences": {
+    "byKind": {
+      "front": {
+        "built": 9783,
+        "dropped": 2336,
+        "shrunk": 0
+      },
+      "gate": {
+        "built": 9114,
+        "dropped": 2368,
+        "shrunk": 0
+      },
+      "spine": {
+        "built": 11782,
+        "dropped": 2676,
+        "shrunk": 705
+      },
+      "party": {
+        "built": 25177,
+        "dropped": 9551,
+        "shrunk": 0
+      },
+      "chamfer": {
+        "built": 15369,
+        "dropped": 58,
+        "shrunk": 0
+      }
+    },
+    "housesWithMissing": {
+      "front": 2295,
+      "gate": 2368,
+      "party": 4809,
+      "spine": 2450,
+      "any": 5351
+    },
+    "frontGapStats": {
+      "count": 9700,
+      "min": 15,
+      "p50": 15,
+      "p95": 15,
+      "max": 15,
+      "mean": 15
+    },
+    "rearGapStats": {
+      "count": 11782,
+      "min": -7.4432,
+      "p50": 7,
+      "p95": 55.112,
+      "max": 153.7019,
+      "mean": 15.6997
+    },
+    "sideGapStats": {
+      "count": 25177,
+      "min": 0,
+      "p50": 5,
+      "p95": 11.1593,
+      "max": 19.1136,
+      "mean": 3.268
+    },
+    "partyAngleDegStats": {
+      "count": 25177,
+      "min": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "mean": 0
+    },
+    "partyLengthStats": {
+      "count": 25177,
+      "min": 0.4075,
+      "p50": 30.6504,
+      "p95": 40,
+      "max": 40,
+      "mean": 27.4426
+    },
+    "spineLengthDeviationStats": {
+      "count": 11782,
+      "min": -24.5379,
+      "p50": 0,
+      "p95": 2.8607,
+      "max": 5.836,
+      "mean": -3.1578
+    },
+    "roadCrossings": 0,
+    "tightToCarriagewayGuard": 0,
+    "crossesOtherHouse": 0,
+    "selfIntersectingPairs": 0,
+    "cornerPlots": {
+      "total": 3235,
+      "withAnyMissingSegment": 1975
+    },
+    "droppedLengthByKind": {
+      "front_segment": 31784.96,
+      "gate": 11603.2,
+      "party_wall": 74705.07,
+      "spine": 28087.33
+    },
+    "housesWithBuiltChamfer": 8347
+  },
+  "osmHypothesis": {
+    "x1_0": {
+      "scale": 1,
+      "buildings": 14976,
+      "candidatePairs": 7707,
+      "overlappingPairs": 117,
+      "buildingsInvolved": 212,
+      "examples": [
+        {
+          "a": "way/298129022",
+          "b": "way/298129488",
+          "bboxOverlapArea": 126.69
+        },
+        {
+          "a": "way/300245452",
+          "b": "way/300267098",
+          "bboxOverlapArea": 269.07
+        },
+        {
+          "a": "way/300245453",
+          "b": "way/300267130",
+          "bboxOverlapArea": 13.56
+        },
+        {
+          "a": "way/300245455",
+          "b": "way/300267091",
+          "bboxOverlapArea": 212.85
+        },
+        {
+          "a": "way/283109882",
+          "b": "way/283109888",
+          "bboxOverlapArea": 3635.58
+        },
+        {
+          "a": "way/288920722",
+          "b": "way/288920726",
+          "bboxOverlapArea": 27.27
+        },
+        {
+          "a": "way/291336365",
+          "b": "way/377853907",
+          "bboxOverlapArea": 557.62
+        },
+        {
+          "a": "way/291336368",
+          "b": "way/377853907",
+          "bboxOverlapArea": 447.85
+        },
+        {
+          "a": "way/844261944",
+          "b": "way/844261945",
+          "bboxOverlapArea": 106.04
+        },
+        {
+          "a": "way/844261945",
+          "b": "way/844261946",
+          "bboxOverlapArea": 104.86
+        },
+        {
+          "a": "way/941687542",
+          "b": "way/941687543",
+          "bboxOverlapArea": 108.16
+        },
+        {
+          "a": "way/941687543",
+          "b": "way/941687544",
+          "bboxOverlapArea": 91.95
+        },
+        {
+          "a": "way/941874551",
+          "b": "way/972552658",
+          "bboxOverlapArea": 28.18
+        },
+        {
+          "a": "way/941874558",
+          "b": "way/972552667",
+          "bboxOverlapArea": 12.8
+        },
+        {
+          "a": "way/941874559",
+          "b": "way/972552667",
+          "bboxOverlapArea": 61.27
+        },
+        {
+          "a": "way/941874593",
+          "b": "way/941874594",
+          "bboxOverlapArea": 62.85
+        },
+        {
+          "a": "way/946965388",
+          "b": "way/972552676",
+          "bboxOverlapArea": 12.45
+        },
+        {
+          "a": "way/946965393",
+          "b": "way/971443605",
+          "bboxOverlapArea": 21.78
+        },
+        {
+          "a": "way/971433041",
+          "b": "way/971433042",
+          "bboxOverlapArea": 105.46
+        },
+        {
+          "a": "way/288451506",
+          "b": "way/288451513",
+          "bboxOverlapArea": 124.64
+        },
+        {
+          "a": "way/288656605",
+          "b": "way/288656608",
+          "bboxOverlapArea": 367.98
+        },
+        {
+          "a": "way/292730348",
+          "b": "way/943372975",
+          "bboxOverlapArea": 96.73
+        },
+        {
+          "a": "way/943371977",
+          "b": "way/943372974",
+          "bboxOverlapArea": 32.54
+        },
+        {
+          "a": "way/955982894",
+          "b": "way/955982895",
+          "bboxOverlapArea": 12.61
+        },
+        {
+          "a": "way/955982900",
+          "b": "way/955988280",
+          "bboxOverlapArea": 5.05
+        }
+      ]
+    },
+    "x1_4": {
+      "scale": 1.4,
+      "buildings": 14976,
+      "candidatePairs": 25504,
+      "overlappingPairs": 17488,
+      "buildingsInvolved": 13071,
+      "examples": [
+        {
+          "a": "way/288486336",
+          "b": "way/288486198",
+          "bboxOverlapArea": 341.6
+        },
+        {
+          "a": "way/289169815",
+          "b": "way/289172994",
+          "bboxOverlapArea": 524.5
+        },
+        {
+          "a": "way/289169815",
+          "b": "way/289172870",
+          "bboxOverlapArea": 83.82
+        },
+        {
+          "a": "way/289169815",
+          "b": "way/289171289",
+          "bboxOverlapArea": 449.97
+        },
+        {
+          "a": "way/289169973",
+          "b": "way/289170080",
+          "bboxOverlapArea": 116.66
+        },
+        {
+          "a": "way/289169973",
+          "b": "way/289170085",
+          "bboxOverlapArea": 258.71
+        },
+        {
+          "a": "way/289169977",
+          "b": "way/289170009",
+          "bboxOverlapArea": 420.19
+        },
+        {
+          "a": "way/289169977",
+          "b": "way/289170080",
+          "bboxOverlapArea": 126.28
+        },
+        {
+          "a": "way/289170009",
+          "b": "way/289170100",
+          "bboxOverlapArea": 292.97
+        },
+        {
+          "a": "way/289170009",
+          "b": "way/289170112",
+          "bboxOverlapArea": 106.89
+        },
+        {
+          "a": "way/289170009",
+          "b": "way/289170080",
+          "bboxOverlapArea": 210.81
+        },
+        {
+          "a": "way/289170009",
+          "b": "way/289170120",
+          "bboxOverlapArea": 96.44
+        },
+        {
+          "a": "way/289170080",
+          "b": "way/289170085",
+          "bboxOverlapArea": 177.62
+        },
+        {
+          "a": "way/289170080",
+          "b": "way/289170100",
+          "bboxOverlapArea": 49.35
+        },
+        {
+          "a": "way/289170080",
+          "b": "way/289170112",
+          "bboxOverlapArea": 100.03
+        },
+        {
+          "a": "way/289170080",
+          "b": "way/289170120",
+          "bboxOverlapArea": 257.21
+        },
+        {
+          "a": "way/289170085",
+          "b": "way/289170120",
+          "bboxOverlapArea": 355.47
+        },
+        {
+          "a": "way/289170100",
+          "b": "way/289170112",
+          "bboxOverlapArea": 209.6
+        },
+        {
+          "a": "way/289170100",
+          "b": "way/289173111",
+          "bboxOverlapArea": 111.39
+        },
+        {
+          "a": "way/289170112",
+          "b": "way/289170120",
+          "bboxOverlapArea": 289.7
+        },
+        {
+          "a": "way/289170112",
+          "b": "way/289173111",
+          "bboxOverlapArea": 154.18
+        },
+        {
+          "a": "way/289170120",
+          "b": "way/289173111",
+          "bboxOverlapArea": 666.7
+        },
+        {
+          "a": "way/289170278",
+          "b": "way/289170326",
+          "bboxOverlapArea": 86.93
+        },
+        {
+          "a": "way/289170278",
+          "b": "way/289173111",
+          "bboxOverlapArea": 286.24
+        },
+        {
+          "a": "way/289170278",
+          "b": "way/289170317",
+          "bboxOverlapArea": 247.28
+        }
+      ]
+    },
+    "verdict": "CONFIRMED on raw OSM data: scaling x1.4 about each centroid creates 17371 additional overlapping pairs vs x1.0 (17488 vs 117).",
+    "caveat": "These OSM footprints are not the playable houses (unused by SabonGariCity today); the x1.4 effect on the live world is legacy history in comments, not current geometry."
+  },
+  "perfBaseline": {
+    "drawCallsApprox": 7965,
+    "meshes": 4255,
+    "instancedMeshes": 3710,
+    "instances": 290364,
+    "triangles": 8147440,
+    "colliders": 278620,
+    "geometryBytesApprox": 74787104,
+    "note": "Static geometry accounting in Node. Device frame time/memory are Phase 4 measurements."
+  },
+  "crossLayer": {
+    "sitesTotal": 10,
+    "hotelsRendered": 10,
+    "landmarks": 0,
+    "properties": 0,
+    "hotelFootprintPolys": 11,
+    "housesVsHotels": 0,
+    "housesVsHotelCompoundBoundsAabb": 3,
+    "fenceVsOwnHouse": 0,
+    "fenceVsHotels": 0,
+    "bySite": {
+      "coolio-resto-lounge": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "cacid-hotels": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "royal-park-sabon-gari": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "chilla-luxury-suites": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "milton-park-hotel": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "denco-hotel": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "gab-hotel-yakasai": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "central-hotel-kano": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "gab-hotel-city-road": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      },
+      "royal-tropicana": {
+        "houseOverlaps": 0,
+        "fenceCrossings": 0,
+        "examples": []
+      }
+    }
+  },
+  "roadsVerdict": {
+    "osmRoadWays": 1717,
+    "roadLinesAfterCanonicalRepair": 1717,
+    "networkEdges": 7440,
+    "verdict": "Road centrelines are real OpenStreetMap ways (way/ ids preserved in sabon-gari.json, imported from the OSM API for the Sabon Gari bbox). Widths are game-assigned (Google-measured hierarchy in the importer, not OSM width tags), names are OSM names with canonical overrides (e.g. Court Road corridor renamed by geometry), and SabonGariMap adds junction-repair snaps/connectors so the graph is fully driveable. Accurate public wording: \"road layout follows real OpenStreetMap centrelines with game-tuned widths and connection repairs\"; houses themselves are procedural, not real footprints."
+  },
+  "issuesByType": [
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "count": 9551,
+      "examples": [
+        "way/185718357:a:2",
+        "way/185718357:a:2",
+        "way/185718357:a:4",
+        "way/185718357:a:4",
+        "way/185718357:a:24",
+        "way/185718357:a:24",
+        "way/185718357:a:27",
+        "way/185718357:a:27"
+      ]
+    },
+    {
+      "type": "fence_tight_to_carriageway",
+      "severity": "minor",
+      "count": 4143,
+      "examples": [
+        "way/185718357:a:2",
+        "way/185718357:a:4",
+        "way/185718357:a:4",
+        "way/185718357:a:27",
+        "way/185718357:a:42",
+        "way/185718357:a:42",
+        "way/185718357:a:47",
+        "way/185718357:a:47"
+      ]
+    },
+    {
+      "type": "fence_enclosure_gap",
+      "severity": "major",
+      "count": 3034,
+      "examples": [
+        "way/185718357:a:34",
+        "way/185718357:a:34",
+        "way/185718357:b:22",
+        "way/185718357:b:22",
+        "way/185718357:b:23",
+        "way/185718357:b:23",
+        "way/185718357:b:24",
+        "way/185718357:b:24"
+      ]
+    },
+    {
+      "type": "fence_missing_spine",
+      "severity": "major",
+      "count": 2676,
+      "examples": [
+        "way/185718357:a:2",
+        "way/185718357:a:4",
+        "way/185718357:a:34",
+        "way/185718357:a:34",
+        "way/185718357:a:39",
+        "way/185718357:a:41",
+        "way/185718357:a:48",
+        "way/185718357:a:61"
+      ]
+    },
+    {
+      "type": "fence_missing_gate",
+      "severity": "major",
+      "count": 2368,
+      "examples": [
+        "way/185718357:a:2",
+        "way/185718357:a:4",
+        "way/185718357:a:27",
+        "way/185718357:a:61",
+        "way/185718357:b:1",
+        "way/185718357:b:3",
+        "way/185718357:b:4",
+        "way/185718357:b:5"
+      ]
+    },
+    {
+      "type": "fence_missing_front_segment",
+      "severity": "major",
+      "count": 2336,
+      "examples": [
+        "way/185718357:a:2",
+        "way/185718357:a:4",
+        "way/185718357:a:61",
+        "way/185718357:b:1",
+        "way/185718357:b:3",
+        "way/185718357:b:4",
+        "way/185718357:b:5",
+        "way/185718357:b:21"
+      ]
+    },
+    {
+      "type": "fence_side_gap_unexpected",
+      "severity": "minor",
+      "count": 2250,
+      "examples": [
+        "way/185718357:a:24",
+        "way/185718357:a:24",
+        "way/185718357:a:27",
+        "way/185718357:a:29",
+        "way/185718357:a:29",
+        "way/185718357:a:30",
+        "way/185718357:a:37",
+        "way/185718357:a:39"
+      ]
+    },
+    {
+      "type": "fence_spine_shrunk",
+      "severity": "minor",
+      "count": 705,
+      "examples": [
+        "way/185718357:a:42",
+        "way/185718357:a:47",
+        "way/185718357:a:64",
+        "way/185718357:b:1",
+        "way/185718357:b:27",
+        "way/185718357:b:43",
+        "way/185718357:b:82",
+        "way/185718360:a:79"
+      ]
+    },
+    {
+      "type": "fence_spine_too_close",
+      "severity": "major",
+      "count": 357,
+      "examples": [
+        "way/185718357:a:37",
+        "way/185718357:a:49",
+        "way/185718360:a:16",
+        "way/185718360:a:16",
+        "way/185718360:a:18",
+        "way/185718360:a:18",
+        "way/185718360:a:19",
+        "way/185718360:a:53"
+      ]
+    },
+    {
+      "type": "house_inside_hotel_compound_bounds",
+      "severity": "info",
+      "count": 3,
+      "examples": [
+        "way/588295893:b:4 <> royal-tropicana",
+        "way/247220365:b:21 <> milton-park-hotel",
+        "way/161831976:b:20 <> chilla-luxury-suites"
+      ]
+    }
+  ],
+  "worst50": [
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/1168886182:a:16",
+      "otherId": null,
+      "kind": "party",
+      "x": 150.02,
+      "z": 637.57,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161797409:a:53",
+      "otherId": null,
+      "kind": "party",
+      "x": 1100.5,
+      "z": 4146.96,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161797409:b:51",
+      "otherId": null,
+      "kind": "party",
+      "x": 1068.36,
+      "z": 4078.96,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161831989:b:16",
+      "otherId": null,
+      "kind": "party",
+      "x": -670.07,
+      "z": 1034.96,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161832021:a:66",
+      "otherId": null,
+      "kind": "party",
+      "x": -667.78,
+      "z": 1026.29,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161832021:b:24",
+      "otherId": null,
+      "kind": "party",
+      "x": 240.07,
+      "z": 1089.67,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/185681454:b:26",
+      "otherId": null,
+      "kind": "party",
+      "x": 77.73,
+      "z": 1739.54,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/185681458:b:12",
+      "otherId": null,
+      "kind": "party",
+      "x": 303.3,
+      "z": 1984.49,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/185681458:b:5",
+      "otherId": null,
+      "kind": "party",
+      "x": 475.77,
+      "z": 2020.39,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/185718401:a:24",
+      "otherId": null,
+      "kind": "party",
+      "x": 777.79,
+      "z": 4776.52,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/185718499:a:5",
+      "otherId": null,
+      "kind": "party",
+      "x": 193.02,
+      "z": 6339.2,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713450:b:33",
+      "otherId": null,
+      "kind": "party",
+      "x": -49.15,
+      "z": -114.24,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713450:b:9",
+      "otherId": null,
+      "kind": "party",
+      "x": -47.44,
+      "z": 385.32,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713469:b:3",
+      "otherId": null,
+      "kind": "party",
+      "x": 243.12,
+      "z": 1222.97,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713469:b:7",
+      "otherId": null,
+      "kind": "party",
+      "x": 156.72,
+      "z": 1222.67,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713471:a:7",
+      "otherId": null,
+      "kind": "party",
+      "x": -14.15,
+      "z": 1322.96,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187713475:a:8",
+      "otherId": null,
+      "kind": "party",
+      "x": -14.71,
+      "z": 1418.74,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187828191:a:3",
+      "otherId": null,
+      "kind": "party",
+      "x": -837.72,
+      "z": 240.71,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187828193:b:5",
+      "otherId": null,
+      "kind": "party",
+      "x": -832.69,
+      "z": 366.51,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/187828635:a:7",
+      "otherId": null,
+      "kind": "party",
+      "x": 872.83,
+      "z": -693.57,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247082053:b:17",
+      "otherId": null,
+      "kind": "party",
+      "x": 1065.59,
+      "z": 1081.97,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247082081:a:0",
+      "otherId": null,
+      "kind": "party",
+      "x": 453.88,
+      "z": 3181.71,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247084398:a:4",
+      "otherId": null,
+      "kind": "party",
+      "x": -992.13,
+      "z": 1537.09,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247104137:a:2",
+      "otherId": null,
+      "kind": "party",
+      "x": 431.84,
+      "z": 2996.44,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247268983:a:8",
+      "otherId": null,
+      "kind": "party",
+      "x": -866.69,
+      "z": 5120.58,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/270843028:b:32",
+      "otherId": null,
+      "kind": "party",
+      "x": 543.2,
+      "z": 6509.5,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/284691774:a:5",
+      "otherId": null,
+      "kind": "party",
+      "x": -873.29,
+      "z": 5550.55,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/289545994:a:5",
+      "otherId": null,
+      "kind": "party",
+      "x": 401.21,
+      "z": 5830.57,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/289546362:b:15",
+      "otherId": null,
+      "kind": "party",
+      "x": 70.19,
+      "z": 5658.38,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/289547451:b:6",
+      "otherId": null,
+      "kind": "party",
+      "x": 257.36,
+      "z": 5758.65,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/291368104:b:4",
+      "otherId": null,
+      "kind": "party",
+      "x": 471.29,
+      "z": 6678.57,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/312685833:a:8",
+      "otherId": null,
+      "kind": "party",
+      "x": -453.3,
+      "z": 7137.36,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/32039128:b:43",
+      "otherId": null,
+      "kind": "party",
+      "x": -904.76,
+      "z": 5418.32,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/560850576:a:4",
+      "otherId": null,
+      "kind": "party",
+      "x": -925.54,
+      "z": 1616.93,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/560850588:b:0",
+      "otherId": null,
+      "kind": "party",
+      "x": -869.5,
+      "z": 2999.85,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/561671876:b:3",
+      "otherId": null,
+      "kind": "party",
+      "x": 615.03,
+      "z": -455.32,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588295896:a:11",
+      "otherId": null,
+      "kind": "party",
+      "x": 482.28,
+      "z": 2031.47,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588380909:a:0",
+      "otherId": null,
+      "kind": "party",
+      "x": 797.16,
+      "z": 7192.59,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588849016:b:8",
+      "otherId": null,
+      "kind": "party",
+      "x": 163.13,
+      "z": 5633.68,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588918332:a:0",
+      "otherId": null,
+      "kind": "party",
+      "x": 843.87,
+      "z": 6394.73,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/589104775:b:0",
+      "otherId": null,
+      "kind": "party",
+      "x": -312.55,
+      "z": 6138.74,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/925044401:b:18",
+      "otherId": null,
+      "kind": "party",
+      "x": -490.22,
+      "z": 121.94,
+      "metric": 40,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161832000:b:7",
+      "otherId": null,
+      "kind": "party",
+      "x": -15.59,
+      "z": 1464.72,
+      "metric": 38.05,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588918338:b:13",
+      "otherId": null,
+      "kind": "party",
+      "x": 1009.14,
+      "z": 6197.62,
+      "metric": 37.07,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/247305697:b:1",
+      "otherId": null,
+      "kind": "party",
+      "x": 1134.42,
+      "z": -464.84,
+      "metric": 35.68,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161797421:b:7",
+      "otherId": null,
+      "kind": "party",
+      "x": 1095.85,
+      "z": 4133.15,
+      "metric": 35,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/588263904:b:20",
+      "otherId": null,
+      "kind": "party",
+      "x": 474.88,
+      "z": 2090.64,
+      "metric": 35,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/589103792:a:4",
+      "otherId": null,
+      "kind": "party",
+      "x": 593.85,
+      "z": 5533.21,
+      "metric": 35,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/270843026:b:40",
+      "otherId": null,
+      "kind": "party",
+      "x": 674.77,
+      "z": 5896.52,
+      "metric": 34.15,
+      "detail": "party wall dropped by road guard"
+    },
+    {
+      "type": "fence_missing_party_wall",
+      "severity": "major",
+      "houseId": "way/161832021:a:37",
+      "otherId": null,
+      "kind": "party",
+      "x": -23.77,
+      "z": 1031.18,
+      "metric": 33.21,
+      "detail": "party wall dropped by road guard"
+    }
+  ],
+  "proposedPhase1Fixes": [
+    "Missing segments are dropped whole by segmentClearOfRoad; Phase 1 should clip/shorten segments at the clearance boundary (corner cuts) instead of dropping, so enclosures stay closed near junctions.",
+    "Spine shrink ladder: keep minimum spine length by shifting the spine toward the houses before shortening; only drop as a last resort and log it.",
+    "Party-wall skew: snap spine segment endpoints to the plot centreline grid of BOTH pair members (canonical pair centre already exists for the segment; extend it to party endpoints).",
+    "Any house removed/merged in Phase 1 must be listed by id with reason; counts before/after in the Phase 1 report.",
+    "If OSM footprints are ever reintroduced, use x1.0 (or per-parcel fit with overlap rejection) — x1.4 measurably creates overlaps in the raw data."
+  ],
+  "overlays": "In-game: load with ?audit-fences (green built/clear, amber <0.8m, red crossing, orange dropped, yellow shrunk spine, magenta bbox-overlapping houses)."
+}

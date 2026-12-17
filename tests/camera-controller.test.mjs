@@ -224,3 +224,82 @@ test('aircraft camera clears tagged ground structures', () => {
   const distance = Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
   assert.ok(distance > 4, `aircraft camera should not pull in below the flight deck, reached ${distance}`);
 });
+
+test('indoor camera adapts distance to room size and never exits building bounds', () => {
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+
+  const measureIndoor = (roomW, roomD) => {
+    const ctl = new CameraController();
+    ctl.snapNext = true;
+    ctl.update(camera, context({
+      inside: true,
+      playerPosition: new THREE.Vector3(0, 0, 0),
+      activeInterior: {
+        center: new THREE.Vector3(0, 0, 0),
+        roomW,
+        roomD,
+        floorY: 0,
+        ceilingY: 3.0,
+        buildingMinX: -6,
+        buildingMaxX: 6,
+        buildingMinZ: -6,
+        buildingMaxZ: 6,
+      }
+    }));
+    // Step a few frames so indoorDist converges.
+    for (let i = 0; i < 60; i++) {
+      ctl.update(camera, context({
+        dt: 1 / 60,
+        inside: true,
+        playerPosition: new THREE.Vector3(0, 0, 0),
+        activeInterior: {
+          center: new THREE.Vector3(0, 0, 0),
+          roomW,
+          roomD,
+          floorY: 0,
+          ceilingY: 3.0,
+          buildingMinX: -6,
+          buildingMaxX: 6,
+          buildingMinZ: -6,
+          buildingMaxZ: 6,
+        }
+      }));
+    }
+    return Math.hypot(ctl.position.x - ctl.target.x, ctl.position.z - ctl.target.z);
+  };
+
+  const smallDist = measureIndoor(2.2, 2.4);
+  const largeDist = measureIndoor(8.0, 9.0);
+  assert.ok(smallDist < 2.2, `small room should use compact camera distance, got ${smallDist}`);
+  assert.ok(largeDist > smallDist + 0.8, `large room (${largeDist}) should frame wider than small room (${smallDist})`);
+});
+
+test('indoor camera blocks wall penetration and steers around close walls', () => {
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 480);
+  const ctl = new CameraController();
+  const wallBehind = { minX: -3, maxX: 3, minY: 0, maxY: 3.0, minZ: 0.7, maxZ: 0.9 };
+  ctl.snapNext = true;
+
+  for (let i = 0; i < 45; i++) {
+    ctl.update(camera, context({
+      dt: 1 / 60,
+      inside: true,
+      playerPosition: new THREE.Vector3(0, 0, 0),
+      activeInterior: {
+        center: new THREE.Vector3(0, 0, -2),
+        roomW: 6,
+        roomD: 6,
+        floorY: 0,
+        ceilingY: 3.0,
+        buildingMinX: -3,
+        buildingMaxX: 3,
+        buildingMinZ: -5,
+        buildingMaxZ: 0.9,
+      },
+      interiorColliders: [wallBehind],
+    }));
+  }
+
+  assert.ok(ctl.position.z <= 0.7, `camera must stay in front of wallBehind (z=${ctl.position.z})`);
+  assert.ok(ctl.position.z >= -4.72, `camera must stay inside building bounds (z=${ctl.position.z})`);
+});

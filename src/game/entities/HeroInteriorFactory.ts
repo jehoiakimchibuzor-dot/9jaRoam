@@ -39,7 +39,7 @@
 import * as THREE from 'three';
 import {
   Batch, assets, C, hash32, mulberry32,
-  type Colr, type InteriorCollider, type RoomInfo, type RoomType, type WalkableInterior, type Portal,
+  type Colr, type InteriorBounds, type InteriorCollider, type RoomInfo, type RoomType, type WalkableInterior, type Portal, type WallPanel,
 } from './HouseInteriorFactory.ts';
 
 export type HeroKind = 'hotel' | 'hotelFloor' | 'rooftop' | 'lounge' | 'restaurant';
@@ -85,11 +85,15 @@ export class HeroInterior implements WalkableInterior {
   /** NPC / prop placement points by role */
   anchors: Record<string, Anchor[]> = {};
   readonly colliders: InteriorCollider[] = [];
+  readonly wallPanels: WallPanel[] = [];
+  readonly bounds: InteriorBounds;
 
   private B = { wall: new Batch(), furn: new Batch(), tile: new Batch(), wood: new Batch(), emis: new Batch(), day: new Batch(), glass: new Batch() };
+  private pendingWalls: { batch: Batch; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; exterior: boolean }[] = [];
   private emisMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private dayMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private zones: RoomInfo[] = [];
+  get rooms(): RoomInfo[] { return this.zones; }
   private surf: { x0: number; x1: number; z0: number; z1: number; y: number }[] = [];
   private lamps: Lamp[] = [];
   private fans: THREE.Object3D[] = [];
@@ -112,6 +116,7 @@ export class HeroInterior implements WalkableInterior {
       hotel: [18, 20, 4.4], hotelFloor: [14, 20, 3.0], rooftop: [18, 14, 6.0], lounge: [16, 18, 3.8], restaurant: [14, 14, 3.2],
     };
     [this.W, this.D, this.H] = dims[kind];
+    this.bounds = { x0: -0.25, x1: this.W + 0.25, z0: -0.25, z1: this.D + 0.25, maxY: this.H };
     switch (kind) {
       case 'hotel': this.buildHotel(); break;
       case 'hotelFloor': this.buildHotelFloor(); break;
@@ -186,8 +191,8 @@ export class HeroInterior implements WalkableInterior {
   private ceiling(x0: number, z0: number, x1: number, z1: number, y = this.H, c: Colr = CEIL): void { this.B.wall.ceilingQuad(x0, z0, x1, z1, y, c); }
 
   /** Axis-aligned wall slab with openings. axis 'x': runs along x occupying z∈[p0,p1]; axis 'z': runs along z occupying x∈[p0,p1]. */
-  private slab(axis: 'x' | 'z', p0: number, p1: number, s0: number, s1: number, color: Colr, ops: Op[] = [], h = this.H): void {
-    const W = this.B.wall, F = this.B.furn;
+  private slab(axis: 'x' | 'z', p0: number, p1: number, s0: number, s1: number, color: Colr, ops: Op[] = [], h = this.H, solidDoors = false): void {
+    const W = h > 0.05 ? new Batch() : this.B.wall, F = this.B.furn;
     const cp = (p0 + p1) / 2, t = p1 - p0;
     const box = (b: Batch, a: number, c: number, ya: number, yb: number, col: Colr, thick = t) => {
       if (c - a < 0.001 || yb - ya < 0.001) return;
@@ -212,13 +217,21 @@ export class HeroInterior implements WalkableInterior {
       cur = hi;
     }
     box(W, cur, s1, 0, h, color);
-    // colliders: windows are solid, doors/arches leave a gap
+    if (h > 0.05 && W.idx.length > 0) {
+      this.pendingWalls.push(
+        axis === 'x'
+          ? { batch: W, x0: s0, x1: s1, y0: 0, y1: h, z0: p0, z1: p1, exterior: solidDoors }
+          : { batch: W, x0: p0, x1: p1, y0: 0, y1: h, z0: s0, z1: s1, exterior: solidDoors }
+      );
+    }
+    // colliders: windows (and exterior shell doors) are solid; interior doors/arches leave a gap
     let cc = s0;
     const colBox = (a: number, c: number) => {
       if (c - a < 0.01) return;
       this.colliders.push(axis === 'x' ? { x0: a, x1: c, z0: p0, z1: p1, y0: 0, y1: h } : { x0: p0, x1: p1, z0: a, z1: c, y0: 0, y1: h });
     };
-    for (const o of sorted.filter((q) => q.kind === 'door' || q.kind === 'arch')) {
+    const gapOps = solidDoors ? [] : sorted.filter((q) => q.kind === 'door' || q.kind === 'arch');
+    for (const o of gapOps) {
       colBox(cc, Math.max(s0, o.pos - o.w / 2)); cc = Math.min(s1, o.pos + o.w / 2);
     }
     colBox(cc, s1);
@@ -227,10 +240,10 @@ export class HeroInterior implements WalkableInterior {
   /** Outer walls of a W×D room. ops by side: S (z=0), N (z=D), W (x=0), E (x=W) */
   private shell(color: Colr, ops: Partial<Record<'S' | 'N' | 'W' | 'E', Op[]>> = {}, h = this.H, t = 0.25): void {
     const { W, D } = this;
-    this.slab('x', -t, 0, -t, W + t, color, ops.S ?? [], h);
-    this.slab('x', D, D + t, -t, W + t, color, ops.N ?? [], h);
-    this.slab('z', -t, 0, 0, D, color, ops.W ?? [], h);
-    this.slab('z', W, W + t, 0, D, color, ops.E ?? [], h);
+    this.slab('x', -t, 0, -t, W + t, color, ops.S ?? [], h, true);
+    this.slab('x', D, D + t, -t, W + t, color, ops.N ?? [], h, true);
+    this.slab('z', -t, 0, 0, D, color, ops.W ?? [], h, true);
+    this.slab('z', W, W + t, 0, D, color, ops.E ?? [], h, true);
     // skirting
     const sk = '#f2efe7';
     this.B.wall.box(W / 2, 0.06, 0.01, W, 0.12, 0.02, sk); this.B.wall.box(W / 2, 0.06, D - 0.01, W, 0.12, 0.02, sk);
@@ -722,6 +735,18 @@ export class HeroInterior implements WalkableInterior {
     const A = assets();
     const add = (b: Batch, mat: THREE.Material) => { const m = b.toMesh(mat); if (m) this.group.add(m); };
     add(this.B.wall, A.wall); add(this.B.tile, A.tileMat); add(this.B.wood, A.woodMat); add(this.B.furn, A.furn);
+    for (const pw of this.pendingWalls) {
+      const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      const mesh = pw.batch.toMesh(mat);
+      if (mesh) {
+        this.group.add(mesh);
+        this.disposables.push(mat);
+        this.wallPanels.push({ x0: pw.x0, x1: pw.x1, y0: pw.y0, y1: pw.y1, z0: pw.z0, z1: pw.z1, mesh, material: mat, opacity: 1, exterior: pw.exterior });
+      } else {
+        mat.dispose();
+      }
+    }
+    this.pendingWalls = [];
     add(this.B.emis, this.emisMat); add(this.B.day, this.dayMat); add(this.B.glass, A.glass);
     this.group.add(new THREE.HemisphereLight(0xfff3df, 0x6b5a48, this.ambient));
     for (let i = 0; i < 3; i++) {

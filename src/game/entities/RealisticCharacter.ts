@@ -842,8 +842,8 @@ export class RealisticCharacter extends THREE.Group {
     const ride = this.pose === 'ride';
     for (const bone of b) bone.rotation.set(0, 0, 0);
     b[B.hips].position.y = HIPS_Y;
-    for (const sd of [B.legL, B.legR]) b[sd].rotation.x = ride ? -0.95 : -1.45;
-    for (const sd of [B.shinL, B.shinR]) b[sd].rotation.x = ride ? 1.3 : 1.5;
+    for (const sd of [B.legL, B.legR]) b[sd].rotation.x = ride ? -0.95 : -1.35;
+    for (const sd of [B.shinL, B.shinR]) b[sd].rotation.x = ride ? 1.3 : 0.62;
     if (ride) { b[B.legL].rotation.z = -0.12; b[B.legR].rotation.z = 0.12; }
     for (const sd of [B.armL, B.armR]) b[sd].rotation.x = ride ? -1.25 : -1.15;
     for (const sd of [B.foreL, B.foreR]) b[sd].rotation.x = ride ? -0.3 : -0.5;

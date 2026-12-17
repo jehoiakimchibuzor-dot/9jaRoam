@@ -22,8 +22,9 @@
  *   //   when inside, your normal player movement should be skipped: this system moves the player.
  */
 import * as THREE from 'three';
-import { InteriorManager, type Portal, type WalkableInterior } from './HouseInteriorFactory.ts';
+import { InteriorManager, type Portal, type RoomInfo, type WalkableInterior } from './HouseInteriorFactory.ts';
 import type { BuildingEntrance } from '../world/NigerianBuildingFactory.ts';
+import type { Collider } from '../world/City.ts';
 
 // ───────────────────────────── Door lookup ─────────────────────────────
 /** Spatial hash of building entrances (O(1) nearest-door queries). */
@@ -156,6 +157,11 @@ export class InteriorSystem {
   private walker: InteriorWalker | null = null;
   private entered: BuildingEntrance | null = null;
   private cooldown = 0;
+  private activeCameraRoom: RoomInfo | null = null;
+  private cachedWorldColliders: Collider[] = [];
+  private cachedColliderOwner: WalkableInterior | null = null;
+  private readonly _localCam = new THREE.Vector3();
+  private readonly _localHead = new THREE.Vector3();
   /** How close (m) the player must be to a door to get the prompt */
   enterRange = 2.0;
   /** 0 = night … 1 = day, forwarded to window panes */
@@ -171,6 +177,154 @@ export class InteriorSystem {
 
   get inside(): boolean { return this.current !== null; }
   get interior(): WalkableInterior | null { return this.current; }
+
+  /** Current room for camera framing, with doorway hysteresis and nearest-room fallback. */
+  getCameraRoom(): RoomInfo | null {
+    const hi = this.current;
+    const w = this.walker;
+    if (!hi || !w) return null;
+    const p = w.pos;
+    const hit = hi.roomAt?.(p.x, p.y, p.z) ?? null;
+    const prev = this.activeCameraRoom;
+    const floor = Math.max(0, Math.floor((p.y + 0.3) / 3.2));
+
+    if (prev && prev.floor === floor) {
+      const inPrevHyst =
+        p.x >= prev.x0 - 0.15 && p.x <= prev.x1 + 0.15 &&
+        p.z >= prev.z0 - 0.15 && p.z <= prev.z1 + 0.15;
+      if (inPrevHyst) {
+        if (!hit || hit === prev) return prev;
+        // Require crossing 0.12 m into the new room before switching to avoid doorway jitter.
+        const deepInNew =
+          p.x >= hit.x0 + 0.12 && p.x <= hit.x1 - 0.12 &&
+          p.z >= hit.z0 + 0.12 && p.z <= hit.z1 - 0.12;
+        if (!deepInNew) return prev;
+      }
+    }
+
+    if (hit) {
+      this.activeCameraRoom = hit;
+      return hit;
+    }
+
+    const rooms = hi.rooms;
+    if (rooms && rooms.length > 0) {
+      let best: RoomInfo | null = null;
+      let bestDist = Infinity;
+      for (const r of rooms) {
+        const floorPenalty = r.floor === floor ? 0 : 100;
+        const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
+        const dz = Math.max(r.z0 - p.z, 0, p.z - r.z1);
+        const d = floorPenalty + Math.hypot(dx, dz);
+        if (d < bestDist) {
+          bestDist = d;
+          best = r;
+        }
+      }
+      this.activeCameraRoom = best;
+      return best;
+    }
+    return null;
+  }
+
+  /** Interior wall/furniture colliders shifted into world space (cached per interior). */
+  getWorldCameraColliders(): readonly Collider[] {
+    const hi = this.current;
+    if (!hi) return [];
+    if (this.cachedColliderOwner !== hi) {
+      const ox = this.manager.origin.x;
+      const oy = this.manager.origin.y;
+      const oz = this.manager.origin.z;
+      this.cachedWorldColliders = hi.colliders.map((c) => ({
+        minX: c.x0 + ox,
+        maxX: c.x1 + ox,
+        minY: c.y0 + oy,
+        maxY: c.y1 + oy,
+        minZ: c.z0 + oz,
+        maxZ: c.z1 + oz,
+      }));
+      this.cachedColliderOwner = hi;
+    }
+    return this.cachedWorldColliders;
+  }
+
+  /**
+   * Selectively fade only the wall panels obstructing the camera-to-player
+   * sightline, restoring all others smoothly.
+   */
+  updateWallOcclusion(cameraWorldPos: THREE.Vector3, playerWorldHead: THREE.Vector3, dt: number): void {
+    const panels = this.current?.wallPanels;
+    if (!panels || panels.length === 0) return;
+    const ox = this.manager.origin.x;
+    const oy = this.manager.origin.y;
+    const oz = this.manager.origin.z;
+    const cam = this._localCam.set(cameraWorldPos.x - ox, cameraWorldPos.y - oy, cameraWorldPos.z - oz);
+    const head = this._localHead.set(playerWorldHead.x - ox, playerWorldHead.y - oy, playerWorldHead.z - oz);
+    const dx = cam.x - head.x;
+    const dy = cam.y - head.y;
+    const dz = cam.z - head.z;
+    const damp = Math.min(1, 1 - Math.exp(-12 * Math.max(0.001, dt)));
+    const pad = 0.16;
+
+    for (const p of panels) {
+      // Never fade exterior walls: city.group is hidden indoors, so fading an
+      // exterior wall (e.g. near upstairs windows) exposes the void outside.
+      if (p.exterior) {
+        if (p.opacity < 1 || p.material.transparent) {
+          p.opacity = 1;
+          p.material.transparent = false;
+          p.material.depthWrite = true;
+          p.material.opacity = 1;
+          p.material.needsUpdate = true;
+        }
+        continue;
+      }
+      // Check segment head -> cam against expanded panel AABB, or camera proximity.
+      let tMin = 0;
+      let tMax = 1;
+      const axes: [number, number, number, number][] = [
+        [head.x, dx, p.x0 - pad, p.x1 + pad],
+        [head.y, dy, p.y0 - pad, p.y1 + pad],
+        [head.z, dz, p.z0 - pad, p.z1 + pad],
+      ];
+      let hits = true;
+      for (const [o, d, b0, b1] of axes) {
+        if (Math.abs(d) < 1e-6) {
+          if (o < b0 || o > b1) { hits = false; break; }
+        } else {
+          const t1 = (b0 - o) / d;
+          const t2 = (b1 - o) / d;
+          tMin = Math.max(tMin, Math.min(t1, t2));
+          tMax = Math.min(tMax, Math.max(t1, t2));
+          if (tMin > tMax) { hits = false; break; }
+        }
+      }
+      // Also fade if the camera itself is pressed right up against this wall.
+      const cx = Math.max(p.x0, Math.min(cam.x, p.x1));
+      const cy = Math.max(p.y0, Math.min(cam.y, p.y1));
+      const cz = Math.max(p.z0, Math.min(cam.z, p.z1));
+      const nearCam = Math.hypot(cam.x - cx, cam.y - cy, cam.z - cz) < 0.25;
+
+      const targetOpacity = (hits || nearCam) ? 0.16 : 1.0;
+      p.opacity += (targetOpacity - p.opacity) * damp;
+      if (p.opacity >= 0.99) {
+        p.opacity = 1;
+        if (p.material.transparent) {
+          p.material.transparent = false;
+          p.material.depthWrite = true;
+          p.material.opacity = 1;
+          p.material.needsUpdate = true;
+        }
+      } else {
+        if (!p.material.transparent) {
+          p.material.transparent = true;
+          p.material.depthWrite = false;
+          p.material.needsUpdate = true;
+        }
+        p.material.opacity = p.opacity;
+      }
+    }
+  }
 
   /** Replace the entrance list (e.g. after streaming in another district) */
   setEntrances(entrances: BuildingEntrance[]): void { this.doors = new DoorIndex(entrances); }
@@ -282,6 +436,9 @@ export class InteriorSystem {
     }
     this.current = null;
     this.walker = null;
+    this.activeCameraRoom = null;
+    this.cachedColliderOwner = null;
+    this.cachedWorldColliders = [];
   }
 
   /** Dispose the interior and put the player back on the street, facing away from the door. */

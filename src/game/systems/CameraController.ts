@@ -8,8 +8,15 @@ export interface CameraInteriorBounds {
   center: THREE.Vector3;
   roomW: number;
   roomD: number;
+  /** Optional floor Y of the current room (defaults to 0). */
+  floorY?: number;
   /** Optional taller ceiling, used by the mansion's upper floor. */
   ceilingY?: number;
+  /** Optional outer building bounds (world space) so camera never exits the shell. */
+  buildingMinX?: number;
+  buildingMaxX?: number;
+  buildingMinZ?: number;
+  buildingMaxZ?: number;
 }
 
 export type CameraColliderQuery = (
@@ -41,6 +48,8 @@ export interface CameraUpdateContext {
   nitroBoostInput: number;
   interiorCeiling: number;
   queryCameraColliders: CameraColliderQuery;
+  /** Optional interior wall/furniture colliders in world space. */
+  interiorColliders?: readonly Collider[];
 }
 
 /**
@@ -58,6 +67,9 @@ export class CameraController {
   readonly target = new THREE.Vector3();
   readonly direction = new THREE.Vector3();
   private readonly desired = new THREE.Vector3();
+  private wasInside = false;
+  private indoorDist = 2.6;
+  private avoidYaw = 0;
 
   applyLook(lookX: number, lookY: number, zoom: number): void {
     this.yaw -= lookX * 0.0045;
@@ -118,6 +130,27 @@ export class CameraController {
     // rooftop height. Pinching still controls the base distance.
     const pitchBoom =
       !driving && !inside && !falling ? clamp((pitch - 0.45) / 0.85, 0, 1) * 12 : 0;
+
+    let roomIdealDist = 2.6;
+    let roomMinDim = 4;
+    if (inside && ctx.activeInterior) {
+      const r = ctx.activeInterior;
+      roomMinDim = Math.max(1.2, Math.min(r.roomW, r.roomD));
+      const areaSpan = Math.sqrt(Math.max(1, r.roomW * r.roomD));
+      roomIdealDist = clamp(Math.min(roomMinDim * 0.72, areaSpan * 0.48), 1.65, 4.0);
+    }
+    if (inside && !this.wasInside) {
+      this.indoorDist = Math.max(1.55, roomIdealDist * 0.88);
+      this.avoidYaw = 0;
+    } else if (!inside && this.wasInside) {
+      this.avoidYaw = 0;
+    }
+    if (inside) {
+      const distDamp = this.snapNext ? 1 : 1 - Math.exp(-5.0 * dt);
+      this.indoorDist += (roomIdealDist - this.indoorDist) * distDamp;
+    }
+    this.wasInside = inside;
+
     const dist = driving
       ? clamp(
           this.distance + bridgeBlend * 4.5 + (isBike ? 3.2 : 5) + flightBoom,
@@ -127,70 +160,126 @@ export class CameraController {
       : passenger
         ? clamp(this.distance + 3.2, 4.5, 12)
         : inside
-        ? clamp(this.distance, 2.2, 3.0)
-        : falling
-          ? Math.max(this.distance, 7.5)
-          : this.distance + pitchBoom;
-    const offX = Math.sin(this.yaw) * Math.cos(pitch) * dist;
-    const offY = Math.sin(pitch) * dist + (driving ? 0.25 : passenger ? 0.45 : inside ? 0.35 : 0.65);
-    const offZ = Math.cos(this.yaw) * Math.cos(pitch) * dist;
-    const desired = this.desired.set(
-      base.x + offX,
-      Math.max(0.55, baseY + height + offY),
-      base.z + offZ
-    );
+          ? this.indoorDist
+          : falling
+            ? Math.max(this.distance, 7.5)
+            : this.distance + pitchBoom;
 
-    if (inside && ctx.activeInterior) {
+    const indoorColliders = inside
+      ? (ctx.interiorColliders ?? ctx.queryCameraColliders(base.x, base.z, base.x, base.z, dist + 1))
+      : null;
+
+    const computeRay = (yawAngle: number): { hit: number; length: number; dx: number; dy: number; dz: number } => {
+      const oX = Math.sin(yawAngle) * Math.cos(pitch) * dist;
+      const smallRoomLift = inside ? clamp((3.2 - roomMinDim) * 0.08, 0, 0.25) : 0;
+      const oY = Math.sin(pitch) * dist + (driving ? 0.25 : passenger ? 0.45 : inside ? 0.22 + smallRoomLift : 0.65);
+      const oZ = Math.cos(yawAngle) * Math.cos(pitch) * dist;
+      const destX = base.x + oX;
+      const destY = Math.max(inside ? (ctx.activeInterior?.floorY ?? baseY) + 0.25 : 0.55, baseY + height + oY);
+      const destZ = base.z + oZ;
+      const rx = destX - base.x;
+      const rz = destZ - base.z;
+      const len = Math.hypot(rx, rz);
+      if (len <= 0.01) return { hit: len, length: len, dx: destX, dy: destY, dz: destZ };
+      const cands = inside
+        ? indoorColliders!
+        : ctx.queryCameraColliders(base.x, base.z, destX, destZ, 1);
+      this.direction.set(rx / len, 0, rz / len);
+      const margin = inside ? 0.18 : 0.5;
+      const minY = Math.min(targetY, destY) - margin;
+      const maxY = Math.max(targetY, destY) + margin;
+      const hit = rayWallDistance(cands, base, this.direction, len, minY, maxY, targetY, destY);
+      return { hit, length: len, dx: destX, dy: destY, dz: destZ };
+    };
+
+    if (inside && indoorColliders && indoorColliders.length > 0) {
+      const primary = computeRay(this.yaw);
+      const current = this.avoidYaw === 0 ? primary : computeRay(this.yaw + this.avoidYaw);
+      if (current.hit < Math.min(1.25, dist * 0.55)) {
+        let bestOff = this.avoidYaw;
+        let bestHit = current.hit;
+        for (const off of [0.42, -0.42, 0.85, -0.85, 1.3, -1.3]) {
+          const probe = computeRay(this.yaw + off);
+          if (probe.hit > bestHit + 0.35) {
+            bestHit = probe.hit;
+            bestOff = off;
+          }
+        }
+        const steerDamp = this.snapNext ? 1 : 1 - Math.exp(-5.5 * dt);
+        this.avoidYaw += (bestOff - this.avoidYaw) * steerDamp;
+      } else if (primary.hit >= Math.min(1.5, dist * 0.7)) {
+        const decayDamp = this.snapNext ? 1 : 1 - Math.exp(-3.5 * dt);
+        this.avoidYaw += (0 - this.avoidYaw) * decayDamp;
+      }
+    }
+
+    const activeYaw = inside ? this.yaw + this.avoidYaw : this.yaw;
+    const res = computeRay(activeYaw);
+    const desired = this.desired.set(res.dx, res.dy, res.dz);
+    const ox = desired.x - base.x;
+    const oz = desired.z - base.z;
+    const length = res.length;
+    if (length > 0.01 && res.hit < length) {
+      const pad = inside ? 0.25 : 0.3;
+      const minFrac = inside ? Math.min(0.45, 0.7 / length) : 0.32;
+      const k = Math.max(minFrac, (res.hit - pad) / length);
+      const baseLift = baseY + height + (inside ? 0.22 : 0.65);
+      const lift = desired.y - baseLift;
+      desired.x = base.x + ox * k;
+      desired.z = base.z + oz * k;
+      desired.y = Math.max(inside ? (ctx.activeInterior?.floorY ?? baseY) + 0.25 : 0.55, baseLift + lift * k);
+    }
+
+    const clampToInteriorBounds = (pt: THREE.Vector3) => {
+      if (!inside || !ctx.activeInterior) return;
       const room = ctx.activeInterior;
-      const margin = 0.55;
-      desired.x = clamp(
-        desired.x,
-        room.center.x - room.roomW / 2 + margin,
-        room.center.x + room.roomW / 2 - margin
-      );
-      desired.z = clamp(
-        desired.z,
-        room.center.z - room.roomD / 2 + margin,
-        room.center.z + room.roomD / 2 - margin
-      );
-      desired.y = Math.min(desired.y, (room.ceilingY ?? ctx.interiorCeiling) - 0.45);
-    } else {
-      const ox = desired.x - base.x;
-      const oz = desired.z - base.z;
-      const length = Math.hypot(ox, oz);
-      if (length > 0.01) {
-        this.direction.set(ox / length, 0, oz / length);
-        const candidates = ctx.queryCameraColliders(base.x, base.z, desired.x, desired.z, 1);
-        // Only colliders touching the actual sloped sightline may pull the
-        // camera in. The broad band is a cheap prefilter; rayWallDistance then
-        // interpolates Y at the collider's XZ entry/exit. Untagged colliders
-        // stay vertically infinite and keep blocking as before.
-        const margin = 0.5;
-        const minY = Math.min(targetY, desired.y) - margin;
-        const maxY = Math.max(targetY, desired.y) + margin;
-        const hit = rayWallDistance(
-          candidates,
-          base,
-          this.direction,
-          length,
-          minY,
-          maxY,
-          targetY,
-          desired.y
-        );
-        if (hit < length) {
-          const k = Math.max(0.32, (hit - 0.3) / length);
-          const lift = desired.y - (baseY + height + 0.65);
-          desired.x = base.x + ox * k;
-          desired.z = base.z + oz * k;
-          desired.y = baseY + height + 0.65 + lift * k;
+      if (
+        room.buildingMinX !== undefined &&
+        room.buildingMaxX !== undefined &&
+        room.buildingMinZ !== undefined &&
+        room.buildingMaxZ !== undefined
+      ) {
+        const bPad = 0.28;
+        pt.x = clamp(pt.x, room.buildingMinX + bPad, room.buildingMaxX - bPad);
+        pt.z = clamp(pt.z, room.buildingMinZ + bPad, room.buildingMaxZ - bPad);
+      } else {
+        const margin = 0.55;
+        pt.x = clamp(pt.x, room.center.x - room.roomW / 2 + margin, room.center.x + room.roomW / 2 - margin);
+        pt.z = clamp(pt.z, room.center.z - room.roomD / 2 + margin, room.center.z + room.roomD / 2 - margin);
+      }
+      const floorY = room.floorY ?? 0;
+      const ceilY = Math.max(targetY + 0.55, room.ceilingY ?? ctx.interiorCeiling);
+      pt.y = clamp(pt.y, floorY + 0.25, ceilY - 0.45);
+    };
+
+    clampToInteriorBounds(desired);
+
+    const damp = this.snapNext ? 1 : 1 - Math.exp(-(chasing ? 7 : inside ? 10 : 9) * dt);
+    this.snapNext = false;
+    this.position.lerp(desired, damp);
+
+    // Post-lerp validation indoors: never allow interpolation to cut through a wall or exit shell.
+    if (inside) {
+      clampToInteriorBounds(this.position);
+      if (indoorColliders && indoorColliders.length > 0) {
+        const px = this.position.x - base.x;
+        const pz = this.position.z - base.z;
+        const pLen = Math.hypot(px, pz);
+        if (pLen > 0.01) {
+          this.direction.set(px / pLen, 0, pz / pLen);
+          const pMinY = Math.min(targetY, this.position.y) - 0.15;
+          const pMaxY = Math.max(targetY, this.position.y) + 0.15;
+          const pHit = rayWallDistance(indoorColliders, base, this.direction, pLen, pMinY, pMaxY, targetY, this.position.y);
+          if (pHit < pLen) {
+            const k = Math.max(Math.min(0.45, 0.7 / pLen), (pHit - 0.22) / pLen);
+            this.position.x = base.x + px * k;
+            this.position.z = base.z + pz * k;
+            this.position.y = targetY + (this.position.y - targetY) * k;
+          }
         }
       }
     }
 
-    const damp = this.snapNext ? 1 : 1 - Math.exp(-(chasing ? 7 : 9) * dt);
-    this.snapNext = false;
-    this.position.lerp(desired, damp);
     camera.position.copy(this.position);
     if (this.shake > 0.001) {
       const amp = this.shake * 0.32;

@@ -19,6 +19,12 @@ import {
   SABON_GARI_MAP
 } from './SabonGariMap.ts';
 import { NigerianBuildingFactory } from './NigerianBuildingFactory.ts';
+import overridesData from './data/sabon-gari-overrides.json' with { type: 'json' };
+
+/** Manual house removals (Phase 1 overrides): skipped at generation, ids stable. */
+const REMOVED_HOUSE_IDS = new Set<string>(
+  (overridesData as { removeHouseIds?: string[] }).removeHouseIds ?? []
+);
 
 /** Minimum clear ground between neighbouring houses — they never touch. */
 const HOUSE_GAP_METRES = 1.2;
@@ -391,6 +397,7 @@ export function generateSabonGariHouses(network: RoadNetwork): GeneratedHouse[] 
             + FRONT_YARD_METRES + depth / 2;
           const frontRing = rectRing(roadX + nx * frontOffset, roadZ + nz * frontOffset, tx, tz, nx, nz, houseWidth, depth);
           if (!acceptable(frontRing)) continue;
+          if (REMOVED_HOUSE_IDS.has(seedId)) break;
           const numberKey = `${line.id}|${sideSign}`;
           const sequence = numberCounters.get(numberKey) ?? 0;
           numberCounters.set(numberKey, sequence + 1);
@@ -2061,13 +2068,33 @@ function setGateLeafMatrix(
  * rows meet — no road behind the houses, only that shared wall with the
  * small backyards of both rows touching its two sides.
  */
+/**
+ * One attempted compound fence segment, recorded during the build for the
+ * Phase 0 audit (scripts/audit-houses-fences.mjs) and the ?audit-fences
+ * debug overlay. `built` is false when the road-clearance guard dropped the
+ * segment (leaving a hole in the enclosure); `shrunk` marks spine segments
+ * shortened to clear a carriageway. Recording changes no geometry.
+ */
+export interface CompoundFenceSegment {
+  readonly houseId: string;
+  readonly counterpartId?: string;
+  readonly kind: 'front' | 'gate' | 'party' | 'spine' | 'chamfer';
+  readonly x1: number; readonly z1: number;
+  readonly x2: number; readonly z2: number;
+  readonly height: number;
+  readonly built: boolean;
+  readonly shrunk?: boolean;
+}
+
 function buildCompoundWalls(
   houses: readonly GeneratedHouse[],
   colliders: Collider[],
-  network: RoadNetwork
-): { group: THREE.Group; updateGates: (dt: number, focus?: THREE.Vector3 | null) => void; bulbs: THREE.Points | null } {
+  network: RoadNetwork,
+  keepOutPolys: readonly (readonly { x: number; z: number }[])[] = []
+): { group: THREE.Group; updateGates: (dt: number, focus?: THREE.Vector3 | null) => void; bulbs: THREE.Points | null; segments: CompoundFenceSegment[]; lots: { houseId: string; polygon: { x: number; z: number }[] }[] } {
   const group = new THREE.Group();
   group.name = 'Sabon Gari compound walls group';
+  const segments: CompoundFenceSegment[] = [];
   const ashMaterial = new THREE.MeshStandardMaterial({ color: 0x9b978e, roughness: 1, side: THREE.DoubleSide });
   const gateMaterial = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.6, metalness: 0.45, side: THREE.DoubleSide });
   const wallPositions: number[] = [];
@@ -2100,7 +2127,7 @@ function buildCompoundWalls(
     pavingPositions.push(x1, 0.02, z1, x2, 0.02, z2, x3, 0.02, z3, x4, 0.02, z4);
     pavingIndices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  const addWallCollider = (x1: number, z1: number, x2: number, z2: number, h: number): void => {
+  const addWallCollider = (x1: number, z1: number, x2: number, z2: number, h: number, hz = 0.375): void => {
     // Subdivide long/rotated segments into short oriented chunks so the
     // axis-aligned envelope stays tight (no big empty blocking corners).
     const length = Math.hypot(x2 - x1, z2 - z1);
@@ -2123,7 +2150,7 @@ function buildCompoundWalls(
           cx: (ax + bx) / 2,
           cz: (az + bz) / 2,
           hx: length / steps / 2 + 0.2,
-          hz: 0.375,
+          hz,
           ux,
           uz
         }
@@ -2173,6 +2200,227 @@ function buildCompoundWalls(
     }
     return true;
   };
+
+  // Phase 1 lot-based fence clipping: every fence segment is clipped
+  // against road carriageways (keep >= 0.2 m clear, sampled) and against
+  // every house/hotel footprint (exact convex interval subtraction), so a
+  // built span can never enter a carriageway or a building. Boundary-hugging
+  // runs (a party wall flush along a side wall, midpoint on the boundary)
+  // are kept — they are the lot edge, not a penetration.
+  interface FenceSpan { x1: number; z1: number; x2: number; z2: number }
+  type RingPts = readonly { x: number; z: number }[];
+  interface KeepOutEntry { ring: RingPts; minX: number; maxX: number; minZ: number; maxZ: number }
+  const keepOutGrid = new Map<string, KeepOutEntry[]>();
+  {
+    const CELL = 16;
+    const addRing = (ring: RingPts): void => {
+      if (ring.length < 3) return;
+      const entry: KeepOutEntry = {
+        ring,
+        minX: Math.min(...ring.map((p) => p.x)) - 0.5,
+        maxX: Math.max(...ring.map((p) => p.x)) + 0.5,
+        minZ: Math.min(...ring.map((p) => p.z)) - 0.5,
+        maxZ: Math.max(...ring.map((p) => p.z)) + 0.5
+      };
+      for (let cx = Math.floor(entry.minX / CELL); cx <= Math.floor(entry.maxX / CELL); cx += 1) {
+        for (let cz = Math.floor(entry.minZ / CELL); cz <= Math.floor(entry.maxZ / CELL); cz += 1) {
+          const key = `${cx}:${cz}`;
+          const cell = keepOutGrid.get(key) ?? [];
+          cell.push(entry);
+          keepOutGrid.set(key, cell);
+        }
+      }
+    };
+    for (const house of houses) addRing(house.ring);
+    for (const poly of keepOutPolys) addRing(poly);
+  }
+  // Candidate rings near a segment: sample the segment every 4 m and take
+  // the 3x3 cells around each sample (a house the segment passes through
+  // is always within one cell of a sample on the segment).
+  const keepOutCandidates = (x1: number, z1: number, x2: number, z2: number): RingPts[] => {
+    const seen = new Set<KeepOutEntry>();
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.ceil(len / 4));
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const px = x1 + (x2 - x1) * t;
+      const pz = z1 + (z2 - z1) * t;
+      const ccx = Math.floor(px / 16);
+      const ccz = Math.floor(pz / 16);
+      for (let cx = ccx - 1; cx <= ccx + 1; cx += 1) {
+        for (let cz = ccz - 1; cz <= ccz + 1; cz += 1) {
+          for (const entry of keepOutGrid.get(`${cx}:${cz}`) ?? []) seen.add(entry);
+        }
+      }
+    }
+    const segMinX = Math.min(x1, x2); const segMaxX = Math.max(x1, x2);
+    const segMinZ = Math.min(z1, z2); const segMaxZ = Math.max(z1, z2);
+    const out: RingPts[] = [];
+    for (const entry of seen) {
+      if (entry.maxX < segMinX || entry.minX > segMaxX || entry.maxZ < segMinZ || entry.minZ > segMaxZ) continue;
+      out.push(entry.ring);
+    }
+    return out;
+  };
+  function segmentInsideInterval(
+    x1: number, z1: number, x2: number, z2: number, ring: RingPts
+  ): [number, number] | null {
+    const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length;
+    const cz = ring.reduce((s, p) => s + p.z, 0) / ring.length;
+    const dx = x2 - x1; const dz = z2 - z1;
+    let t0 = 0; let t1 = 1;
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]; const b = ring[(i + 1) % ring.length];
+      let nx = -(b.z - a.z); let nz = b.x - a.x;
+      const nl = Math.hypot(nx, nz) || 1;
+      nx /= nl; nz /= nl;
+      if (nx * (cx - a.x) + nz * (cz - a.z) < 0) { nx = -nx; nz = -nz; }
+      const denom = nx * dx + nz * dz;
+      const value0 = nx * (x1 - a.x) + nz * (z1 - a.z);
+      if (Math.abs(denom) < 1e-9) {
+        if (value0 < -0.01) return null;
+        continue;
+      }
+      const tc = -value0 / denom;
+      if (denom > 0) t0 = Math.max(t0, tc); else t1 = Math.min(t1, tc);
+      if (t0 > t1) return null;
+    }
+    if (t0 > t1) return null;
+    // Boundary-hugging run (flush along an edge): keep only when the whole
+    // inside interval stays within 2 cm of the boundary AND runs parallel
+    // to the edge nearest its midpoint. Flush lot edges are collinear to
+    // float precision; angled grazes and endpoint-inside penetrations fail
+    // one of these and are clipped.
+    const edgeDistAt = (px: number, pz: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < ring.length; i += 1) {
+        const a = ring[i]; const b = ring[(i + 1) % ring.length];
+        best = Math.min(best, pointToSegmentDistance(px, pz, a.x, a.z, b.x, b.z));
+      }
+      return best;
+    };
+    let maxSampleDist = 0;
+    for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+      const ts = t0 + (t1 - t0) * f;
+      maxSampleDist = Math.max(maxSampleDist, edgeDistAt(x1 + dx * ts, z1 + dz * ts));
+    }
+    if (maxSampleDist < 0.02) {
+      const segLen = Math.hypot(dx, dz) || 1;
+      const segUx = dx / segLen; const segUz = dz / segLen;
+      const tm = (t0 + t1) / 2;
+      const mx = x1 + dx * tm; const mz = z1 + dz * tm;
+      let nearIdx = 0; let nearDist = Infinity;
+      for (let i = 0; i < ring.length; i += 1) {
+        const a = ring[i]; const b = ring[(i + 1) % ring.length];
+        const dEdge = pointToSegmentDistance(mx, mz, a.x, a.z, b.x, b.z);
+        if (dEdge < nearDist) { nearDist = dEdge; nearIdx = i; }
+      }
+      const ea = ring[nearIdx]; const eb = ring[(nearIdx + 1) % ring.length];
+      const ex = eb.x - ea.x; const ez = eb.z - ea.z;
+      const el = Math.hypot(ex, ez) || 1;
+      if (Math.abs((ex / el) * segUx + (ez / el) * segUz) >= 0.9995) return null;
+    }
+    return [t0, t1];
+  }
+  const clipFenceSegment = (x1: number, z1: number, x2: number, z2: number): FenceSpan[] => {
+    const dx = x2 - x1; const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) return [];
+    let pieces: [number, number][] = [[0, 1]];
+    const candidates = keepOutCandidates(x1, z1, x2, z2);
+    for (const ring of candidates) {
+      const iv = segmentInsideInterval(x1, z1, x2, z2, ring);
+      if (!iv) continue;
+      const grow = 0.03 / len;
+      const cut0 = Math.max(0, iv[0] - grow);
+      const cut1 = Math.min(1, iv[1] + grow);
+      const next: [number, number][] = [];
+      for (const [p0, p1] of pieces) {
+        if (cut1 <= p0 || cut0 >= p1) { next.push([p0, p1]); continue; }
+        if (cut0 > p0) next.push([p0, cut0]);
+        if (cut1 < p1) next.push([cut1, p1]);
+      }
+      pieces = next;
+      if (!pieces.length) break;
+    }
+    const spans: FenceSpan[] = [];
+    for (const [t0, t1] of pieces) {
+      const subLen = (t1 - t0) * len;
+      if (subLen < 0.4) continue;
+      const steps = Math.max(1, Math.ceil(subLen / 1));
+      let runStart: number | null = null;
+      let prevT = t0;
+      for (let i = 0; i <= steps; i += 1) {
+        const t = t0 + (t1 - t0) * (i / steps);
+        const clear = roadClearanceAt(x1 + dx * t, z1 + dz * t) >= 0.2;
+        if (clear && runStart === null) runStart = t;
+        if (!clear && runStart !== null) {
+          if ((prevT - runStart) * len >= 0.4) {
+            spans.push({ x1: x1 + dx * runStart, z1: z1 + dz * runStart, x2: x1 + dx * prevT, z2: z1 + dz * prevT });
+          }
+          runStart = null;
+        }
+        prevT = t;
+      }
+      if (runStart !== null && (1 - 0) && (prevT - runStart) * len >= 0.4) {
+        spans.push({ x1: x1 + dx * runStart, z1: z1 + dz * runStart, x2: x1 + dx * prevT, z2: z1 + dz * prevT });
+      }
+    }
+    return spans;
+  };
+  // Clip + record one fence segment: built span records plus dropped gap
+  // records for whatever the roads/houses cut away. Returns the spans so the
+  // caller can push geometry/colliders per kind.
+  const recordSpans = (
+    houseIds: readonly string[],
+    kind: CompoundFenceSegment['kind'],
+    x1: number, z1: number, x2: number, z2: number,
+    height: number,
+    spans: FenceSpan[],
+    opts: { shrunk?: boolean } = {}
+  ): FenceSpan[] => {
+    const dx = x2 - x1; const dz = z2 - z1;
+    const lenSq = dx * dx + dz * dz || 1e-9;
+    const paramOf = (px: number, pz: number): number => ((px - x1) * dx + (pz - z1) * dz) / lenSq;
+    const covered = spans
+      .map((s) => { const a = paramOf(s.x1, s.z1); const b = paramOf(s.x2, s.z2); return a <= b ? [a, b] as [number, number] : [b, a] as [number, number]; })
+      .sort((a, b) => a[0] - b[0]);
+    const gaps: [number, number][] = [];
+    let cursor = 0;
+    for (const [a, b] of covered) {
+      if (a > cursor) gaps.push([cursor, a]);
+      cursor = Math.max(cursor, b);
+    }
+    if (cursor < 1) gaps.push([cursor, 1]);
+    for (const houseId of houseIds) {
+      const counterpartId = houseIds.length > 1 ? houseIds.find((id) => id !== houseId) : undefined;
+      for (const span of spans) {
+        segments.push({ houseId, counterpartId, kind, x1: span.x1, z1: span.z1, x2: span.x2, z2: span.z2, height, built: true, shrunk: opts.shrunk });
+      }
+      for (const [g0, g1] of gaps) {
+        if ((g1 - g0) * Math.sqrt(lenSq) < 0.05) continue;
+        segments.push({
+          houseId, counterpartId, kind,
+          x1: x1 + dx * g0, z1: z1 + dz * g0, x2: x1 + dx * g1, z2: z1 + dz * g1,
+          height, built: false
+        });
+      }
+    }
+    return spans;
+  };
+  const emitFence = (
+    houseIds: readonly string[],
+    kind: CompoundFenceSegment['kind'],
+    x1: number, z1: number, x2: number, z2: number,
+    height: number,
+    opts: { shrunk?: boolean } = {}
+  ): FenceSpan[] => recordSpans(houseIds, kind, x1, z1, x2, z2, height, clipFenceSegment(x1, z1, x2, z2), opts);
+  const frontSpansByHouse = new Map<string, FenceSpan[]>();
+  const frontCornersByHouse = new Map<string, { x: number; z: number }[]>();
+  const partySpansByHouse = new Map<string, { cornerIndex: number; spans: FenceSpan[] }[]>();
+  const spineSpansByHouse = new Map<string, FenceSpan[]>();
+  const spineRotById = new Map<string, number>();
+  const lots: { houseId: string; polygon: { x: number; z: number }[] }[] = [];
 
   interface HouseGeom {
     frontMidX: number; frontMidZ: number;
@@ -2247,28 +2495,35 @@ function buildCompoundWalls(
     // path from the gate across the front yard to the house door.
     const plotWallMidX = geom.wallMidX + geom.tx * geom.parkingSide * (PARKING_STRIP_METRES / 2);
     const plotWallMidZ = geom.wallMidZ + geom.tz * geom.parkingSide * (PARKING_STRIP_METRES / 2);
-    const gateCentreX = plotWallMidX + geom.tx * geom.parkingSide * (geom.plotLen / 2 - PARKING_STRIP_METRES / 2);
-    const gateCentreZ = plotWallMidZ + geom.tz * geom.parkingSide * (geom.plotLen / 2 - PARKING_STRIP_METRES / 2);
     const gateHalf = 2.45;
+    // Gate far hinge lands exactly on the plot corner: no 0.05 m stub wall.
+    const gateCentreX = plotWallMidX + geom.tx * geom.parkingSide * (geom.plotLen / 2 - gateHalf);
+    const gateCentreZ = plotWallMidZ + geom.tz * geom.parkingSide * (geom.plotLen / 2 - gateHalf);
     const x1 = plotWallMidX - geom.tx * (geom.plotLen / 2);
     const z1 = plotWallMidZ - geom.tz * (geom.plotLen / 2);
     const x2 = plotWallMidX + geom.tx * (geom.plotLen / 2);
     const z2 = plotWallMidZ + geom.tz * (geom.plotLen / 2);
+    frontCornersByHouse.set(house.id, [{ x: x1, z: z1 }, { x: x2, z: z2 }]);
     if (geom.plotLen > 5) {
       const gx1 = gateCentreX - geom.tx * gateHalf;
       const gz1 = gateCentreZ - geom.tz * gateHalf;
       const gx2 = gateCentreX + geom.tx * gateHalf;
       const gz2 = gateCentreZ + geom.tz * gateHalf;
-      if (segmentClearOfRoad(x1, z1, gx1, gz1)) {
-        pushQuad(wallPositions, wallIndices, x1, z1, gx1, gz1, 2.8);
-        addWallCollider(x1, z1, gx1, gz1, 2.8);
+      const frontSpans: FenceSpan[] = [];
+      if (Math.hypot(gx1 - x1, gz1 - z1) > 0.3) {
+        frontSpans.push(...emitFence([house.id], 'front', x1, z1, gx1, gz1, 2.8));
       }
-      if (segmentClearOfRoad(gx2, gz2, x2, z2)) {
-        pushQuad(wallPositions, wallIndices, gx2, gz2, x2, z2, 2.8);
-        addWallCollider(gx2, gz2, x2, z2, 2.8);
+      if (Math.hypot(x2 - gx2, z2 - gz2) > 0.3) {
+        frontSpans.push(...emitFence([house.id], 'front', gx2, gz2, x2, z2, 2.8));
       }
-      if (roadClearanceAt(gateCentreX, gateCentreZ) >= 0.2
-        && roadClearanceAt(gx1, gz1) >= 0.2 && roadClearanceAt(gx2, gz2) >= 0.2) {
+      frontSpansByHouse.set(house.id, frontSpans);
+      for (const span of frontSpans) {
+        pushQuad(wallPositions, wallIndices, span.x1, span.z1, span.x2, span.z2, 2.8);
+        addWallCollider(span.x1, span.z1, span.x2, span.z2, 2.8);
+      }
+      const gateOuterClear = roadClearanceAt(gateCentreX, gateCentreZ) >= 0.2
+        && roadClearanceAt(gx1, gz1) >= 0.2 && roadClearanceAt(gx2, gz2) >= 0.2;
+      if (gateOuterClear) {
         // Real hinged gate, closed by default: the instanced leaves swing
         // inward automatically when the player (on foot or driving) is in
         // the gate corridor. Its collider blocks the opening only while
@@ -2278,8 +2533,12 @@ function buildCompoundWalls(
         const leaf1Z = gz1 - geom.fz * 2.4 + geom.tz * 0.5;
         const leaf2X = gx2 - geom.fx * 2.4 - geom.tx * 0.5;
         const leaf2Z = gz2 - geom.fz * 2.4 - geom.tz * 0.5;
-        if (roadClearanceAt(leaf1X, leaf1Z) >= 0.2 && roadClearanceAt(leaf2X, leaf2Z) >= 0.2
-          && segmentClearOfRoad(gx1, gz1, gx2, gz2)) {
+        const gateBuilt = roadClearanceAt(leaf1X, leaf1Z) >= 0.2 && roadClearanceAt(leaf2X, leaf2Z) >= 0.2
+          && segmentClearOfRoad(gx1, gz1, gx2, gz2)
+          && clipFenceSegment(gx1, gz1, gx2, gz2)
+            .reduce((sum, sp) => sum + Math.hypot(sp.x2 - sp.x1, sp.z2 - sp.z1), 0) >= gateHalf * 2 * 0.99;
+        segments.push({ houseId: house.id, kind: 'gate', x1: gx1, z1: gz1, x2: gx2, z2: gz2, height: 2.6, built: gateBuilt });
+        if (gateBuilt) {
           const closed = {
             minX: Math.min(gx1, gx2) - 0.35,
             maxX: Math.max(gx1, gx2) + 0.35,
@@ -2320,6 +2579,9 @@ function buildCompoundWalls(
             closedMaxZ: closed.maxZ
           });
         }
+      }
+      if (!gateOuterClear) {
+        segments.push({ houseId: house.id, kind: 'gate', x1: gx1, z1: gz1, x2: gx2, z2: gz2, height: 2.6, built: false });
       }
       // One shade tree beside the house, in the front-yard corner opposite
       // the parking strip (clear of the gate swing and the entrance path).
@@ -2363,9 +2625,13 @@ function buildCompoundWalls(
           geom.frontMidX - geom.tx * 0.8, geom.frontMidZ - geom.tz * 0.8
         );
       }
-    } else if (segmentClearOfRoad(x1, z1, x2, z2)) {
-      pushQuad(wallPositions, wallIndices, x1, z1, x2, z2, 2.8);
-      addWallCollider(x1, z1, x2, z2, 2.8);
+    } else {
+      const frontSpans = emitFence([house.id], 'front', x1, z1, x2, z2, 2.8);
+      frontSpansByHouse.set(house.id, frontSpans);
+      for (const span of frontSpans) {
+        pushQuad(wallPositions, wallIndices, span.x1, span.z1, span.x2, span.z2, 2.8);
+        addWallCollider(span.x1, span.z1, span.x2, span.z2, 2.8);
+      }
     }
   }
 
@@ -2390,6 +2656,7 @@ function buildCompoundWalls(
   }
   const backWalls: { x: number; z: number; len: number; rotY: number }[] = [];
   const spineByKey = new Map<string, { x: number; z: number; len: number; rotY: number }>();
+  const spineSegmentByHouse = new Map<string, { x: number; z: number; len: number; rotY: number }>();
   const spineCentreById = new Map<string, { x: number; z: number }>();
   const spineLenById = new Map<string, number>();
   for (const geom of spineGeoms) {
@@ -2473,8 +2740,29 @@ function buildCompoundWalls(
       }
     }
     spineCentreById.set(geom.id, { x: spineX, z: spineZ });
-    if (!spineByKey.has(key)) {
+    // Asymmetric pairing adoption: if the chosen counterpart already has a
+    // spine segment (it chose someone else first), adopt that ONE segment
+    // instead of building a second, crossing spine wall for this house.
+    const ownSegment = spineSegmentByHouse.get(geom.id);
+    const adoptedSegment = !spineByKey.has(key) && !ownSegment && counterpart
+      ? spineSegmentByHouse.get(counterpart.id)
+      : undefined;
+    if (adoptedSegment && counterpart) {
+      spineSegmentByHouse.set(geom.id, adoptedSegment);
+      spineCentreById.set(geom.id, { x: adoptedSegment.x, z: adoptedSegment.z });
+      spineLenById.set(geom.id, adoptedSegment.len);
+      spineRotById.set(geom.id, adoptedSegment.rotY);
+      const adoptedSpans = spineSpansByHouse.get(counterpart.id) ?? [];
+      spineSpansByHouse.set(geom.id, adoptedSpans);
+      for (const span of adoptedSpans) {
+        segments.push({
+          houseId: geom.id, counterpartId: counterpart.id, kind: 'spine',
+          x1: span.x1, z1: span.z1, x2: span.x2, z2: span.z2, height: 3.4, built: true
+        });
+      }
+    } else if (!spineByKey.has(key) && !ownSegment) {
       let segmentLen = (counterpart ? Math.max(geom.plotLen, counterpart.plotLen) : geom.plotLen) + 1;
+      const attemptedLen = segmentLen;
       // Shrink until both spine endpoints clear every carriageway; a spine
       // segment that cannot clear at minimum length is skipped entirely.
       while (segmentLen > 3) {
@@ -2500,6 +2788,8 @@ function buildCompoundWalls(
           rotY: Math.atan2(-geom.tz, geom.tx)
         };
         spineByKey.set(key, segment);
+        spineSegmentByHouse.set(geom.id, segment);
+        if (counterpart) spineSegmentByHouse.set(counterpart.id, segment);
         // Canonical centre for BOTH houses of the pair: party walls from
         // either side must land on this one built segment.
         spineCentreById.set(geom.id, { x: segment.x, z: segment.z });
@@ -2508,18 +2798,67 @@ function buildCompoundWalls(
           spineCentreById.set(counterpart.id, { x: segment.x, z: segment.z });
           spineLenById.set(counterpart.id, segment.len);
         }
-        backWalls.push(segment);
+        spineRotById.set(geom.id, segment.rotY);
+        if (counterpart) spineRotById.set(counterpart.id, segment.rotY);
         const ex1 = spineX - geom.tx * (segment.len / 2);
         const ez1 = spineZ - geom.tz * (segment.len / 2);
         const ex2 = spineX + geom.tx * (segment.len / 2);
         const ez2 = spineZ + geom.tz * (segment.len / 2);
-        addWallCollider(ex1, ez1, ex2, ez2, 3.4);
+        const shrunk = attemptedLen > segmentLen + 0.01;
+        const spineIds = counterpart ? [geom.id, counterpart.id] : [geom.id];
+        const spineSpans = emitFence(spineIds, 'spine', ex1, ez1, ex2, ez2, 3.4, { shrunk });
+        for (const id of spineIds) spineSpansByHouse.set(id, spineSpans);
+        for (const span of spineSpans) {
+          const spanLen = Math.hypot(span.x2 - span.x1, span.z2 - span.z1);
+          backWalls.push({
+            x: (span.x1 + span.x2) / 2, z: (span.z1 + span.z2) / 2, len: spanLen,
+            rotY: Math.atan2(-(span.z2 - span.z1), span.x2 - span.x1)
+          });
+          addWallCollider(span.x1, span.z1, span.x2, span.z2, 3.4);
+        }
+      } else {
+        segments.push({
+          houseId: geom.id, counterpartId: counterpart?.id, kind: 'spine',
+          x1: spineX - geom.tx * (attemptedLen / 2), z1: spineZ - geom.tz * (attemptedLen / 2),
+          x2: spineX + geom.tx * (attemptedLen / 2), z2: spineZ + geom.tz * (attemptedLen / 2),
+          height: 3.4, built: false
+        });
+        if (counterpart) {
+          segments.push({
+            houseId: counterpart.id, counterpartId: geom.id, kind: 'spine',
+            x1: spineX - geom.tx * (attemptedLen / 2), z1: spineZ - geom.tz * (attemptedLen / 2),
+            x2: spineX + geom.tx * (attemptedLen / 2), z2: spineZ + geom.tz * (attemptedLen / 2),
+            height: 3.4, built: false
+          });
+        }
       }
     } else {
-      const segment = spineByKey.get(key);
+      const segment = spineSegmentByHouse.get(geom.id) ?? spineByKey.get(key);
       if (segment) {
+        spineSegmentByHouse.set(geom.id, segment);
         spineCentreById.set(geom.id, { x: segment.x, z: segment.z });
         spineLenById.set(geom.id, segment.len);
+        spineRotById.set(geom.id, segment.rotY);
+        // Attribute the already-built spans to this house too (geometry is
+        // pushed once, at creation).
+        const existingSpans = spineSpansByHouse.get(geom.id);
+        if (existingSpans?.length) {
+          for (const span of existingSpans) {
+            segments.push({
+              houseId: geom.id, counterpartId: counterpart?.id, kind: 'spine',
+              x1: span.x1, z1: span.z1, x2: span.x2, z2: span.z2, height: 3.4, built: true
+            });
+          }
+        } else {
+          const segDirX = Math.cos(segment.rotY);
+          const segDirZ = -Math.sin(segment.rotY);
+          segments.push({
+            houseId: geom.id, counterpartId: counterpart?.id, kind: 'spine',
+            x1: segment.x - segDirX * (segment.len / 2), z1: segment.z - segDirZ * (segment.len / 2),
+            x2: segment.x + segDirX * (segment.len / 2), z2: segment.z + segDirZ * (segment.len / 2),
+            height: 3.4, built: true
+          });
+        }
       }
     }
   }
@@ -2529,9 +2868,12 @@ function buildCompoundWalls(
     const spineCentre = spineCentreById.get(geom.id);
     if (!spineCentre) continue;
     const spineLen = spineLenById.get(geom.id) ?? geom.plotLen;
+    const spineRot = spineRotById.get(geom.id) ?? Math.atan2(-geom.tz, geom.tx);
+    const spineDirX = Math.cos(spineRot);
+    const spineDirZ = -Math.sin(spineRot);
     const spineCorners = [
-      { x: spineCentre.x - geom.tx * (spineLen / 2), z: spineCentre.z - geom.tz * (spineLen / 2) },
-      { x: spineCentre.x + geom.tx * (spineLen / 2), z: spineCentre.z + geom.tz * (spineLen / 2) }
+      { x: spineCentre.x - spineDirX * (spineLen / 2), z: spineCentre.z - spineDirZ * (spineLen / 2) },
+      { x: spineCentre.x + spineDirX * (spineLen / 2), z: spineCentre.z + spineDirZ * (spineLen / 2) }
     ];
     const plotWallMidX = geom.wallMidX + geom.tx * geom.parkingSide * (PARKING_STRIP_METRES / 2);
     const plotWallMidZ = geom.wallMidZ + geom.tz * geom.parkingSide * (PARKING_STRIP_METRES / 2);
@@ -2539,21 +2881,48 @@ function buildCompoundWalls(
       { x: plotWallMidX - geom.tx * (geom.plotLen / 2), z: plotWallMidZ - geom.tz * (geom.plotLen / 2) },
       { x: plotWallMidX + geom.tx * (geom.plotLen / 2), z: plotWallMidZ + geom.tz * (geom.plotLen / 2) }
     ];
-    for (const corner of wallCorners) {
-      let nearest = spineCorners[0];
-      let bestDist = Infinity;
-      for (const candidate of spineCorners) {
-        const d = Math.hypot(candidate.x - corner.x, candidate.z - corner.z);
-        if (d < bestDist) {
-          bestDist = d;
-          nearest = candidate;
+    // Lot polygon (Phase 1 land-use layer): frontage corners + spine corners.
+    lots.push({ houseId: geom.id, polygon: [wallCorners[0], wallCorners[1], spineCorners[1], spineCorners[0]] });
+    // Party walls follow the lot edges: parallel to the house axis from the
+    // frontage corner to the spine line (never diagonally to a far spine
+    // corner), capped at 40 m, thin (0.2 m) colliders, clipped by the same
+    // road/house guard as every other fence span.
+    const partyEntries: { cornerIndex: number; spans: FenceSpan[] }[] = [];
+    const backX = -geom.fx;
+    const backZ = -geom.fz;
+    wallCorners.forEach((corner, cornerIndex) => {
+      const nX = -spineDirZ;
+      const nZ = spineDirX;
+      const denom = backX * nX + backZ * nZ;
+      let endX: number;
+      let endZ: number;
+      const tHit = Math.abs(denom) > 0.2
+        ? ((spineCentre.x - corner.x) * nX + (spineCentre.z - corner.z) * nZ) / denom
+        : -1;
+      if (tHit > 0) {
+        const cappedT = Math.min(tHit, 40);
+        endX = corner.x + backX * cappedT;
+        endZ = corner.z + backZ * cappedT;
+      } else {
+        // Degenerate pairing (spine line not reachable along the house
+        // axis): parallel stub stopping short of the nearest spine corner,
+        // so it can never overshoot and cross the spine wall.
+        let nearestDist = Infinity;
+        for (const candidate of spineCorners) {
+          nearestDist = Math.min(nearestDist, Math.hypot(candidate.x - corner.x, candidate.z - corner.z));
         }
+        const stubLen = Math.min(40, Math.max(2, nearestDist * 0.85));
+        endX = corner.x + backX * stubLen;
+        endZ = corner.z + backZ * stubLen;
       }
-      if (segmentClearOfRoad(corner.x, corner.z, nearest.x, nearest.z)) {
-        pushQuad(wallPositions, wallIndices, corner.x, corner.z, nearest.x, nearest.z, 2.8);
-        addWallCollider(corner.x, corner.z, nearest.x, nearest.z, 2.8);
+      const spans = emitFence([geom.id], 'party', corner.x, corner.z, endX, endZ, 2.8);
+      partyEntries.push({ cornerIndex, spans });
+      for (const span of spans) {
+        pushQuad(wallPositions, wallIndices, span.x1, span.z1, span.x2, span.z2, 2.8);
+        addWallCollider(span.x1, span.z1, span.x2, span.z2, 2.8, 0.1);
       }
-    }
+    });
+    partySpansByHouse.set(geom.id, partyEntries);
     // Parking pad: concrete strip beside the house, from the facade line
     // back to the spine wall — a car parks inside the compound, off the road.
     const padFrontInnerX = geom.frontMidX + geom.tx * geom.parkingSide * (geom.len / 2);
@@ -2582,6 +2951,79 @@ function buildCompoundWalls(
       pushPavingQuad(
         wallCorners[0].x, wallCorners[0].z, wallCorners[1].x, wallCorners[1].z,
         spineCorners[1].x, spineCorners[1].z, spineCorners[0].x, spineCorners[0].z
+      );
+    }
+  }
+
+  // Chamfered corners: where road/house clipping trimmed a fence end near a
+  // lot corner, close the corner with a straight chamfer segment (itself
+  // clipped) instead of leaving a hole. Skipped on the gate-side front
+  // corner (the gate leaf fills that corner) and whenever the connector
+  // would cross an existing span of the same house.
+  for (const geom of spineGeoms) {
+    const houseId = geom.id;
+    const frontCorners = frontCornersByHouse.get(houseId);
+    const spineCentre = spineCentreById.get(houseId);
+    if (!frontCorners || !spineCentre) continue;
+    const spineLen = spineLenById.get(houseId) ?? geom.plotLen;
+    const spineRot = spineRotById.get(houseId) ?? Math.atan2(-geom.tz, geom.tx);
+    const spineDirX = Math.cos(spineRot);
+    const spineDirZ = -Math.sin(spineRot);
+    const spineCorners = [
+      { x: spineCentre.x - spineDirX * (spineLen / 2), z: spineCentre.z - spineDirZ * (spineLen / 2) },
+      { x: spineCentre.x + spineDirX * (spineLen / 2), z: spineCentre.z + spineDirZ * (spineLen / 2) }
+    ];
+    const ownSpans: FenceSpan[] = [
+      ...(frontSpansByHouse.get(houseId) ?? []),
+      ...(partySpansByHouse.get(houseId) ?? []).flatMap((entry) => entry.spans),
+      ...(spineSpansByHouse.get(houseId) ?? [])
+    ];
+    const nearestEndpoint = (
+      spans: readonly FenceSpan[], pt: { x: number; z: number }
+    ): { x: number; z: number } | undefined => {
+      let best: { x: number; z: number } | undefined;
+      let bestDist = Infinity;
+      for (const span of spans) {
+        for (const end of [{ x: span.x1, z: span.z1 }, { x: span.x2, z: span.z2 }]) {
+          const d = Math.hypot(end.x - pt.x, end.z - pt.z);
+          if (d < bestDist) { bestDist = d; best = end; }
+        }
+      }
+      return best;
+    };
+    const tryChamfer = (a: { x: number; z: number } | undefined, b: { x: number; z: number } | undefined): void => {
+      if (!a || !b) return;
+      const gapDist = Math.hypot(b.x - a.x, b.z - a.z);
+      if (gapDist < 0.35 || gapDist > 15) return;
+      const preview = clipFenceSegment(a.x, a.z, b.x, b.z);
+      const keptLen = preview.reduce((sum, s) => sum + Math.hypot(s.x2 - s.x1, s.z2 - s.z1), 0);
+      if (keptLen < gapDist * 0.5) return;
+      for (const span of preview) {
+        for (const existing of ownSpans) {
+          if (segmentsIntersect(span.x1, span.z1, span.x2, span.z2, existing.x1, existing.z1, existing.x2, existing.z2)) return;
+        }
+      }
+      // Checks passed: record the preview spans (no second clip) + build.
+      const spans = recordSpans([houseId], 'chamfer', a.x, a.z, b.x, b.z, 2.8, preview);
+      for (const span of spans) {
+        pushQuad(wallPositions, wallIndices, span.x1, span.z1, span.x2, span.z2, 2.8);
+        addWallCollider(span.x1, span.z1, span.x2, span.z2, 2.8, 0.1);
+        ownSpans.push(span);
+      }
+    };
+    const gateCornerIndex = geom.parkingSide > 0 ? 1 : 0;
+    const partyEntries = partySpansByHouse.get(houseId) ?? [];
+    for (let cornerIndex = 0; cornerIndex < 2; cornerIndex += 1) {
+      const partySpans = partyEntries.find((entry) => entry.cornerIndex === cornerIndex)?.spans ?? [];
+      if (cornerIndex !== gateCornerIndex) {
+        tryChamfer(
+          nearestEndpoint(frontSpansByHouse.get(houseId) ?? [], frontCorners[cornerIndex]),
+          nearestEndpoint(partySpans, frontCorners[cornerIndex])
+        );
+      }
+      tryChamfer(
+        nearestEndpoint(partySpans, spineCorners[cornerIndex]),
+        nearestEndpoint(spineSpansByHouse.get(houseId) ?? [], spineCorners[cornerIndex])
       );
     }
   }
@@ -2809,7 +3251,127 @@ function buildCompoundWalls(
     }
     if (dirty) gateMesh.instanceMatrix.needsUpdate = true;
   };
-  return { group, updateGates, bulbs };
+  return { group, updateGates, bulbs, segments, lots };
+}
+
+/**
+ * Debug overlay for the Phase 0 fence audit (?audit-fences in Game.ts).
+ * Colour key: green = built & clear, amber = built but within 0.8 m of a
+ * carriageway, red = built segment entering a carriageway, orange = segment
+ * dropped by the road-clearance guard (enclosure hole), yellow = shrunk
+ * spine, magenta = house footprints whose bounding boxes overlap. Dropped
+ * segments float at 2.6 m so the holes are visible from above.
+ */
+export function createSabonGariFenceAuditOverlay(
+  segments: readonly CompoundFenceSegment[],
+  houses: readonly GeneratedHouse[],
+  network: RoadNetwork
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'Sabon Gari fence audit overlay';
+  const CELL = 25;
+  const roadGrid = new Map<string, RoadNetwork['edges'][number][]>();
+  for (const edge of network.edges) {
+    const inflate = edge.halfWidth + 4;
+    const minX = Math.min(edge.ax, edge.bx) - inflate;
+    const maxX = Math.max(edge.ax, edge.bx) + inflate;
+    const minZ = Math.min(edge.az, edge.bz) - inflate;
+    const maxZ = Math.max(edge.az, edge.bz) + inflate;
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx += 1) {
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz += 1) {
+        const key = `${cx}:${cz}`;
+        const cell = roadGrid.get(key) ?? [];
+        cell.push(edge);
+        roadGrid.set(key, cell);
+      }
+    }
+  }
+  const clearanceAt = (x: number, z: number): number => {
+    let best = Infinity;
+    for (const edge of roadGrid.get(`${Math.floor(x / CELL)}:${Math.floor(z / CELL)}`) ?? []) {
+      const dx = edge.bx - edge.ax;
+      const dz = edge.bz - edge.az;
+      const lenSq = dx * dx + dz * dz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((x - edge.ax) * dx + (z - edge.az) * dz) / lenSq));
+      best = Math.min(best, Math.hypot(x - (edge.ax + dx * t), z - (edge.az + dz * t)) - edge.halfWidth);
+    }
+    return best;
+  };
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const pushLine = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r: number, g: number, b: number): void => {
+    positions.push(x1, y1, z1, x2, y2, z2);
+    colors.push(r, g, b, r, g, b);
+  };
+  for (const segment of segments) {
+    const length = Math.hypot(segment.x2 - segment.x1, segment.z2 - segment.z1);
+    let minClearance = Infinity;
+    const steps = Math.max(2, Math.ceil(length / 2) + 1);
+    for (let i = 0; i < steps; i += 1) {
+      const t = i / (steps - 1);
+      minClearance = Math.min(minClearance,
+        clearanceAt(segment.x1 + (segment.x2 - segment.x1) * t, segment.z1 + (segment.z2 - segment.z1) * t));
+    }
+    const y = segment.built ? 1.5 : 2.6;
+    if (!segment.built) pushLine(segment.x1, y, segment.z1, segment.x2, y, segment.z2, 1, 0.45, 0);
+    else if (segment.shrunk) pushLine(segment.x1, y, segment.z1, segment.x2, y, segment.z2, 1, 0.85, 0);
+    else if (minClearance < 0) pushLine(segment.x1, y, segment.z1, segment.x2, y, segment.z2, 1, 0.1, 0.1);
+    else if (minClearance < 0.8) pushLine(segment.x1, y, segment.z1, segment.x2, y, segment.z2, 1, 0.65, 0);
+    else pushLine(segment.x1, y, segment.z1, segment.x2, y, segment.z2, 0.1, 1, 0.35);
+  }
+  // Magenta outlines where house bounding boxes overlap (candidate pairs).
+  const HOUSE_CELL = 40;
+  const houseGrid = new Map<string, number[]>();
+  const boxes = houses.map((house) => ({
+    minX: Math.min(...house.ring.map((p) => p.x)), maxX: Math.max(...house.ring.map((p) => p.x)),
+    minZ: Math.min(...house.ring.map((p) => p.z)), maxZ: Math.max(...house.ring.map((p) => p.z))
+  }));
+  boxes.forEach((box, index) => {
+    for (let cx = Math.floor(box.minX / HOUSE_CELL); cx <= Math.floor(box.maxX / HOUSE_CELL); cx += 1) {
+      for (let cz = Math.floor(box.minZ / HOUSE_CELL); cz <= Math.floor(box.maxZ / HOUSE_CELL); cz += 1) {
+        const key = `${cx}:${cz}`;
+        const cell = houseGrid.get(key) ?? [];
+        cell.push(index);
+        houseGrid.set(key, cell);
+      }
+    }
+  });
+  const flagged = new Set<number>();
+  for (let i = 0; i < houses.length; i += 1) {
+    const a = boxes[i];
+    const seen = new Set<number>();
+    for (let cx = Math.floor(a.minX / HOUSE_CELL); cx <= Math.floor(a.maxX / HOUSE_CELL); cx += 1) {
+      for (let cz = Math.floor(a.minZ / HOUSE_CELL); cz <= Math.floor(a.maxZ / HOUSE_CELL); cz += 1) {
+        for (const j of houseGrid.get(`${cx}:${cz}`) ?? []) {
+          if (j <= i || seen.has(j)) continue;
+          seen.add(j);
+          const b = boxes[j];
+          if (a.minX <= b.maxX && a.maxX >= b.minX && a.minZ <= b.maxZ && a.maxZ >= b.minZ) {
+            flagged.add(i);
+            flagged.add(j);
+          }
+        }
+      }
+    }
+  }
+  for (const index of flagged) {
+    const ring = houses[index].ring;
+    for (let i = 0; i < ring.length; i += 1) {
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      pushLine(p.x, 3.2, p.z, q.x, 3.2, q.z, 1, 0.15, 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.95, depthTest: false, fog: false
+  }));
+  lines.renderOrder = 999;
+  lines.frustumCulled = false;
+  group.add(lines);
+  return group;
 }
 
 /**
@@ -3314,18 +3876,54 @@ export function createSabonGariCity(): City {
   for (const tileFactory of tileFactories.values()) group.add(tileFactory.finish());
 
   const sites = makeSites();
+  const hotelLayers: { siteId: string; kind: string; label: string; bounds: typeof buildings[number]; colliders: Collider[] }[] = [];
   for (const site of sites) {
     if (site.kind !== 'hotel' && site.id !== 'coolio-resto-lounge') continue;
     const hotel = buildHotelExterior(site);
     group.add(hotel.group);
     buildings.push(hotel.bounds);
     colliders.push(...hotel.colliders);
+    hotelLayers.push({ siteId: site.id, kind: site.kind, label: site.label, bounds: hotel.bounds, colliders: hotel.colliders });
   }
+  // Phase 0b audit: other building-like layers (hotels/Coolio footprints).
+  group.userData.sabonGariHotelLayers = hotelLayers;
+  group.userData.sabonGariSites = sites;
   group.add(buildStreetSigns(network, generatedHouses).group);
   const numberPlates = buildHouseNumberPlates(generatedHouses);
   if (numberPlates) group.add(numberPlates);
-  const compounds = buildCompoundWalls(generatedHouses, colliders, network);
+  // Hotel footprint polygons are fence keep-outs (Phase 1): no fence span
+  // may be built through a rendered hotel/Coolio building.
+  const hotelKeepOutPolys: { x: number; z: number }[][] = [];
+  for (const layer of hotelLayers) {
+    for (const c of layer.colliders) {
+      if ((c.maxY ?? 0) <= 4) continue;
+      if (c.obb) {
+        const { cx, cz, hx, hz, ux, uz } = c.obb;
+        const px = -uz; const pz = ux;
+        hotelKeepOutPolys.push([
+          { x: cx - ux * hx - px * hz, z: cz - uz * hx - pz * hz },
+          { x: cx + ux * hx - px * hz, z: cz + uz * hx - pz * hz },
+          { x: cx + ux * hx + px * hz, z: cz + uz * hx + pz * hz },
+          { x: cx - ux * hx + px * hz, z: cz - uz * hx + pz * hz }
+        ]);
+      } else {
+        hotelKeepOutPolys.push([
+          { x: c.minX, z: c.minZ }, { x: c.maxX, z: c.minZ },
+          { x: c.maxX, z: c.maxZ }, { x: c.minX, z: c.maxZ }
+        ]);
+      }
+    }
+  }
+  const compounds = buildCompoundWalls(generatedHouses, colliders, network, hotelKeepOutPolys);
   group.add(compounds.group);
+  // Audit instrumentation (Phase 0): recorded fence segments + houses for
+  // scripts/audit-houses-fences.mjs and the ?audit-fences overlay in Game.ts.
+  group.userData.sabonGariFenceSegments = compounds.segments;
+  group.userData.sabonGariHouses = generatedHouses;
+  group.userData.sabonGariNetwork = network;
+  // Phase 1 land-use layer: per-house lot polygons (frontage + spine corners)
+  // for Phase 2 hotel compounds and Phase 3 vacant-land/vegetation work.
+  group.userData.sabonGariLots = compounds.lots;
   // Front doors recorded by the building factory while it placed the
   // entrance doors — the interior system enters through exactly these.
   const entrances = [...tileFactories.values()].flatMap((factory) => factory.entrances);

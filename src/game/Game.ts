@@ -53,7 +53,7 @@ import {
   TransitStop,
   fuelPumpApproach
 } from './world/City';
-import { createSabonGariCity, getSabonGariSpawn } from './world/SabonGariCity.ts';
+import { createSabonGariCity, createSabonGariFenceAuditOverlay, getSabonGariSpawn } from './world/SabonGariCity.ts';
 import { InteriorSystem } from './entities/InteriorSystem.ts';
 import { HeroInterior, makeHotelResolver } from './entities/HeroInteriorFactory.ts';
 import type { BuildingEntrance } from './world/NigerianBuildingFactory.ts';
@@ -71,7 +71,7 @@ import type {
 } from './missions/Missions';
 import { CombatCallbacks, CombatHit } from './systems/CombatTypes';
 import { createHealth, damageHealth, healHealth, Health, restoreHealth } from './systems/Health';
-import { CameraController } from './systems/CameraController';
+import { CameraController, type CameraInteriorBounds } from './systems/CameraController';
 import { PauseReasonSet, type PauseReason } from './systems/PauseReasons';
 import { PhotoMode } from './systems/PhotoMode';
 import { createPhotoCard, downloadPhotoCard } from './systems/PhotoCapture';
@@ -310,32 +310,6 @@ const THUG_SPAWNS: ThugSpawn[] = [
   { x: -13.5, z: 150, groupId: 'ojota', count: 2, armed: false, radius: 4 },
   { x: -64, z: 150, groupId: 'agege', count: 2, armed: false, radius: 4 }
 ];
-
-/** Ray vs axis-aligned box (slab method). Direction is unit; returns the
- *  entry fraction along the ray in [0, 1], or null when it misses. */
-function rayVsBox(
-  ox: number, oy: number, oz: number,
-  dx: number, dy: number, dz: number,
-  minX: number, maxX: number,
-  minY: number, maxY: number,
-  minZ: number, maxZ: number
-): number | null {
-  let tMin = 0;
-  let tMax = 1;
-  const slab = (o: number, d: number, lo: number, hi: number): boolean => {
-    if (Math.abs(d) < 1e-8) return o >= lo && o <= hi;
-    let t1 = (lo - o) / d;
-    let t2 = (hi - o) / d;
-    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-    return tMin <= tMax;
-  };
-  if (!slab(ox, dx, minX, maxX)) return null;
-  if (!slab(oy, dy, minY, maxY)) return null;
-  if (!slab(oz, dz, minZ, maxZ)) return null;
-  return tMin;
-}
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -706,6 +680,17 @@ export class Game {
 
     this.city = createSabonGariCity();
     this.scene.add(this.city.group);
+    // Phase 0 fence audit overlay (?audit-fences): colour-coded attempted
+    // compound segments + overlapping house boxes. Debug only, never built
+    // in normal play.
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('audit-fences')) {
+      const segments = this.city.group.userData.sabonGariFenceSegments as Parameters<typeof createSabonGariFenceAuditOverlay>[0];
+      const houses = this.city.group.userData.sabonGariHouses as Parameters<typeof createSabonGariFenceAuditOverlay>[1];
+      const network = this.city.group.userData.sabonGariNetwork as Parameters<typeof createSabonGariFenceAuditOverlay>[2];
+      if (segments && houses && network) {
+        this.city.group.add(createSabonGariFenceAuditOverlay(segments, houses, network));
+      }
+    }
     // Camera colliders only need buildings/hotels tall enough to block the
     // camera; 2.8-3.4 m compound walls stay in the city (foot/car) index only.
     this.collision.buildCameraColliders(
@@ -1597,7 +1582,8 @@ export class Game {
         this.player.clearCrouch();
         this.currentInteraction = null;
         this.cameraCtl.yaw = this.player.yaw + Math.PI;
-        this.cameraCtl.distance = 1.7;
+        this.cameraCtl.pitch = 0.22;
+        this.cameraCtl.snapNext = true;
         this.hintTimer = 0;
         if (this.hudHint) this.hudHint.style.opacity = '0';
         this.audio.door();
@@ -1929,9 +1915,14 @@ export class Game {
       return;
     }
     const seat = this.passengerSeatWorld();
-    if (seat) this.player.group.position.copy(seat);
-    if (seat && !isMotorcycle(vehicle)) {
-      this.player.group.position.y -= this.player.rig.model.hipHeight - 0.06;
+    if (seat) {
+      this.player.group.position.copy(seat);
+      if (!isMotorcycle(vehicle)) {
+        const localSeatY = (vehicle.access.seats?.[this.passengerSeatIndex]?.y ?? vehicle.access.seat.y);
+        const cushionY = localSeatY > 0.05 ? localSeatY : (vehicle.driver?.position.y ?? 0.58);
+        const worldCushionY = vehicle.group.position.y + cushionY;
+        this.player.group.position.y = worldCushionY - (this.player.rig.model.hipHeight - 0.06);
+      }
     }
     this.player.group.rotation.y = vehicle.group.rotation.y;
     if (vehicle.kind === 'plane' || vehicle.kind === 'helicopter') {
@@ -2018,6 +2009,7 @@ export class Game {
     this.activeVehicle = vehicle;
     this.exitingAsPassenger = true;
     this.mode = 'exiting';
+    this.player.setRiding(false);
     this.currentInteraction = null;
     this.seqTimer = 0;
     this.carSpeed = 0;
@@ -2073,7 +2065,8 @@ export class Game {
     this.player.clearCrouch();
     this.currentInteraction = null;
     this.cameraCtl.yaw = this.player.yaw + Math.PI;
-    this.cameraCtl.distance = 1.7;
+    this.cameraCtl.pitch = 0.22;
+    this.cameraCtl.snapNext = true;
     this.hintTimer = 0;
     if (this.hudHint) this.hudHint.style.opacity = '0';
     this.input.reset();
@@ -2086,17 +2079,18 @@ export class Game {
    *  Claude's InteriorSystem walker owns the actual position (wall/furniture
    *  sliding, stairs, gravity, auto doors). B near the front door leaves. */
   private updateHouseInside(dt: number, a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, r: boolean): void {
-    // Keep the camera close indoors so it doesn't clip through every wall,
-    // and stop it swinging overhead/underfoot inside small rooms.
-    if (this.cameraCtl.distance > 2.2) this.cameraCtl.distance = 2.2;
-    this.cameraCtl.pitch = THREE.MathUtils.clamp(this.cameraCtl.pitch, -0.15, 0.55);
+    this.cameraCtl.pitch = THREE.MathUtils.clamp(this.cameraCtl.pitch, -0.18, 0.58);
     const state = this.input.state;
     const sprint = !this.player.crouched && state.sprintHeld;
     this.player.update(dt, { x: state.moveX, y: state.moveY, sprint }, this.cameraCtl.yaw);
     const vel = this.player.velocity;
     this.houseInteriors.daylight = this.daylight;
+    const prevPos = this.player.group.position.clone();
     const ui = this.houseInteriors.update(dt, { moveX: vel.x, moveZ: vel.z, interact: b });
     this.player.group.position.y += this.player.jumpOffset;
+    if (!ui.inside || prevPos.distanceToSquared(this.player.group.position) > 25) {
+      this.cameraCtl.snapNext = true;
+    }
     this.inside = ui.inside;
     if (ui.prompt) this.setHint(ui.prompt.replace('Press E', 'Tap USE (B)'));
 
@@ -2209,14 +2203,8 @@ export class Game {
 
     const isBike = isMotorcycle(car);
     if (car.access) {
-      this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
-      // Sit the player's own hips on the cushion (generic driver hidden below).
-      if (!isBike) this.player.group.position.y -= this.player.rig.model.hipHeight - 0.06;
-      this.player.group.rotation.y = this.carYaw;
-      this.player.group.visible = true;
       this.player.setRiding(isBike);
       this.player.rig.model.pose = isBike ? 'ride' : 'sit';
-      this.player.rig.model.update(dt, 0);
       if (isBike) this.player.ridePose(0);
     }
 
@@ -2341,6 +2329,20 @@ export class Game {
     }
 
     this.resolveCarCollisions();
+    if (!isBike && car.access) {
+      // Re-sync seated position after car movement & collision so the body never lags or drags.
+      this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
+      const cushionY = car.access.seat.y > 0.05 ? car.access.seat.y : (car.driver?.position.y ?? 0.58);
+      this.player.group.position.y = car.group.position.y + cushionY - (this.player.rig.model.hipHeight - 0.06);
+      this.player.group.rotation.y = this.carYaw;
+      this.player.group.visible = true;
+      this.player.rig.model.driveSteer = steer;
+      this.player.rig.model.pose = 'sit';
+      this.player.rig.model.update(dt, 0);
+    } else if (isBike && car.access) {
+      this.player.group.position.copy(this.vehicleLocalToWorld(car, car.access.seat));
+      this.player.group.rotation.y = this.carYaw;
+    }
     if (gas || reverse) {
       const travelled = fuelStartPosition.distanceTo(car.group.position);
       car.fuel = Math.max(0, fuel - travelled * FUEL_USE_PER_METER);
@@ -3421,6 +3423,7 @@ export class Game {
         vehicle.doorOpen = false;
         setVehicleNightLighting(vehicle, false);
         this.mode = 'foot';
+        this.player.setRiding(false);
         this.activeVehicle = null;
         this.passengerVehicle = null;
         this.exitingAsPassenger = false;
@@ -6679,11 +6682,49 @@ export class Game {
 
   private updateCamera(dt: number): void {
     const driving = this.mode === 'drive' || this.mode === 'entering' || this.mode === 'exiting';
+    const houseInterior = this.houseInteriors?.inside ? this.houseInteriors.interior : null;
+    let cameraInterior: CameraInteriorBounds | null = this.activeInterior;
+    let interiorColliders: ReturnType<InteriorSystem['getWorldCameraColliders']> | undefined;
+
+    if (houseInterior) {
+      const origin = this.houseInteriors.manager.origin;
+      const room = this.houseInteriors.getCameraRoom();
+      const b = houseInterior.bounds;
+      const playerLocalY = this.player.group.position.y - origin.y;
+      const roomFloorY = room ? room.floor * 3.2 : Math.floor((playerLocalY + 0.3) / 3.2) * 3.2;
+      const floorY = (room?.type === 'stairs' ? Math.min(roomFloorY, playerLocalY) : roomFloorY) + origin.y;
+      // Stairwells open into the upper floor above, so allow the camera to rise
+      // with the player instead of clamping below the lower floor's ceiling.
+      const ceilingLocal = room?.type === 'stairs'
+        ? Math.min(b ? b.maxY : (room.floor + 2) * 3.2, (room.floor + 1) * 3.2 + 3.0)
+        : Math.min(roomFloorY + 3.05, b ? b.maxY : roomFloorY + 3.05);
+      const ceilingY = origin.y + ceilingLocal;
+      const roomCenter = room
+        ? new THREE.Vector3(room.center.x + origin.x, floorY, room.center.z + origin.z)
+        : new THREE.Vector3(
+            (b ? (b.x0 + b.x1) / 2 : 4) + origin.x,
+            floorY,
+            (b ? (b.z0 + b.z1) / 2 : 4) + origin.z
+          );
+      cameraInterior = {
+        center: roomCenter,
+        roomW: room ? Math.max(1.5, room.x1 - room.x0) : b ? b.x1 - b.x0 : 8,
+        roomD: room ? Math.max(1.5, room.z1 - room.z0) : b ? b.z1 - b.z0 : 8,
+        floorY,
+        ceilingY,
+        buildingMinX: b ? b.x0 + origin.x : undefined,
+        buildingMaxX: b ? b.x1 + origin.x : undefined,
+        buildingMinZ: b ? b.z0 + origin.z : undefined,
+        buildingMaxZ: b ? b.z1 + origin.z : undefined,
+      };
+      interiorColliders = this.houseInteriors.getWorldCameraColliders();
+    }
+
     this.cameraCtl.update(this.camera, {
       dt,
       mode: this.mode,
       inside: this.inside,
-      activeInterior: this.activeInterior,
+      activeInterior: cameraInterior,
       playerPosition: this.player.group.position,
       playerCrouched: this.player.crouched,
       vehicle: this.activeVehicle ?? this.passengerVehicle,
@@ -6692,40 +6733,16 @@ export class Game {
         : undefined,
       isBike: driving && this.activeVehicle ? isMotorcycle(this.activeVehicle) : false,
       nitroBoostInput: this.nitroBoostInput,
-      interiorCeiling: this.activeInterior?.ceilingY ?? INTERIOR_CEILING,
+      interiorCeiling: cameraInterior?.ceilingY ?? INTERIOR_CEILING,
+      interiorColliders,
       queryCameraColliders: (ax, az, bx, bz, pad) =>
         this.collision.cameraCandidates(ax, az, bx, bz, pad)
     });
-    this.pullCameraInsideHouse();
-  }
 
-  /** House/hero interiors: pull the camera in front of interior walls so it
-   *  never ends up inside a wall or piece of furniture (the city camera
-   *  colliders are all at real-world coords, far from the interior stage). */
-  private pullCameraInsideHouse(): void {
-    const interior = this.houseInteriors?.interior;
-    if (!interior || !this.houseInteriors.inside) return;
-    const origin = this.houseInteriors.manager.origin;
-    const head = this.player.group.position.clone();
-    head.y += 1.45;
-    const toCam = this.camera.position.clone().sub(head);
-    const length = toCam.length();
-    if (length < 0.01) return;
-    toCam.divideScalar(length);
-    let best = 1;
-    for (const col of interior.colliders) {
-      const hit = rayVsBox(
-        head.x, head.y, head.z, toCam.x, toCam.y, toCam.z,
-        col.x0 + origin.x, col.x1 + origin.x,
-        col.y0 + origin.y, col.y1 + origin.y,
-        col.z0 + origin.z, col.z1 + origin.z
-      );
-      if (hit !== null && hit < best) best = hit;
-    }
-    if (best < 1) {
-      const pulled = Math.max(0.85, length * best * 0.92);
-      this.camera.position.copy(head).addScaledVector(toCam, pulled);
-      this.camera.lookAt(head.x, head.y - 0.15, head.z);
+    if (houseInterior) {
+      const head = this.player.group.position.clone();
+      head.y += this.player.crouched ? 1.0 : 1.45;
+      this.houseInteriors.updateWallOcclusion(this.camera.position, head, dt);
     }
   }
 

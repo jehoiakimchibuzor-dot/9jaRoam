@@ -177,3 +177,31 @@ test('hero hotel enters built, lift portal switches level, exit leaves', () => {
   // Back on the street at the hotel door, facing away from it.
   assert.ok(Math.hypot(playerPos.x - 0, playerPos.z - (-1.8)) < 0.01, 'player placed at the hotel door');
 });
+
+test('walking toward the front entrance door stops at the door instead of falling off the floor', () => {
+  const scene = new THREE.Scene();
+  const factory = new NigerianBuildingFactory();
+  factory.add({
+    id: 'door-stop-test',
+    ring: [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 8 }, { x: 0, z: 8 }],
+    frontNormal: { x: 0, z: -1 },
+    storeys: 1
+  });
+  const door = factory.entrances[0];
+  const playerPos = new THREE.Vector3(door.x + door.nx * 1.1, 0, door.z + door.nz * 1.1);
+  const system = new InteriorSystem(scene, factory.entrances, {
+    getPlayer: () => playerPos,
+    setPlayer: (p) => { playerPos.copy(p); }
+  });
+  system.enter(door);
+
+  // Walk straight toward z = 0 (the entrance door) for 1 second.
+  for (let i = 0; i < 60; i += 1) {
+    system.update(1 / 60, { moveX: 0, moveZ: -4, interact: false });
+  }
+  const localZ = playerPos.z - system.manager.origin.z;
+  const localY = playerPos.y - system.manager.origin.y;
+  assert.ok(localZ >= 0.25, `player should stop at entrance door (localZ=${localZ})`);
+  assert.equal(localY, 0, `player should stay on ground floor (localY=${localY})`);
+  system.exit();
+});

@@ -516,10 +516,10 @@ function buildSports(o: VehicleOptions): Vehicle {
     { z: -1.9, w: 1.92, y0: 0.22, y1: 0.98 }, { z: -1.55, w: 1.93, y0: 0.21, y1: 0.96 },
     { z: -1.2, w: 1.94, y0: 0.2, y1: 0.94 }, { z: -0.75, w: 1.91, y0: 0.2, y1: 0.91 },
     { z: -0.3, w: 1.9, y0: 0.2, y1: 0.88 }, { z: 0.6, w: 1.88, y0: 0.2, y1: 0.86 },
-    { z: 1.3, w: 1.87, y0: 0.2, y1: 0.8 }, { z: 1.62, w: 1.85, y0: 0.2, y1: 0.74 },
-    { z: 1.9, w: 1.84, y0: 0.2, y1: 0.68 }, { z: 2.3, w: 1.74, y0: 0.26, y1: 0.54 },
-    { z: 2.38, w: 1.68, y0: 0.28, y1: 0.5 }, { z: 2.46, w: 1.55, y0: 0.3, y1: 0.44 },
-  ].map((s) => ({ ...s, n: 2.3 }));
+    { z: 1.3, w: 1.88, y0: 0.2, y1: 0.84 }, { z: 1.65, w: 1.87, y0: 0.2, y1: 0.83 },
+    { z: 2.0, w: 1.84, y0: 0.2, y1: 0.79 }, { z: 2.28, w: 1.78, y0: 0.21, y1: 0.74 },
+    { z: 2.42, w: 1.68, y0: 0.22, y1: 0.68 }, { z: 2.47, w: 1.54, y0: 0.23, y1: 0.58 },
+  ].map((s) => ({ ...s, n: 2.5 }));
   P.loft(body, undefined, 48);
 
   // greenhouse + roof — fitted to the body loft: every glass ring sinks
@@ -540,12 +540,15 @@ function buildSports(o: VehicleOptions): Vehicle {
   T.box(0, 0.86, 1.1, 1.32, 0.04, 0.3, '#14161a', 0.4);                    // cowl strip at windshield base
 
   // aero + details
-  T.box(0, 0.16, 2.22, 1.8, 0.05, 0.5, '#101010');                       // splitter
+  T.box(0, 0.17, 2.24, 1.8, 0.045, 0.52, '#101010');                      // lower chin splitter
   T.box(0, 0.3, -2.22, 1.3, 0.12, 0.4, '#101010');                        // diffuser
-  // Low wide grille with chrome surround in the slim bumper face.
-  T.box(0, 0.36, 2.44, 0.92, 0.17, 0.06, '#c8ccd2');
-  T.box(0, 0.36, 2.46, 0.82, 0.12, 0.05, '#0a0a0a');
-  T.box(0, 0.36, 2.485, 0.34, 0.045, 0.02, '#c8ccd2');                    // centre bar
+  // Bold, upright Maybach-style vertical front grille on the tall bluff face.
+  T.box(0, 0.44, 2.47, 0.96, 0.34, 0.05, '#c8ccd4');                      // chrome outer surround
+  T.box(0, 0.44, 2.485, 0.88, 0.29, 0.04, '#090a0d');                     // deep grille recess
+  for (let gx = -0.36; gx <= 0.365; gx += 0.09) {
+    T.box(gx, 0.44, 2.5, 0.016, 0.27, 0.02, '#d8dde6');                   // vertical chrome ribs
+  }
+  T.box(0, 0.23, 2.48, 1.24, 0.04, 0.05, '#121418');                      // lower bumper lip
   T.box(0, 1.12, -2.1, 1.7, 0.04, 0.4, '#141414', 0.08);                  // wing
   for (const s of [-1, 1]) {
     T.box(s * 0.55, 1.0, -2.0, 0.05, 0.26, 0.12, '#141414');              // struts
@@ -554,17 +557,13 @@ function buildSports(o: VehicleOptions): Vehicle {
     P.box(s * 0.93, 0.98, 0.55, 0.1, 0.08, 0.18);                          // mirror
     T.box(s * 0.88, 0.95, 0.5, 0.05, 0.05, 0.16, '#111');
     for (const dz of [-0.55, 0.62]) T.box(s * 0.953, 0.62, dz, 0.006, 0.38, 0.012, '#0a0a0a'); // door seams
-    // Swept GT headlight: slim LED blade wrapping the nose corner, twin
-    // projector lenses under it, amber indicator at the outer edge.
-    T.box(s * 0.6, 0.5, 2.3, 0.52, 0.06, 0.24, '#cfe0ee', 0.12, -s * 0.45);
-    T.cyl(s * 0.48, 0.44, 2.42, 0.075, 0.075, 0.05, 'z', '#14161a', 14);  // bezel
-    HL.cyl(s * 0.48, 0.44, 2.45, 0.052, 0.052, 0.04, 'z', undefined, 14); // projector
-    T.cyl(s * 0.66, 0.44, 2.38, 0.06, 0.06, 0.05, 'z', '#14161a', 12);
-    HL.cyl(s * 0.66, 0.44, 2.41, 0.04, 0.04, 0.04, 'z', undefined, 12);
-    T.box(s * 0.83, 0.47, 2.26, 0.16, 0.06, 0.14, '#e0a020', 0, -s * 0.5); // indicator
-    T.box(s * 0.8, 0.32, 2.34, 0.36, 0.15, 0.12, '#0b0b0b', 0, -s * 0.55); // corner intake
-    T.box(s * 0.32, 0.815, 1.02, 0.18, 0.025, 0.55, '#101216', 0.09);     // bonnet vent
-    T.box(s * 0.95, 0.6, 0.92, 0.03, 0.09, 0.38, '#0c0c0c');               // front fender gill
+    // Slim, high-brow swept headlights tucked under the bluff fender edge
+    T.box(s * 0.66, 0.62, 2.34, 0.3, 0.065, 0.26, '#14161a', 0.08, -s * 0.34);   // dark housing
+    HL.box(s * 0.66, 0.625, 2.36, 0.24, 0.032, 0.2, undefined, 0.08, -s * 0.34); // slim LED strip
+    T.box(s * 0.76, 0.32, 2.42, 0.22, 0.14, 0.06, '#0b0b0b', 0, -s * 0.28);      // vertical side intake
+    T.box(s * 0.32, 0.84, 1.08, 0.16, 0.02, 0.46, '#101216', 0.04);              // bonnet vent
+    T.box(s * 0.945, 0.6, 0.92, 0.03, 0.075, 0.36, '#0c0c0c');                   // front fender gill
+    T.box(s * 0.958, 0.6, 0.92, 0.015, 0.018, 0.34, '#2b2e35');                  // fender gill strake
     TL.box(s * 0.6, 0.62, -2.27, 0.34, 0.12, 0.09);                        // tail lights
     for (const dx of [0.3, 0.46]) T.cyl(s * dx, 0.32, -2.33, 0.05, 0.05, 0.16, 'z', '#c4c4c4', 12); // exhausts
   }

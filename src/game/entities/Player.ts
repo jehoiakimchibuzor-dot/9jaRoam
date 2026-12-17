@@ -464,12 +464,15 @@ export class Player {
     this.setArmed(!this.armed);
   }
 
-  /** Hides carried weapons while the player is sitting on a bike. */
+  /** Hides carried weapons while the player is sitting on a bike, and resets vehicle poses when false. */
   setRiding(active: boolean): void {
+    if (!active) {
+      this.rig.model.pose = 'none';
+      this.rig.model.driveSteer = 0;
+    }
     if (this.riding === active) return;
     this.riding = active;
-    this.rig.model.pose = active ? 'ride' : 'none';
-    if (!active) this.rig.model.driveSteer = 0;
+    if (active) this.rig.model.pose = 'ride';
     const melee = this.currentWeapon === 'machete';
     this.gun.visible = !active && this.armed && !melee;
     this.machete.visible = !active && this.armed && melee;

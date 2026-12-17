@@ -1,0 +1,540 @@
+{
+  "scope": "Phase 1 land-use layer: roads (network edges), reserved sites (hotels/Coolio compounds), house lots (builder lot polygons), vacant parcels (10m grid). Phase 2 reads reserved sites + lots; Phase 3 reads vacant parcels.",
+  "cellM": 10,
+  "tileBounds": {
+    "minX": -1023.2543384963535,
+    "maxX": 1263.1772237624712,
+    "minZ": -1328.778815399951,
+    "maxZ": 7295.993184599983
+  },
+  "roads": {
+    "edges": 7440,
+    "junctions": 2219
+  },
+  "reservedSites": [
+    {
+      "siteId": "coolio-resto-lounge",
+      "kind": "restaurant",
+      "label": "COOLIO RESTO LOUNGE",
+      "bounds": {
+        "minX": -251.2765929925332,
+        "maxX": -217.15693019195436,
+        "minZ": -239.38925403633417,
+        "maxZ": -208.69567915341
+      }
+    },
+    {
+      "siteId": "cacid-hotels",
+      "kind": "hotel",
+      "label": "CACID HOTELS",
+      "bounds": {
+        "minX": -751.878177105274,
+        "maxX": -719.6699659945957,
+        "minZ": -268.91326893550286,
+        "maxZ": -243.15149074162906
+      }
+    },
+    {
+      "siteId": "royal-park-sabon-gari",
+      "kind": "hotel",
+      "label": "ROYAL PARK",
+      "bounds": {
+        "minX": -175.26252487036294,
+        "maxX": -140.0944921853643,
+        "minZ": 397.7796090945504,
+        "maxZ": 421.0401976206338
+      }
+    },
+    {
+      "siteId": "chilla-luxury-suites",
+      "kind": "hotel",
+      "label": "CHILLA LUXURY SUITES",
+      "bounds": {
+        "minX": 870.171907077065,
+        "maxX": 904.0800138747222,
+        "minZ": 3221.7683093704895,
+        "maxZ": 3262.458005533698
+      }
+    },
+    {
+      "siteId": "milton-park-hotel",
+      "kind": "hotel",
+      "label": "MILTON PARK HOTEL",
+      "bounds": {
+        "minX": -470.7088532263423,
+        "maxX": -426.0513810303595,
+        "minZ": -818.6487965793867,
+        "maxZ": -773.6389182206963
+      }
+    },
+    {
+      "siteId": "denco-hotel",
+      "kind": "hotel",
+      "label": "DENCO HOTEL",
+      "bounds": {
+        "minX": -233.6128147147679,
+        "maxX": -212.5970689818894,
+        "minZ": 844.1230547153472,
+        "maxZ": 875.1335495741652
+      }
+    },
+    {
+      "siteId": "gab-hotel-yakasai",
+      "kind": "hotel",
+      "label": "GAB HOTEL",
+      "bounds": {
+        "minX": -319.00317759235827,
+        "maxX": -296.7872809709776,
+        "minZ": 3075.7728948780104,
+        "maxZ": 3107.5694147221593
+      }
+    },
+    {
+      "siteId": "central-hotel-kano",
+      "kind": "hotel",
+      "label": "CENTRAL HOTEL",
+      "bounds": {
+        "minX": 956.8008348971847,
+        "maxX": 997.2489048250098,
+        "minZ": 2175.469210480353,
+        "maxZ": 2208.7014303195915
+      }
+    },
+    {
+      "siteId": "gab-hotel-city-road",
+      "kind": "hotel",
+      "label": "GAB HOTEL",
+      "bounds": {
+        "minX": -261.3987851205948,
+        "maxX": -224.7183405544029,
+        "minZ": 2629.463638102726,
+        "maxZ": 2665.394466697233
+      }
+    },
+    {
+      "siteId": "royal-tropicana",
+      "kind": "hotel",
+      "label": "ROYAL TROPICANA",
+      "bounds": {
+        "minX": -22.985211182681347,
+        "maxX": 16.125916495816682,
+        "minZ": 2114.064898843808,
+        "maxZ": 2153.3174831560555
+      }
+    }
+  ],
+  "footballFieldsReserved": [],
+  "lots": {
+    "count": 11482,
+    "totalAreaM2": 8291291
+  },
+  "vacant": {
+    "cells": 70676,
+    "areaM2": 7067600,
+    "parcels": 6660,
+    "parcelsOver500m2": 2164,
+    "footballCandidates": 903,
+    "largest": [
+      {
+        "id": "parcel-0",
+        "cells": 2464,
+        "areaM2": 246400,
+        "centroidX": -534.4,
+        "centroidZ": -871.6,
+        "bbox": {
+          "minX": -898.2543384963535,
+          "maxX": -28.254338496353512,
+          "minZ": -1233.778815399951,
+          "maxZ": -453.7788153999511
+        },
+        "bboxWidthM": 880,
+        "bboxDepthM": 790,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-1",
+        "cells": 2166,
+        "areaM2": 216600,
+        "centroidX": 572.4,
+        "centroidZ": 229.9,
+        "bbox": {
+          "minX": 351.7456615036465,
+          "maxX": 861.7456615036465,
+          "minZ": -93.7788153999511,
+          "maxZ": 586.2211846000489
+        },
+        "bboxWidthM": 520,
+        "bboxDepthM": 690,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-2",
+        "cells": 1678,
+        "areaM2": 167800,
+        "centroidX": -80.5,
+        "centroidZ": 4173.3,
+        "bbox": {
+          "minX": -288.2543384963535,
+          "maxX": 151.7456615036465,
+          "minZ": 3846.221184600049,
+          "maxZ": 4586.221184600049
+        },
+        "bboxWidthM": 450,
+        "bboxDepthM": 750,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-3",
+        "cells": 1585,
+        "areaM2": 158500,
+        "centroidX": 435.2,
+        "centroidZ": -967.5,
+        "bbox": {
+          "minX": 151.7456615036465,
+          "maxX": 741.7456615036465,
+          "minZ": -1233.778815399951,
+          "maxZ": -683.7788153999511
+        },
+        "bboxWidthM": 600,
+        "bboxDepthM": 560,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-4",
+        "cells": 1583,
+        "areaM2": 158300,
+        "centroidX": 467.6,
+        "centroidZ": 6087.7,
+        "bbox": {
+          "minX": 151.7456615036465,
+          "maxX": 721.7456615036465,
+          "minZ": 5816.221184600049,
+          "maxZ": 6386.221184600049
+        },
+        "bboxWidthM": 580,
+        "bboxDepthM": 580,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-5",
+        "cells": 1361,
+        "areaM2": 136100,
+        "centroidX": -683.1,
+        "centroidZ": 1247.7,
+        "bbox": {
+          "minX": -978.2543384963535,
+          "maxX": -428.2543384963535,
+          "minZ": 1086.221184600049,
+          "maxZ": 1446.221184600049
+        },
+        "bboxWidthM": 560,
+        "bboxDepthM": 370,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-6",
+        "cells": 1097,
+        "areaM2": 109700,
+        "centroidX": -919.9,
+        "centroidZ": 4697.6,
+        "bbox": {
+          "minX": -1018.2543384963535,
+          "maxX": -738.2543384963535,
+          "minZ": 4396.221184600049,
+          "maxZ": 5076.221184600049
+        },
+        "bboxWidthM": 290,
+        "bboxDepthM": 690,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-7",
+        "cells": 1077,
+        "areaM2": 107700,
+        "centroidX": -922.4,
+        "centroidZ": 6248.6,
+        "bbox": {
+          "minX": -1018.2543384963535,
+          "maxX": -748.2543384963535,
+          "minZ": 5936.221184600049,
+          "maxZ": 6556.221184600049
+        },
+        "bboxWidthM": 280,
+        "bboxDepthM": 630,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-8",
+        "cells": 1048,
+        "areaM2": 104800,
+        "centroidX": 1089.2,
+        "centroidZ": 224.9,
+        "bbox": {
+          "minX": 881.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 16.2211846000489,
+          "maxZ": 416.2211846000489
+        },
+        "bboxWidthM": 390,
+        "bboxDepthM": 410,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-9",
+        "cells": 943,
+        "areaM2": 94300,
+        "centroidX": -263.3,
+        "centroidZ": 5084.1,
+        "bbox": {
+          "minX": -448.2543384963535,
+          "maxX": -108.25433849635351,
+          "minZ": 4906.221184600049,
+          "maxZ": 5316.221184600049
+        },
+        "bboxWidthM": 350,
+        "bboxDepthM": 420,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-10",
+        "cells": 824,
+        "areaM2": 82400,
+        "centroidX": 1087.3,
+        "centroidZ": 5038.9,
+        "bbox": {
+          "minX": 901.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 4826.221184600049,
+          "maxZ": 5236.221184600049
+        },
+        "bboxWidthM": 370,
+        "bboxDepthM": 420,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-11",
+        "cells": 767,
+        "areaM2": 76700,
+        "centroidX": -290.3,
+        "centroidZ": 2582.3,
+        "bbox": {
+          "minX": -508.2543384963535,
+          "maxX": -128.2543384963535,
+          "minZ": 2386.221184600049,
+          "maxZ": 2796.221184600049
+        },
+        "bboxWidthM": 390,
+        "bboxDepthM": 420,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-12",
+        "cells": 753,
+        "areaM2": 75300,
+        "centroidX": 1158.3,
+        "centroidZ": 3517.4,
+        "bbox": {
+          "minX": 1001.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 3236.221184600049,
+          "maxZ": 3756.221184600049
+        },
+        "bboxWidthM": 270,
+        "bboxDepthM": 530,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-13",
+        "cells": 684,
+        "areaM2": 68400,
+        "centroidX": 266.1,
+        "centroidZ": 6761.1,
+        "bbox": {
+          "minX": 131.7456615036465,
+          "maxX": 451.7456615036465,
+          "minZ": 6566.221184600049,
+          "maxZ": 6966.221184600049
+        },
+        "bboxWidthM": 330,
+        "bboxDepthM": 410,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-14",
+        "cells": 632,
+        "areaM2": 63200,
+        "centroidX": -850.7,
+        "centroidZ": 2599.9,
+        "bbox": {
+          "minX": -1018.2543384963535,
+          "maxX": -708.2543384963535,
+          "minZ": 2406.221184600049,
+          "maxZ": 2786.221184600049
+        },
+        "bboxWidthM": 320,
+        "bboxDepthM": 390,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-15",
+        "cells": 581,
+        "areaM2": 58100,
+        "centroidX": 14.8,
+        "centroidZ": 3215.5,
+        "bbox": {
+          "minX": -178.2543384963535,
+          "maxX": 181.7456615036465,
+          "minZ": 3016.221184600049,
+          "maxZ": 3526.221184600049
+        },
+        "bboxWidthM": 370,
+        "bboxDepthM": 520,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-16",
+        "cells": 539,
+        "areaM2": 53900,
+        "centroidX": 91.2,
+        "centroidZ": -1254.9,
+        "bbox": {
+          "minX": -128.2543384963535,
+          "maxX": 341.7456615036465,
+          "minZ": -1323.778815399951,
+          "maxZ": -1123.778815399951
+        },
+        "bboxWidthM": 480,
+        "bboxDepthM": 210,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-17",
+        "cells": 539,
+        "areaM2": 53900,
+        "centroidX": 1155.8,
+        "centroidZ": 2942.5,
+        "bbox": {
+          "minX": 1001.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 2756.221184600049,
+          "maxZ": 3126.221184600049
+        },
+        "bboxWidthM": 270,
+        "bboxDepthM": 380,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-18",
+        "cells": 537,
+        "areaM2": 53700,
+        "centroidX": 1142.5,
+        "centroidZ": 7015.3,
+        "bbox": {
+          "minX": 961.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 6836.221184600049,
+          "maxZ": 7236.221184600049
+        },
+        "bboxWidthM": 310,
+        "bboxDepthM": 410,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-19",
+        "cells": 519,
+        "areaM2": 51900,
+        "centroidX": 1145.9,
+        "centroidZ": 2556.4,
+        "bbox": {
+          "minX": 951.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 2426.221184600049,
+          "maxZ": 2696.221184600049
+        },
+        "bboxWidthM": 320,
+        "bboxDepthM": 280,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-20",
+        "cells": 516,
+        "areaM2": 51600,
+        "centroidX": 559.2,
+        "centroidZ": 2438.4,
+        "bbox": {
+          "minX": 431.7456615036465,
+          "maxX": 691.7456615036465,
+          "minZ": 2176.221184600049,
+          "maxZ": 2616.221184600049
+        },
+        "bboxWidthM": 270,
+        "bboxDepthM": 450,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-21",
+        "cells": 512,
+        "areaM2": 51200,
+        "centroidX": -34.3,
+        "centroidZ": 3730.2,
+        "bbox": {
+          "minX": -198.2543384963535,
+          "maxX": 91.74566150364649,
+          "minZ": 3596.221184600049,
+          "maxZ": 3876.221184600049
+        },
+        "bboxWidthM": 300,
+        "bboxDepthM": 290,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-22",
+        "cells": 475,
+        "areaM2": 47500,
+        "centroidX": 1143.4,
+        "centroidZ": 563.9,
+        "bbox": {
+          "minX": 971.7456615036465,
+          "maxX": 1261.7456615036465,
+          "minZ": 436.2211846000489,
+          "maxZ": 686.2211846000489
+        },
+        "bboxWidthM": 300,
+        "bboxDepthM": 260,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-23",
+        "cells": 445,
+        "areaM2": 44500,
+        "centroidX": -169.8,
+        "centroidZ": 1919.6,
+        "bbox": {
+          "minX": -408.2543384963535,
+          "maxX": 51.74566150364649,
+          "minZ": 1686.221184600049,
+          "maxZ": 2126.221184600049
+        },
+        "bboxWidthM": 470,
+        "bboxDepthM": 450,
+        "footballCandidate": true
+      },
+      {
+        "id": "parcel-24",
+        "cells": 441,
+        "areaM2": 44100,
+        "centroidX": 1015.8,
+        "centroidZ": 1876.6,
+        "bbox": {
+          "minX": 881.7456615036465,
+          "maxX": 1151.7456615036465,
+          "minZ": 1716.221184600049,
+          "maxZ": 2016.221184600049
+        },
+        "bboxWidthM": 280,
+        "bboxDepthM": 310,
+        "footballCandidate": true
+      }
+    ]
+  }
+}

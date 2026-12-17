@@ -51,6 +51,14 @@ export interface HouseInteriorInput {
 }
 export interface InteriorCollider { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }
 export interface RoomInfo { type: RoomType; floor: number; x0: number; x1: number; z0: number; z1: number; center: THREE.Vector3 }
+export interface InteriorBounds { x0: number; x1: number; z0: number; z1: number; maxY: number }
+export interface WallPanel {
+  x0: number; x1: number; y0: number; y1: number; z0: number; z1: number;
+  mesh: THREE.Mesh;
+  material: THREE.MeshLambertMaterial;
+  opacity: number;
+  exterior?: boolean;
+}
 /** A lift/exit trigger inside a hero interior: walk near + interact to travel. */
 export interface Portal {
   id: string;
@@ -66,6 +74,9 @@ export interface Portal {
 export interface WalkableInterior {
   group: THREE.Group;
   colliders: InteriorCollider[];
+  rooms?: RoomInfo[];
+  bounds?: InteriorBounds;
+  wallPanels?: WallPanel[];
   spawn: { x: number; y: number; z: number; heading: number };
   exit: { x: number; y: number; z: number; radius: number };
   portals?: Portal[];
@@ -472,11 +483,14 @@ export class HouseInterior {
   readonly plan: Plan;
   readonly colliders: InteriorCollider[] = [];
   readonly rooms: RoomInfo[] = [];
+  readonly wallPanels: WallPanel[] = [];
+  readonly bounds: InteriorBounds;
   spawn = { x: 0, y: 0, z: 1.2, heading: 0 };
   exit = { x: 0, y: 0, z: 0.5, radius: 1.3 };
   readonly floors: number;
 
   private B = { wall: new Batch(), furn: new Batch(), tile: new Batch(), wood: new Batch(), emis: new Batch(), day: new Batch(), glass: new Batch() };
+  private pendingWalls: { batch: Batch; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; exterior: boolean }[] = [];
   private opens: Opening[] = [];
   private surf: Surface[] = [];
   private lamps: { pos: THREE.Vector3; floor: number }[] = [];
@@ -489,9 +503,16 @@ export class HouseInterior {
   private rnd: () => number;
   private y0 = 0;
 
-  constructor(input: HouseInteriorInput) {
+    constructor(input: HouseInteriorInput) {
     this.plan = planHouse(input);
     this.floors = this.plan.storeys;
+    this.bounds = {
+      x0: -WALL_OUT,
+      x1: this.plan.W + WALL_OUT,
+      z0: -WALL_OUT,
+      z1: this.plan.D + WALL_OUT,
+      maxY: this.plan.storeys * FLOOR_H,
+    };
     this.rnd = mulberry32(hash32(input.id) ^ 0x9e3779b9);
     this.buildAll();
     this.spawn = { x: this.plan.entranceX, y: 0, z: 1.2, heading: 0 };
@@ -738,12 +759,13 @@ export class HouseInterior {
           .sort((m, n) => m.pos - n.pos);
         const inner = e === 'W' || e === 'S' ? p1 : p0;
         const sgn = e === 'W' || e === 'S' ? 1 : -1;
+        const wallBatch = new Batch();
         const skirt = (s0: number, s1: number, h: number, c: Colr) => {
           const q0 = Math.min(inner, inner + sgn * 0.014), q1 = Math.max(inner, inner + sgn * 0.014);
-          this.wallBox(axis, q0, q1, s0, s1, 0, h, c);
+          this.wallBox(axis, q0, q1, s0, s1, 0, h, c, wallBatch);
         };
         const solid = (s0: number, s1: number, ya: number, yb: number, full: boolean) => {
-          this.wallBox(axis, p0, p1, s0, s1, ya, yb, col);
+          this.wallBox(axis, p0, p1, s0, s1, ya, yb, col, wallBatch);
           if (full && s1 - s0 > 0.05) {
             skirt(s0, s1, 0.1, '#f2efe7');
             if (r.type === 'bathroom') skirt(s0, s1, 1.55, '#a9d3d6');
@@ -759,9 +781,16 @@ export class HouseInterior {
           cur = hi;
         }
         if (cur < b - 0.001) solid(cur, b, 0, FLOOR_H, true);
+        if (wallBatch.idx.length > 0) {
+          this.pendingWalls.push(
+            axis === 'z'
+              ? { batch: wallBatch, x0: p0, x1: p1, y0: this.y0, y1: this.y0 + FLOOR_H, z0: a, z1: b, exterior: ext }
+              : { batch: wallBatch, x0: a, x1: b, y0: this.y0, y1: this.y0 + FLOOR_H, z0: p0, z1: p1, exterior: ext }
+          );
+        }
 
-        // colliders: windows are solid, doors leave gaps
-        const gaps = ops.filter((o) => o.kind !== 'window');
+        // colliders: windows and the exterior entrance door are solid; interior doors/arches leave gaps
+        const gaps = ops.filter((o) => o.kind !== 'window' && o.kind !== 'entrance');
         let cc = a;
         const colBox = (s0: number, s1: number) => {
           if (s1 - s0 < 0.01) return;
@@ -1251,6 +1280,18 @@ export class HouseInterior {
     const A = assets();
     const add = (b: Batch, mat: THREE.Material, shadow = false) => { const m = b.toMesh(mat, shadow); if (m) this.group.add(m); };
     add(this.B.wall, A.wall); add(this.B.tile, A.tileMat); add(this.B.wood, A.woodMat);
+    for (const pw of this.pendingWalls) {
+      const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      const mesh = pw.batch.toMesh(mat, false);
+      if (mesh) {
+        this.group.add(mesh);
+        this.extraMats.push(mat);
+        this.wallPanels.push({ x0: pw.x0, x1: pw.x1, y0: pw.y0, y1: pw.y1, z0: pw.z0, z1: pw.z1, mesh, material: mat, opacity: 1, exterior: pw.exterior });
+      } else {
+        mat.dispose();
+      }
+    }
+    this.pendingWalls = [];
     add(this.B.furn, A.furn); add(this.B.emis, this.emisMat); add(this.B.day, this.dayMat); add(this.B.glass, A.glass);
     this.group.add(new THREE.HemisphereLight(0xfff3df, 0x6b5a48, 0.65));
     for (let i = 0; i < 3; i++) {

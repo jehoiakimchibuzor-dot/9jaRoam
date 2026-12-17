@@ -114,7 +114,7 @@ test('realistic character sit/ride poses bend hips and knees (Claude pose patch)
   model.pose = 'sit';
   model.update(0.016, 0);
   assert.ok(bone('upperLegL').rotation.x < -1, `sit thigh forward (${bone('upperLegL').rotation.x.toFixed(2)})`);
-  assert.ok(bone('lowerLegL').rotation.x > 1, 'sit shin bends back down');
+  assert.ok(bone('lowerLegL').rotation.x > 0.5, 'sit shin bends back down toward the footwell');
 
   model.pose = 'ride';
   model.update(0.016, 0);
@@ -138,7 +138,7 @@ test('clearCrouch stands the player up and riding sets the ride pose', () => {
   assert.equal(player.rig.model.pose, 'none', 'dismounting clears the pose');
 });
 
-test('sports car front is the long low GT nose from the reference', () => {
+test('sports car front is the bluff upright grille nose', () => {
   const vehicle = createVehicle('sports', { paint: '#c8102e' });
   assert.equal(vehicle.dims.length, 4.78, 'nose stretched for the long bonnet');
   let maxZ = -Infinity;
@@ -159,8 +159,8 @@ test('sports car front is the long low GT nose from the reference', () => {
     }
   });
   assert.ok(maxZ >= 2.45, `front reaches z=${maxZ.toFixed(2)} (long nose + grille)`);
-  assert.ok(noseTopY < 0.7, `bonnet falls toward the nose (top y=${noseTopY.toFixed(2)} ahead of z=2.2)`);
-  assert.ok(tipTopY < 0.52, `painted nose tip stays low (top y=${tipTopY.toFixed(2)} ahead of z=2.4)`);
+  assert.ok(noseTopY < 0.85, `bluff nose stays below the fender brow (top y=${noseTopY.toFixed(2)} ahead of z=2.2)`);
+  assert.ok(tipTopY < 0.75, `painted nose tip stays below the deck line (top y=${tipTopY.toFixed(2)} ahead of z=2.4)`);
 
   // Glasshouse fit: the transparent canopy must sink into the body deck
   // (no floating lower edge) and its windshield base must stay low.
